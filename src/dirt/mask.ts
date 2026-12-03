@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { WALL, wallHeight } from '../wall';
-import { NOISE_GLSL } from './glsl';
+import { FLAKE_GLSL, NOISE_GLSL } from './glsl';
+import { averageHalfR } from '../progress';
 import { SPRAY } from './stamp';
 
 /** The wall's front face in meters. The mask covers exactly this rectangle. */
@@ -79,6 +80,31 @@ void main() {
 }
 `;
 
+/** The progress readout: each texel of a small target averages how much dirt shows in its block of the mask. */
+const STATS = { w: 64, h: 32 };
+
+// Counts dirt exactly as the wall shader draws it (same flake threshold, hard edge), so "looks clean" means "counts as clean".
+const MEASURE_FRAG = /* glsl */ `
+uniform sampler2D uMask;
+uniform vec2 uFace;
+uniform ivec2 uBlock;
+${NOISE_GLSL}
+${FLAKE_GLSL}
+void main() {
+  ivec2 size = textureSize(uMask, 0);
+  ivec2 origin = ivec2(gl_FragCoord.xy) * uBlock;
+  float sum = 0.0;
+  for (int y = 0; y < uBlock.y; y++) {
+    for (int x = 0; x < uBlock.x; x++) {
+      ivec2 tc = origin + ivec2(x, y);
+      vec2 p = (vec2(tc) + 0.5) / vec2(size) * uFace;
+      sum += dirtVisibility(texelFetch(uMask, tc, 0).g, p, 0.0);
+    }
+  }
+  gl_FragColor = vec4(sum / float(uBlock.x * uBlock.y), 0.0, 0.0, 1.0);
+}
+`;
+
 /**
  * The dirt on the wall's front face, living on the GPU.
  * RGBA16F: R mud, G grime, B moss, A wetness (m1 uses G and, later, A).
@@ -95,6 +121,10 @@ export class DirtMask {
   private readonly sprayMat: THREE.ShaderMaterial;
   /** Seconds until the last spray has dried and run off; the pass can rest after that. */
   private wetLeft = 0;
+  private readonly stats: THREE.WebGLRenderTarget;
+  private readonly statsBuf = new Uint16Array(STATS.w * STATS.h * 4);
+  private readonly measureMat: THREE.ShaderMaterial;
+  private measuring: Promise<number> | null = null;
 
   constructor(renderer: THREE.WebGLRenderer, size = { w: 1024, h: 512 }) {
     this.renderer = renderer;
@@ -138,6 +168,43 @@ export class DirtMask {
       depthTest: false,
       depthWrite: false,
     });
+    this.stats = new THREE.WebGLRenderTarget(STATS.w, STATS.h, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      depthBuffer: false,
+      stencilBuffer: false,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      generateMipmaps: false,
+    });
+    this.measureMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: MEASURE_FRAG,
+      uniforms: {
+        uMask: { value: null },
+        uFace: { value: new THREE.Vector2(FACE.W, FACE.H) },
+        uBlock: { value: new THREE.Vector2(size.w / STATS.w, size.h / STATS.h) },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+  }
+
+  /**
+   * How much dirt still shows, 0–1, averaged over the whole face. Asynchronous: the GPU is never stalled,
+   * and while a reading is on its way, asking again returns that same reading.
+   */
+  measure(): Promise<number> {
+    if (this.measuring) return this.measuring;
+    this.measureMat.uniforms.uMask.value = this.targets[this.current].texture;
+    this.draw(this.measureMat, this.stats);
+    this.measuring = this.renderer
+      .readRenderTargetPixelsAsync(this.stats, 0, 0, STATS.w, STATS.h, this.statsBuf)
+      .then((buf) => averageHalfR(buf as Uint16Array))
+      .finally(() => {
+        this.measuring = null;
+      });
+    return this.measuring;
   }
 
   /** Covers the whole face with fresh dirt. Also compiles the spray pass, so the first stroke doesn't stall. */

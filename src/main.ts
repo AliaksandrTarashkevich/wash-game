@@ -25,6 +25,8 @@ import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
 import { WaterSound } from './audio';
+import { Hud } from './hud';
+import { cleanPercent } from './progress';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
 const SHOT_W = 1536;
@@ -188,11 +190,14 @@ const input = new SprayInput();
 const pointer = new THREE.Vector2();
 let hasPointer = false;
 let scripted = false;
+const hud = new Hud('Garden wall');
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   hasPointer = true;
+  hud.moveReticle(e.clientX, e.clientY);
 }
+canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
 const sound = new WaterSound();
 window.addEventListener('pointerdown', () => sound.unlock());
@@ -272,6 +277,24 @@ function spray(dt: number): SprayStamp | null {
   return null;
 }
 
+// How clean the wall is: measured on the GPU a few times a second, against the dirt it started with.
+let dirtyAtStart: number | null = null;
+let percent = 0;
+let measureClock = 0;
+void mask.measure().then((d) => {
+  dirtyAtStart = d;
+});
+function measure(dt: number): void {
+  measureClock += dt;
+  if (measureClock < 0.25) return;
+  measureClock = 0;
+  void mask.measure().then((d) => {
+    if (dirtyAtStart === null) return;
+    percent = cleanPercent(d, dirtyAtStart);
+    hud.setPercent(percent);
+  });
+}
+
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
   controls.update(dt);
@@ -280,6 +303,8 @@ function tick(dt: number, draw = true): void {
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   mask.update(dt, spray(dt));
+  hud.setSpraying(input.active || scripted);
+  measure(dt);
   if (draw) composer.render(dt);
 }
 
@@ -295,9 +320,25 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // Dev helper: render a frame and save it as a PNG through the dev server, into media/007-wash-game/<dir>/.
-(window as unknown as { __shot: (name: string, dir?: string) => Promise<string> }).__shot = async (name: string, dir = 'look-test') => {
+// With `withHud`, the readout card is painted on top, since the WebGL canvas can't see the HTML layer.
+(window as unknown as { __shot: (name: string, dir?: string, withHud?: boolean) => Promise<string> }).__shot = async (
+  name: string,
+  dir = 'look-test',
+  withHud = false,
+) => {
   for (let i = 0; i < 3; i++) composer.render(1 / 60);
-  const data = renderer.domElement.toDataURL('image/png');
+  let data = renderer.domElement.toDataURL('image/png');
+  if (withHud) {
+    const c2 = document.createElement('canvas');
+    c2.width = renderer.domElement.width;
+    c2.height = renderer.domElement.height;
+    const ctx = c2.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(renderer.domElement, 0, 0);
+      hud.drawInto(ctx, c2.height / 820);
+      data = c2.toDataURL('image/png');
+    }
+  }
   const res = await fetch('/__shot', { method: 'POST', body: JSON.stringify({ name, data, dir }) });
   return res.text();
 };
@@ -336,6 +377,10 @@ Object.assign(window, {
     get audio(): { context: string; target: number } {
       return sound.state;
     },
+    get percent(): number {
+      return percent;
+    },
+    measure: () => mask.measure(),
     get spraying(): boolean {
       return input.active || scripted;
     },
