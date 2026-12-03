@@ -44,7 +44,8 @@ uniform sampler2D uDot;
 varying float vAlpha;
 void main() {
   float a = texture2D(uDot, gl_PointCoord).a * vAlpha;
-  gl_FragColor = vec4(vec3(1.0) * a, a);
+  // Additive blending already multiplies the color by alpha (SRC_ALPHA, ONE), as in the look test's mist.
+  gl_FragColor = vec4(1.0, 1.0, 1.0, a);
 }
 `;
 
