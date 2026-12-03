@@ -32,6 +32,14 @@ describe('TurntableControls right-drag with mouse-button chords', () => {
     expect(controls.spin).toBe(0);
   });
 
+  it('lets go of Q/E/W/S when Cmd comes up: macOS drops their keyup while Cmd is held', () => {
+    const { controls } = setup();
+    window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyE', key: 'e' }));
+    window.dispatchEvent(Object.assign(new Event('keyup'), { code: 'MetaLeft', key: 'Meta' }));
+    controls.update(1);
+    expect(controls.spin).toBe(0);
+  });
+
   it('turns with a right press that joins a held left button', () => {
     const { el, controls } = setup();
     el.dispatchEvent(pointer('pointerdown', { button: 0, buttons: 1, clientX: 100 }));

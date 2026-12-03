@@ -88,7 +88,11 @@ export class TurntableControls {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (['KeyQ', 'KeyE', 'KeyW', 'KeyS'].includes(e.code)) this.keys.add(e.code);
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    // macOS sends no keyup for keys let go while Cmd is down, so Cmd coming up releases them all.
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Meta') this.keys.clear();
+      else this.keys.delete(e.code);
+    });
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.dragX = null;
