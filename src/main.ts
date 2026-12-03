@@ -14,13 +14,15 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, mossMaskTexture, muralTexture } from './textures';
+import { backdropTexture, contactShadowTexture, mossMaskTexture, muralTexture, softDotTexture } from './textures';
 import { buildWall, WALL, wallHeight } from './wall';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
 import { DirtMask, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SprayInput } from './spray/input';
 import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
+import { Stream } from './water/stream';
+import { Splash } from './water/splash';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
 const SHOT_W = 1536;
@@ -152,6 +154,8 @@ composer.addPass(
 );
 composer.addPass(new EffectPass(camera, new SMAAEffect()));
 
+/** Pixels per world unit at distance 1; sizes the mist sprites. */
+let mistScale = 512;
 function resize(): void {
   const ww = window.innerWidth;
   const wh = window.innerHeight;
@@ -169,6 +173,7 @@ function resize(): void {
   composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  mistScale = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
 }
 window.addEventListener('resize', resize);
 resize();
@@ -228,14 +233,65 @@ window.addEventListener('keyup', (e) => {
 const raycaster = new THREE.Raycaster();
 const toTable = new THREE.Matrix4();
 const tracker = new StrokeTracker();
+// The aim trails the cursor by ~30 ms, like a lance in a hand, and smooths out trackpad jitter.
+const aimNdc = new THREE.Vector2();
 
-/** Where the cursor's ray lands this frame, in turntable space. */
+/** Where the aim's ray lands this frame, in turntable space. */
 function aimNow(): Hit {
   camera.updateMatrixWorld();
   turntable.updateMatrixWorld();
-  raycaster.setFromCamera(pointer, camera);
+  raycaster.setFromCamera(aimNdc, camera);
   const ray = raycaster.ray.clone().applyMatrix4(toTable.copy(turntable.matrixWorld).invert());
   return aim(ray, proxies, TABLE.topR);
+}
+
+// The stream comes from a nozzle just off the lower-right corner of the screen.
+const stream = new Stream();
+scene.add(stream.mesh);
+const splash = new Splash(softDotTexture());
+scene.add(splash.group);
+const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
+const nozzle = new THREE.Vector3();
+const target = new THREE.Vector3();
+const hitNormal = new THREE.Vector3();
+const incoming = new THREE.Vector3();
+
+/** Moves the stream and the splashes, and returns this frame's stamp on the wall (or null). */
+function spray(dt: number): SprayStamp | null {
+  const on = (input.active || scripted) && hasPointer;
+  splash.setPointScale(mistScale);
+  if (!on && !stream.visible) {
+    tracker.reset();
+    splash.update(dt, null);
+    return null;
+  }
+  const hit = aimNow();
+  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
+  const open = hit.kind === 'none';
+  if (open) {
+    target.copy(raycaster.ray.direction).multiplyScalar(camDist + 2.5).add(raycaster.ray.origin);
+  } else {
+    target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
+    hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
+  }
+  stream.update(dt, nozzle, target, on, open);
+  const landing = stream.connected && !open;
+  splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming) } : null);
+  if (landing && hit.kind === 'wall') return tracker.next(hit.face, dt);
+  tracker.reset();
+  return null;
+}
+
+/** One frame of the game: turn the table, aim, spray, render. */
+function tick(dt: number, draw = true): void {
+  spin += spinVel;
+  spinVel *= Math.pow(0.04, dt);
+  turntable.rotation.y = spin;
+  time.value += dt;
+  placeCamera();
+  aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
+  mask.update(dt, spray(dt));
+  if (draw) composer.render(dt);
 }
 
 let last = performance.now();
@@ -243,20 +299,7 @@ let frames = 0;
 function frame(now: number): void {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  spin += spinVel;
-  spinVel *= Math.pow(0.04, dt);
-  turntable.rotation.y = spin;
-  time.value = now / 1000;
-  placeCamera();
-  let stamp: SprayStamp | null = null;
-  if ((input.active || scripted) && hasPointer) {
-    const hit = aimNow();
-    stamp = tracker.next(hit.kind === 'wall' ? hit.face : null, dt);
-  } else {
-    tracker.reset();
-  }
-  mask.update(dt, stamp);
-  composer.render(dt);
+  tick(dt);
   if (++frames === 45) (window as unknown as { __ready: boolean }).__ready = true;
   requestAnimationFrame(frame);
 }
@@ -280,6 +323,10 @@ Object.assign(window, {
     },
     setSpray(on: boolean): void {
       scripted = on;
+    },
+    /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
+    step(n = 1, dt = 1 / 60): void {
+      for (let i = 0; i < n; i++) tick(dt, i === n - 1);
     },
     grimeAt: (x: number, y: number) => mask.sample(x, y)[1],
     wetAt: (x: number, y: number) => mask.sample(x, y)[3],
