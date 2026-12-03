@@ -186,7 +186,7 @@ PAL = {
     'iron': lin('#3b3229'),
     'brass': lin('#c9a24e'),
     'mailbox': lin('#a8503a'),
-    'maple': lin('#d4934f'),
+    'maple': lin('#e2b37b'),     # honey maple, the same as the m1 turntable
     'walnut': lin('#6b2f17'),
     'lawn': [lin(c) for c in ('#5e7d32', '#6d8c3a', '#53722b', '#7a9443')],
     'soil': lin('#5b4130'),
@@ -2264,7 +2264,7 @@ def build_studio(coll):
         faces.append((i, i + 1, n + i + 1, n + i))
     back = bpy.data.materials.new('backdrop')
     bsdf = back.node_tree.nodes.get('Principled BSDF')
-    bsdf.inputs['Base Color'].default_value = lin(opt('--backdrop', '#efcab6')) + (1.0,)
+    bsdf.inputs['Base Color'].default_value = lin(opt('--backdrop', '#f2d0b8')) + (1.0,)
     bsdf.inputs['Roughness'].default_value = 1.0
     g.add(verts, faces, (1, 1, 1))
     bd = g.build('backdrop', coll, back, normals='smooth', recalc=True)
@@ -2272,7 +2272,7 @@ def build_studio(coll):
     world = bpy.data.worlds.new('studio')
     scene.world = world
     bg = world.node_tree.nodes.get('Background')
-    bg.inputs['Color'].default_value = lin('#f6d8c4') + (1.0,)
+    bg.inputs['Color'].default_value = lin('#f7e3cf') + (1.0,)
     bg.inputs['Strength'].default_value = opt('--ambient', 0.35)
 
     def light(name, kind, loc, target, energy, color, size=1.0, angle=None):
@@ -2291,9 +2291,9 @@ def build_studio(coll):
         coll.objects.link(ob)
         return ob
 
-    light('sun', 'SUN', (-2.7, -2.4, 2.7), (0, 0, 0.3), opt('--sun', 4.2), lin('#ffcb8c'), angle=radians(7))
-    light('fill', 'AREA', (2.6, -3.2, 1.6), (0, 0, 0.35), opt('--fill', 220.0), lin('#ffe2cc'), size=3.0)
-    light('rim', 'AREA', (-1.6, 2.6, 2.8), (0, 0, 0.5), opt('--rim', 520.0), lin('#ffc27a'), size=1.6)
+    light('sun', 'SUN', (-2.7, -2.4, 2.7), (0, 0, 0.3), opt('--sun', 4.2), lin('#ffd6a0'), angle=radians(7))
+    light('fill', 'AREA', (2.6, -3.2, 1.6), (0, 0, 0.35), opt('--fill', 120.0), lin('#fff0e0'), size=3.0)
+    light('rim', 'AREA', (-1.6, 2.6, 2.8), (0, 0, 0.5), opt('--rim', 520.0), lin('#ffcf94'), size=1.6)
 
     cam_data = bpy.data.cameras.new('camera')
     cam_data.lens = 50
