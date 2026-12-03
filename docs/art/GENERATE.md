@@ -19,6 +19,8 @@ Everything goes into the game's media folder, outside Git: `~/Developer/AI-Studi
 
 After saving each file, add a line to `GEN_LOG.md` in the same media folder: date, file, prompt number, a short note (for example, "second try: the first one had letters on the wall"). If you cannot write files, give each image to Alex with its target file name.
 
+**If the media folder is read-only for you** (it was for batch 1): save into your own output folder and name each file after its target, folder included, for example `gen-D-brick.png` or `concepts-wall-A.png`. Claude moves them into place.
+
 ## Order and the stop point
 
 1. Generate batch 1.

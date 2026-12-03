@@ -140,7 +140,7 @@ Small delights when a level is done: the pig shakes off the water, wiggles its t
 
 ### A — cozy miniature (main)
 
-Targets: `media/007-wash-game/concepts/*-A.png`. Toy proportions, soft materials, a warm low sun with soft shadows, a cream-to-peach gradient backdrop, tilt-shift depth of field, gentle bloom on wet highlights and sparkles, light film grain. Clean surfaces are light and bright so the dirt reads at a glance.
+Targets: `media/007-wash-game/concepts/*-A.png`, generated on 2026-12-03; all pairs side by side in `media/007-wash-game/compare.html`. Toy proportions, soft materials, a warm low sun with soft shadows, a cream-to-peach gradient backdrop, tilt-shift depth of field, gentle bloom on wet highlights and sparkles, light film grain. Clean surfaces are light and bright so the dirt reads at a glance.
 
 ### D — painted storybook (second approach)
 
@@ -198,6 +198,8 @@ Turntable and walking controls are described in section 6. Walking uses a kinema
 
 - **Models:** CC0 packs (Kenney, Quaternius, Poly Haven) or modeled in Blender with Python. Every model goes through one Blender script: split into washable parts, unwrap the second UV set, bake ambient occlusion, export compressed glTF.
 - **Textures:** CC0 material sets (ambientCG, Poly Haven) for look A; GPT images for look D, the mural and the icons, cleaned up by our own Python tools (seams, size, compression).
+- **Models from images (to test):** the concept frames set a high bar for detail. Hero models (the pig, the cottage, the cleaner, the wall's props) may be generated from clean single-object images with an image-to-3D tool, then cleaned up in Blender (second UV set, washable parts). A research pass on free tools with licenses valid in the EU started on 2026-12-03. Fallback: CC0 packs and Blender modeling.
+- **The pressure washer machine** gets its own color, not yellow and black, so it doesn't look like a real brand.
 - **Candidates found on 2026-12-03:** Quaternius "Farm Animals" includes an animated pig under CC0, in FBX, OBJ and Blend ([itch.io](https://quaternius.itch.io/lowpoly-animated-animals)). It is low-poly, so it will need smoothing to match the soft miniature look; if it doesn't get there, model the pig in Blender.
 
 ### Performance
