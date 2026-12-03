@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { WALL, wallHeight } from '../wall';
 import { NOISE_GLSL } from './glsl';
+import { SPRAY } from './stamp';
 
 /** The wall's front face in meters. The mask covers exactly this rectangle. */
 export const FACE = { W: WALL.W, H: wallHeight() };
@@ -36,6 +37,29 @@ void main() {
 }
 `;
 
+// One frame of spraying: dirt comes off along the swept segment, strongest in the middle of the spot.
+const SPRAY_FRAG = /* glsl */ `
+uniform sampler2D uPrev;
+uniform vec2 uFace;
+uniform vec2 uA;
+uniform vec2 uB;
+uniform float uRadius;
+uniform float uDose;
+varying vec2 vUv;
+float segDist(vec2 p, vec2 a, vec2 b) {
+  vec2 ab = b - a;
+  float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
+  return length(p - a - ab * t);
+}
+void main() {
+  vec4 m = texture2D(uPrev, vUv);
+  float d = segDist(vUv * uFace, uA, uB);
+  float k = 1.0 - smoothstep(0.2, 1.0, d / uRadius);
+  m.rgb = max(m.rgb - uDose * k, 0.0);
+  gl_FragColor = m;
+}
+`;
+
 /**
  * The dirt on the wall's front face, living on the GPU.
  * RGBA16F: R mud, G grime, B moss, A wetness (m1 uses G and, later, A).
@@ -49,6 +73,7 @@ export class DirtMask {
   private current = 0;
   private readonly quad = new FullScreenQuad();
   private readonly initMat: THREE.ShaderMaterial;
+  private readonly sprayMat: THREE.ShaderMaterial;
 
   constructor(renderer: THREE.WebGLRenderer, size = { w: 1024, h: 512 }) {
     this.renderer = renderer;
@@ -73,11 +98,51 @@ export class DirtMask {
       depthTest: false,
       depthWrite: false,
     });
+    this.sprayMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: SPRAY_FRAG,
+      uniforms: {
+        uPrev: { value: null },
+        uFace: { value: new THREE.Vector2(FACE.W, FACE.H) },
+        uA: { value: new THREE.Vector2() },
+        uB: { value: new THREE.Vector2() },
+        uRadius: { value: SPRAY.radius },
+        uDose: { value: 0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
   }
 
-  /** Covers the whole face with fresh dirt. */
+  /** Covers the whole face with fresh dirt. Also compiles the spray pass, so the first stroke doesn't stall. */
   reset(): void {
     this.draw(this.initMat, this.targets[this.current]);
+    this.update(0, { a: new THREE.Vector2(), b: new THREE.Vector2(), dose: 0, wet: false });
+  }
+
+  /** Applies one frame of spraying. Nothing to do without a stamp. */
+  update(_dt: number, stamp: SprayStamp | null): void {
+    if (!stamp) return;
+    const src = this.targets[this.current];
+    const dst = this.targets[1 - this.current];
+    const u = this.sprayMat.uniforms;
+    u.uPrev.value = src.texture;
+    u.uA.value.copy(stamp.a);
+    u.uB.value.copy(stamp.b);
+    u.uDose.value = stamp.dose;
+    this.draw(this.sprayMat, dst);
+    this.current = 1 - this.current;
+    this.uniform.value = dst.texture;
+  }
+
+  /** The grime (G) at a point of the face, read back synchronously. For dev checks only: it stalls the GPU. */
+  grimeAt(x: number, y: number): number {
+    const t = this.targets[this.current];
+    const px = Math.min(t.width - 1, Math.max(0, Math.floor((x / FACE.W) * t.width)));
+    const py = Math.min(t.height - 1, Math.max(0, Math.floor((y / FACE.H) * t.height)));
+    const buf = new Uint16Array(4);
+    this.renderer.readRenderTargetPixels(t, px, py, 1, 1, buf);
+    return THREE.DataUtils.fromHalfFloat(buf[1]);
   }
 
   private draw(mat: THREE.Material, target: THREE.WebGLRenderTarget): void {

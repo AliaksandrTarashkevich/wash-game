@@ -14,11 +14,13 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, mossMaskTexture, muralTexture, softDotTexture } from './textures';
+import { backdropTexture, contactShadowTexture, mossMaskTexture, muralTexture } from './textures';
 import { buildWall, WALL, wallHeight } from './wall';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
-import { Water } from './water';
-import { DirtMask } from './dirt/mask';
+import { DirtMask, type SprayStamp } from './dirt/mask';
+import { StrokeTracker } from './dirt/stamp';
+import { SprayInput } from './spray/input';
+import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
 const SHOT_W = 1536;
@@ -119,9 +121,8 @@ turntable.add(
     [-0.66, frontZ + 0.06, 14], [-0.52, frontZ + 0.03, 8], [-0.2, frontZ + 0.03, 7], [0.66, frontZ + 0.05, 9], [0.12, frontZ + 0.02, 5],
   ]),
 );
-const impact = new THREE.Vector3(0.4, TABLE.H + wallHeight() * 0.52, frontZ + 0.003);
-const water = new Water(new THREE.Vector3(1.75, 1.05, 1.2), new THREE.Vector3(1.05, 0.95, 0.75), impact, new THREE.Vector3(0, 0, 1), softDotTexture());
-turntable.add(water.group);
+// What the stream can hit, as boxes in turntable space (measured while the table is unturned).
+const proxies = [...wallProxies(wallZ), ...propProxies([bench, lamp])];
 
 // Post: ambient occlusion, tilt-shift depth of field, bloom, filmic tone, vignette, anti-aliasing.
 const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
@@ -170,7 +171,7 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-// Turn the turntable: two-finger swipe, mouse drag or Q/E. Pinch or wheel to zoom.
+// Turn the turntable: two-finger swipe or Q/E. Pinch or wheel to zoom.
 let spin = 0;
 let spinVel = 0;
 const canvas = renderer.domElement;
@@ -186,23 +187,54 @@ canvas.addEventListener(
   },
   { passive: false },
 );
-let dragX: number | null = null;
-canvas.addEventListener('pointerdown', (e) => {
-  dragX = e.clientX;
-  canvas.setPointerCapture(e.pointerId);
-});
-canvas.addEventListener('pointermove', (e) => {
-  if (dragX === null) return;
-  spinVel = (e.clientX - dragX) * 0.0045;
-  dragX = e.clientX;
-});
-canvas.addEventListener('pointerup', () => {
-  dragX = null;
-});
 window.addEventListener('keydown', (e) => {
   if (e.key === 'q' || e.key === 'Q') spinVel -= 0.02;
   if (e.key === 'e' || e.key === 'E') spinVel += 0.02;
 });
+
+// Spray: a click toggles it, a held press or held Space sprays while held. It lands where the cursor points.
+const input = new SprayInput();
+const pointer = new THREE.Vector2();
+let hasPointer = false;
+let scripted = false;
+function setPointer(e: PointerEvent): void {
+  const r = canvas.getBoundingClientRect();
+  pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  hasPointer = true;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  setPointer(e);
+  if (e.button !== 0) return;
+  canvas.setPointerCapture(e.pointerId);
+  input.pointerDown(performance.now());
+});
+canvas.addEventListener('pointermove', setPointer);
+canvas.addEventListener('pointerup', (e) => {
+  if (e.button === 0) input.pointerUp(performance.now());
+});
+canvas.addEventListener('pointercancel', () => input.cancel());
+window.addEventListener('blur', () => input.cancel());
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space') return;
+  e.preventDefault();
+  if (!e.repeat) input.keyDown();
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') input.keyUp();
+});
+
+const raycaster = new THREE.Raycaster();
+const toTable = new THREE.Matrix4();
+const tracker = new StrokeTracker();
+
+/** Where the cursor's ray lands this frame, in turntable space. */
+function aimNow(): Hit {
+  camera.updateMatrixWorld();
+  turntable.updateMatrixWorld();
+  raycaster.setFromCamera(pointer, camera);
+  const ray = raycaster.ray.clone().applyMatrix4(toTable.copy(turntable.matrixWorld).invert());
+  return aim(ray, proxies, TABLE.topR);
+}
 
 let last = performance.now();
 let frames = 0;
@@ -214,7 +246,14 @@ function frame(now: number): void {
   turntable.rotation.y = spin;
   time.value = now / 1000;
   placeCamera();
-  water.update(dt);
+  let stamp: SprayStamp | null = null;
+  if ((input.active || scripted) && hasPointer) {
+    const hit = aimNow();
+    stamp = tracker.next(hit.kind === 'wall' ? hit.face : null, dt);
+  } else {
+    tracker.reset();
+  }
+  mask.update(dt, stamp);
   composer.render(dt);
   if (++frames === 45) (window as unknown as { __ready: boolean }).__ready = true;
   requestAnimationFrame(frame);
@@ -228,3 +267,21 @@ requestAnimationFrame(frame);
   const res = await fetch('/__shot', { method: 'POST', body: JSON.stringify({ name, data, dir }) });
   return res.text();
 };
+
+// Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner) and spray.
+Object.assign(window, {
+  __game: {
+    aimAtFace(x: number, y: number): void {
+      const p = new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld).project(camera);
+      pointer.set(p.x, p.y);
+      hasPointer = true;
+    },
+    setSpray(on: boolean): void {
+      scripted = on;
+    },
+    grimeAt: (x: number, y: number) => mask.grimeAt(x, y),
+    get spraying(): boolean {
+      return input.active || scripted;
+    },
+  },
+});
