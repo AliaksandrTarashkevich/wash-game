@@ -16,6 +16,7 @@ Everything goes into the game's media folder, outside Git: `~/Developer/AI-Studi
 | 1 — concept frames | `concepts/` | `wall-A.png`, `wall-D.png`, `pig-A.png`, `pig-D.png`, `cottage-A.png`, `cottage-D.png`, optional `shelf-A.png` |
 | 2 — level 1 art | `gen/A/` | `mural.png`, `ui-icons.png` |
 | 2 — level 1 art | `gen/D/` | `mural.png`, `ui-icons.png`, `brick.png`, `wood.png`, `grime.png`, `mud.png`, `moss.png`, `grass.png` |
+| 3 — model sheets | `models/` | `pig.png`, `cleaner.png`, optional `cleaner-back.png` |
 
 After saving each file, add a line to `GEN_LOG.md` in the same media folder: date, file, prompt number, a short note (for example, "second try: the first one had letters on the wall"). If you cannot write files, give each image to Alex with its target file name.
 
@@ -26,6 +27,7 @@ After saving each file, add a line to `GEN_LOG.md` in the same media folder: dat
 1. Generate batch 1.
 2. **Stop.** Show Alex the frames in pairs, A next to D for each scene, and wait for his answer.
 3. Start batch 2 only after he says go. If he drops look D, skip every D file. For batch 2, attach the matching concept frame (`concepts/wall-A.png` or `concepts/wall-D.png`) as the style reference.
+4. Batch 3 also waits for his go.
 
 ## Rules for every image
 
@@ -201,10 +203,48 @@ Style: hand-painted in gouache and watercolor, visible soft brush strokes and fi
 | `moss.png` | soft green moss and pale lichen covering the whole surface, fuzzy and uneven |
 | `grass.png` | short lawn grass seen from above, fresh green with gentle variation, a few tiny clover leaves |
 
+## Batch 3 — model sheets for 3D (only after Alex's go)
+
+These images are turned into 3D models by an image-to-3D tool, so they follow its rules: one object, transparent background, even light, nothing else in the frame. Save them as PNG with real transparency.
+
+### 16. `models/pig.png` — reference: `concepts/pig-A.png`
+
+```text
+Square image (1:1) with a transparent background. A single clean cartoon pig, the same design as in the attached reference: small and chubby, round body, short legs, small floppy ears, a curly tail, a friendly face with a soft closed-mouth smile. Completely clean pink skin, no mud, no water.
+
+Pose: standing in a neutral pose, three-quarter front view, all four legs clearly visible and slightly apart, the tail visible.
+
+Framing: centered, filling about 85% of the frame, nothing else in the image: no ground, no platform, no shadow, no props.
+
+Light: soft, even, shadowless light from the front; no cast shadows, no strong highlights, no depth of field, no blur.
+
+Look: a 3D render of a soft vinyl collectible figurine. No text, no letters, no logos.
+```
+
+### 17. `models/cleaner.png` — reference: `concepts/cottage-A.png`
+
+```text
+Square image (1:1) with a transparent background. A single tiny cleaner figurine, the same design as in the attached reference: a small, friendly person in blue denim overalls over a cream T-shirt, a yellow cap, yellow rubber boots, short brown hair, a simple cute face.
+
+Pose: standing straight, front view, A-pose: arms held slightly away from the body, hands open and empty, no tools, legs slightly apart.
+
+Framing: centered, the whole body from cap to boots filling about 85% of the frame, nothing else in the image: no ground, no shadow, no props.
+
+Light: soft, even, shadowless light from the front; no cast shadows, no strong highlights, no depth of field, no blur.
+
+Look: a 3D render of a soft vinyl collectible figurine. No text, no letters, no logos.
+```
+
+### 18. `models/cleaner-back.png` (optional) — reference: `models/cleaner.png`
+
+```text
+The same figurine as in the attached image, in exactly the same A-pose, seen straight from behind. Same proportions, colors and materials. Square image (1:1) with a transparent background, centered, filling about 85% of the frame, soft even shadowless light, nothing else in the image. No text, no letters, no logos.
+```
+
 ## Not for you
 
 - Look A textures come from free CC0 libraries; the game's builder downloads them.
-- 3D models (the pig, the cottage, the cleaner, props) come from free CC0 packs or Blender.
+- The builder turns the batch 3 images into 3D models; everything else (the wall, the cottage, props) is modeled in Blender.
 - Sounds come from free libraries.
 - Painted textures for the pig and the cottage come later, once their 3D models exist.
 
