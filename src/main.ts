@@ -1,0 +1,224 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  BloomEffect,
+  BrightnessContrastEffect,
+  HueSaturationEffect,
+  DepthOfFieldEffect,
+  EffectComposer,
+  EffectPass,
+  RenderPass,
+  SMAAEffect,
+  ToneMappingEffect,
+  ToneMappingMode,
+  VignetteEffect,
+} from 'postprocessing';
+import { N8AOPostPass } from 'n8ao';
+import { backdropTexture, contactShadowTexture, dirtMaskTexture, mossMaskTexture, muralTexture, softDotTexture } from './textures';
+import { buildWall, WALL, wallHeight } from './wall';
+import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
+import { Water } from './water';
+
+// Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
+const SHOT_W = 1536;
+const SHOT_H = 1024;
+const fixedSize = new URLSearchParams(location.search).has('shot');
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+renderer.setPixelRatio(fixedSize ? 1 : Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.NoToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = backdropTexture();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.32;
+
+const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
+const look = new THREE.Vector3(0, 0.36, -0.02);
+let camDist = 3.6;
+const camElev = THREE.MathUtils.degToRad(13);
+const camAzim = THREE.MathUtils.degToRad(4);
+function placeCamera(): void {
+  camera.position.set(
+    look.x + camDist * Math.cos(camElev) * Math.sin(camAzim),
+    look.y + camDist * Math.sin(camElev),
+    look.z + camDist * Math.cos(camElev) * Math.cos(camAzim),
+  );
+  camera.lookAt(look);
+}
+placeCamera();
+
+// Light: a warm low sun from the left, a soft fill, a warm rim from behind.
+const sun = new THREE.DirectionalLight('#ffc48a', 4.4);
+sun.position.set(-2.6, 3.0, 2.3);
+sun.target.position.set(0, 0.25, 0);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const sc = sun.shadow.camera;
+sc.left = -1.6;
+sc.right = 1.6;
+sc.top = 1.6;
+sc.bottom = -1.6;
+sc.near = 0.5;
+sc.far = 9;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.012;
+sun.shadow.radius = 6;
+scene.add(sun, sun.target);
+scene.add(new THREE.HemisphereLight('#ffe3c8', '#c9714a', 0.6));
+const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
+rim.position.set(2.4, 1.7, -2.2);
+scene.add(rim);
+
+// Ground: only the shadows show, over the backdrop.
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: '#7a3a1a', opacity: 0.18 }));
+ground.receiveShadow = true;
+scene.add(ground);
+const blob = new THREE.Mesh(
+  new THREE.PlaneGeometry(2.9, 2.9).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ map: contactShadowTexture(), transparent: true, depthWrite: false }),
+);
+blob.position.y = 0.002;
+scene.add(blob);
+
+// The diorama.
+const wallZ = -0.12;
+const frontZ = wallZ + WALL.T / 2;
+const turntable = buildTurntable([
+  { x: 0.4, z: frontZ + 0.08, r: 0.15 },
+  { x: 0.22, z: frontZ + 0.12, r: 0.08 },
+  { x: 0.6, z: frontZ + 0.16, r: 0.07 },
+]);
+scene.add(turntable);
+const wall = buildWall({ mural: muralTexture(), dirt: dirtMaskTexture(), moss: mossMaskTexture() });
+wall.position.set(0, TABLE.H, wallZ);
+wall.add(buildMoss(), buildIvy());
+turntable.add(wall);
+const bench = buildBench();
+bench.position.set(-0.33, TABLE.H, frontZ + 0.13);
+bench.rotation.y = 0.04;
+turntable.add(bench);
+const lamp = buildLamp();
+lamp.position.set(-0.6, TABLE.H, frontZ + 0.07);
+turntable.add(lamp);
+turntable.add(
+  buildGrass([
+    [-0.63, frontZ + 0.03], [-0.55, frontZ + 0.1], [-0.18, frontZ + 0.02], [0.05, frontZ + 0.03], [0.7, frontZ + 0.04],
+    [0.62, frontZ + 0.02], [-0.72, frontZ + 0.02], [0.32, frontZ + 0.03], [-0.45, frontZ + 0.24], [0.55, frontZ + 0.3],
+  ]),
+  buildPlants([
+    [-0.66, frontZ + 0.06, 14], [-0.52, frontZ + 0.03, 8], [-0.2, frontZ + 0.03, 7], [0.66, frontZ + 0.05, 9], [0.12, frontZ + 0.02, 5],
+  ]),
+);
+const impact = new THREE.Vector3(0.4, TABLE.H + wallHeight() * 0.52, frontZ + 0.003);
+const water = new Water(new THREE.Vector3(1.75, 1.05, 1.2), new THREE.Vector3(1.05, 0.95, 0.75), impact, new THREE.Vector3(0, 0, 1), softDotTexture());
+turntable.add(water.group);
+
+// Post: ambient occlusion, tilt-shift depth of field, bloom, filmic tone, vignette, anti-aliasing.
+const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
+composer.addPass(new RenderPass(scene, camera));
+const ao = new N8AOPostPass(scene, camera, SHOT_W, SHOT_H);
+ao.configuration.aoRadius = 0.09;
+ao.configuration.distanceFalloff = 1.0;
+ao.configuration.intensity = 2.6;
+ao.configuration.color = new THREE.Color('#3a1c0c');
+ao.configuration.gammaCorrection = false;
+ao.setQualityMode('High');
+composer.addPass(ao);
+const dof = new DepthOfFieldEffect(camera, { focusDistance: camDist, focusRange: 0.5, bokehScale: 4.5, resolutionScale: 0.75 });
+dof.target = new THREE.Vector3(0, TABLE.H + wallHeight() * 0.5, frontZ);
+composer.addPass(new EffectPass(camera, dof));
+composer.addPass(
+  new EffectPass(
+    camera,
+    new BloomEffect({ luminanceThreshold: 0.78, luminanceSmoothing: 0.2, intensity: 0.55, mipmapBlur: true, radius: 0.7 }),
+    new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
+    new HueSaturationEffect({ saturation: 0.1 }),
+    new BrightnessContrastEffect({ contrast: 0.06 }),
+    new VignetteEffect({ offset: 0.32, darkness: 0.22 }),
+  ),
+);
+composer.addPass(new EffectPass(camera, new SMAAEffect()));
+
+function resize(): void {
+  const ww = window.innerWidth;
+  const wh = window.innerHeight;
+  let w = ww;
+  let h = wh;
+  if (fixedSize) {
+    w = SHOT_W;
+    h = SHOT_H;
+    const k = Math.min(ww / w, wh / h);
+    renderer.domElement.style.width = `${Math.floor(w * k)}px`;
+    renderer.domElement.style.height = `${Math.floor(h * k)}px`;
+    renderer.domElement.style.margin = `${Math.floor((wh - h * k) / 2)}px auto 0`;
+  }
+  renderer.setSize(w, h, !fixedSize);
+  composer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Turn the turntable: two-finger swipe, mouse drag or Q/E. Pinch or wheel to zoom.
+let spin = 0;
+let spinVel = 0;
+const canvas = renderer.domElement;
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    if (e.ctrlKey) camDist = THREE.MathUtils.clamp(camDist * (1 + e.deltaY * 0.01), 2.6, 6.2);
+    else {
+      spinVel += e.deltaX * 0.0006;
+      camDist = THREE.MathUtils.clamp(camDist * (1 + e.deltaY * 0.0015), 2.6, 6.2);
+    }
+  },
+  { passive: false },
+);
+let dragX: number | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  dragX = e.clientX;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (dragX === null) return;
+  spinVel = (e.clientX - dragX) * 0.0045;
+  dragX = e.clientX;
+});
+canvas.addEventListener('pointerup', () => {
+  dragX = null;
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'q' || e.key === 'Q') spinVel -= 0.02;
+  if (e.key === 'e' || e.key === 'E') spinVel += 0.02;
+});
+
+let last = performance.now();
+let frames = 0;
+function frame(now: number): void {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  spin += spinVel;
+  spinVel *= Math.pow(0.04, dt);
+  turntable.rotation.y = spin;
+  placeCamera();
+  water.update(dt);
+  composer.render(dt);
+  if (++frames === 45) (window as unknown as { __ready: boolean }).__ready = true;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Dev helper: render a frame and save it as a PNG through the dev server.
+(window as unknown as { __shot: (name: string) => Promise<string> }).__shot = async (name: string) => {
+  for (let i = 0; i < 3; i++) composer.render(1 / 60);
+  const data = renderer.domElement.toDataURL('image/png');
+  const res = await fetch('/__shot', { method: 'POST', body: JSON.stringify({ name, data }) });
+  return res.text();
+};
