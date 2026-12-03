@@ -37,7 +37,13 @@ void main() {
 }
 `;
 
-// One frame of spraying: dirt comes off along the swept segment, strongest in the middle of the spot.
+/** Wetness: how far around the spot the spray soaks the wall, and how long the wall takes to dry. */
+export const WET = { radius: 0.075, dryTime: 9 };
+/** Water running down from wet spots: speed in m/s and how fast a rivulet thins out per meter. */
+const DRIP = { speed: 0.08, fade: 5.8 };
+
+// One frame: dirt comes off along the swept segment, strongest in the middle of the spot;
+// the spray soaks a wider spot, water runs down in a few thin rivulets, and everything slowly dries.
 const SPRAY_FRAG = /* glsl */ `
 uniform sampler2D uPrev;
 uniform vec2 uFace;
@@ -45,7 +51,13 @@ uniform vec2 uA;
 uniform vec2 uB;
 uniform float uRadius;
 uniform float uDose;
+uniform float uWetRadius;
+uniform float uWetOn;
+uniform float uDry;
+uniform float uDripUv;
+uniform float uDripKeep;
 varying vec2 vUv;
+${NOISE_GLSL}
 float segDist(vec2 p, vec2 a, vec2 b) {
   vec2 ab = b - a;
   float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
@@ -53,9 +65,16 @@ float segDist(vec2 p, vec2 a, vec2 b) {
 }
 void main() {
   vec4 m = texture2D(uPrev, vUv);
-  float d = segDist(vUv * uFace, uA, uB);
+  vec2 p = vUv * uFace;
+  float d = segDist(p, uA, uB);
   float k = 1.0 - smoothstep(0.2, 1.0, d / uRadius);
   m.rgb = max(m.rgb - uDose * k, 0.0);
+  float above = texture2D(uPrev, vUv + vec2(0.0, uDripUv)).a;
+  float lane = smoothstep(0.62, 0.82, w_noise(vec2(p.x * 160.0, 0.5)));
+  float wet = max(m.a, above * uDripKeep * lane);
+  wet = max(wet - uDry, 0.0);
+  wet = max(wet, uWetOn * (1.0 - smoothstep(0.5, 1.0, d / uWetRadius)));
+  m.a = wet;
   gl_FragColor = m;
 }
 `;
@@ -74,6 +93,8 @@ export class DirtMask {
   private readonly quad = new FullScreenQuad();
   private readonly initMat: THREE.ShaderMaterial;
   private readonly sprayMat: THREE.ShaderMaterial;
+  /** Seconds until the last spray has dried and run off; the pass can rest after that. */
+  private wetLeft = 0;
 
   constructor(renderer: THREE.WebGLRenderer, size = { w: 1024, h: 512 }) {
     this.renderer = renderer;
@@ -108,6 +129,11 @@ export class DirtMask {
         uB: { value: new THREE.Vector2() },
         uRadius: { value: SPRAY.radius },
         uDose: { value: 0 },
+        uWetRadius: { value: WET.radius },
+        uWetOn: { value: 0 },
+        uDry: { value: 0 },
+        uDripUv: { value: 0 },
+        uDripKeep: { value: 1 },
       },
       depthTest: false,
       depthWrite: false,
@@ -117,19 +143,32 @@ export class DirtMask {
   /** Covers the whole face with fresh dirt. Also compiles the spray pass, so the first stroke doesn't stall. */
   reset(): void {
     this.draw(this.initMat, this.targets[this.current]);
+    this.wetLeft = 0;
     this.update(0, { a: new THREE.Vector2(), b: new THREE.Vector2(), dose: 0, wet: false });
   }
 
-  /** Applies one frame of spraying. Nothing to do without a stamp. */
-  update(_dt: number, stamp: SprayStamp | null): void {
-    if (!stamp) return;
+  /** One frame: spraying (if there is a stamp), running water and drying. */
+  update(dt: number, stamp: SprayStamp | null): void {
+    if (stamp?.wet) this.wetLeft = WET.dryTime + 2;
+    if (!stamp && this.wetLeft <= 0) return;
+    this.wetLeft -= dt;
     const src = this.targets[this.current];
     const dst = this.targets[1 - this.current];
     const u = this.sprayMat.uniforms;
     u.uPrev.value = src.texture;
-    u.uA.value.copy(stamp.a);
-    u.uB.value.copy(stamp.b);
-    u.uDose.value = stamp.dose;
+    if (stamp) {
+      u.uA.value.copy(stamp.a);
+      u.uB.value.copy(stamp.b);
+    } else {
+      u.uA.value.set(-10, -10);
+      u.uB.value.set(-10, -10);
+    }
+    u.uDose.value = stamp ? stamp.dose : 0;
+    u.uWetOn.value = stamp?.wet ? 1 : 0;
+    u.uDry.value = dt / WET.dryTime;
+    const drip = DRIP.speed * dt;
+    u.uDripUv.value = drip / FACE.H;
+    u.uDripKeep.value = Math.exp(-DRIP.fade * drip);
     this.draw(this.sprayMat, dst);
     this.current = 1 - this.current;
     this.uniform.value = dst.texture;

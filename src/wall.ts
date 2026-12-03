@@ -41,6 +41,28 @@ ${NOISE_GLSL}
 ${FLAKE_GLSL}
 `;
 
+// Fresh-washed brick glistens: thin streaks of water slide down it and a few beads twinkle in the low sun.
+// Both fade as the wall dries. Stylized on purpose: a real wet wall seen head-on reflects only ~4%.
+const FRAG_GLINTS = /* glsl */ `
+{
+  // A soft highlight from a light behind the camera; each brick's slight tilt catches it differently.
+  vec3 w_V = normalize(vViewPosition);
+  vec3 w_H = normalize(normalize(vec3(0.35, 0.55, 1.0)) + w_V);
+  float w_spec = pow(max(dot(normal, w_H), 0.0), 120.0);
+  totalEmissiveRadiance += vec3(1.0, 0.93, 0.85) * w_spec * wWet * 1.2;
+  float s_n = w_noise(vec2(w_fp.x * 260.0, w_fp.y * 14.0 + uTime * 3.0));
+  totalEmissiveRadiance += vec3(0.95, 0.97, 1.0) * smoothstep(0.8, 0.95, s_n) * wWet * wWet * 0.22;
+  vec2 g_c = w_fp * 160.0;
+  vec2 g_id = floor(g_c);
+  vec2 g_f = fract(g_c) - 0.5;
+  float g_h = w_hash(g_id + 7.13);
+  float g_on = step(0.965, g_h);
+  float g_tw = pow(0.5 + 0.5 * sin(uTime * (2.0 + 4.0 * fract(g_h * 31.7)) + g_h * 60.0), 6.0);
+  float g_dot = smoothstep(0.4, 0.0, length(g_f));
+  totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * (g_on * g_tw * g_dot * wWet * 6.0);
+}
+`;
+
 // Textures and derivatives are taken outside any branch: they are undefined in non-uniform control flow.
 const FRAG_COLOR = /* glsl */ `
 vec3 w_lp = vLocalPos;
@@ -77,12 +99,15 @@ vec3 w_grime = mix(vec3(0.018, 0.012, 0.007), vec3(0.06, 0.042, 0.022), w_fbm(w_
 // Only the brick shows faintly through the grime, never the mural: the sun stays a surprise.
 vec3 w_dirty = mix(w_grime, w_brick * 0.35, 0.3);
 w_dirty *= 0.82 + 0.34 * w_noise(vec2(w_lp.x * 120.0, w_lp.y * 3.0));
+// Flake edges: the dirt is a little darker right at its border, so chips read crisply.
+w_dirty *= 1.0 - 0.35 * (1.0 - smoothstep(0.5, 0.58, w_t)) * w_front;
 vec3 w_col = mix(w_clean, w_dirty, w_d);
 float w_mm = smoothstep(0.5, 0.8, w_moss + (w_fbm(w_lp.xy * 55.0 + 3.1) - 0.5) * 0.55) * w_d;
 vec3 w_mossCol = mix(vec3(0.022, 0.034, 0.005), vec3(0.075, 0.095, 0.016), w_fbm(w_lp.xy * 70.0 + w_lp.z * 30.0));
 w_col = mix(w_col, w_mossCol, w_mm);
 float wWet = w_wet * w_front;
-w_col *= mix(1.0, 0.92, wWet);
+// Wet paint and brick look deeper and richer, then lighten again as they dry.
+w_col = mix(w_col, pow(max(w_col, 0.0), vec3(1.1)) * 0.95, wWet);
 diffuseColor.rgb = w_col;
 `;
 
@@ -114,12 +139,13 @@ export function patchWallMaterial(mat: THREE.MeshStandardMaterial, tex: WallText
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + FRAG_PARS)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_COLOR)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + FRAG_GLINTS)
       .replace(
         '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.16, wWet);',
+        '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.14, wWet);',
       );
   };
-  mat.customProgramCacheKey = () => 'wall-grime-v2';
+  mat.customProgramCacheKey = () => 'wall-grime-v7';
 }
 
 interface Brick {
