@@ -27,11 +27,15 @@ import { capture, TurntableControls } from './controls';
 import { WaterSound } from './audio';
 import { Hud } from './hud';
 import { cleanPercent } from './progress';
+import { ResolutionGovernor } from './perf';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
-const SHOT_W = 1536;
-const SHOT_H = 1024;
-const fixedSize = new URLSearchParams(location.search).has('shot');
+// ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
+const params = new URLSearchParams(location.search);
+const sizeParam = params.get('size')?.match(/^(\d+)x(\d+)$/);
+const SHOT_W = sizeParam ? Number(sizeParam[1]) : 1536;
+const SHOT_H = sizeParam ? Number(sizeParam[2]) : 1024;
+const fixedSize = params.has('shot') || Boolean(sizeParam);
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.setPixelRatio(fixedSize ? 1 : Math.min(window.devicePixelRatio, 2));
@@ -308,11 +312,21 @@ function tick(dt: number, draw = true): void {
   if (draw) composer.render(dt);
 }
 
+// Keep ~60 fps: if frames run slow, render fewer pixels (the HTML layer stays sharp). Fixed-size shots don't adapt.
+const governor = new ResolutionGovernor(renderer.getPixelRatio());
 let last = performance.now();
 let frames = 0;
 function frame(now: number): void {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const interval = now - last;
+  const dt = Math.min(0.05, interval / 1000);
   last = now;
+  if (!fixedSize) {
+    const ratio = governor.frame(interval);
+    if (ratio !== null) {
+      renderer.setPixelRatio(ratio);
+      resize();
+    }
+  }
   tick(dt);
   if (++frames === 45) (window as unknown as { __ready: boolean }).__ready = true;
   requestAnimationFrame(frame);
@@ -376,6 +390,13 @@ Object.assign(window, {
     },
     get audio(): { context: string; target: number } {
       return sound.state;
+    },
+    /** The post-processing passes, to switch them off one by one when profiling. */
+    get passes(): { enabled: boolean; name: string }[] {
+      return composer.passes;
+    },
+    get pixelRatio(): number {
+      return renderer.getPixelRatio();
     },
     get percent(): number {
       return percent;
