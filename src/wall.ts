@@ -86,7 +86,7 @@ float w_moss = 0.0;
 float w_wet = 0.0;
 if (w_front > 0.5) {
   w_d = smoothstep(0.5 - w_aa, 0.5 + w_aa, w_t);
-  w_wet = w_mask.a;
+  w_wet = min(w_mask.a, 1.0); // above 1 is runoff (mask.ts): the wall can't look wetter than soaked
   w_moss = w_frontMoss;
   if (w_muv.x >= 0.0 && w_muv.x <= 1.0 && w_muv.y >= 0.0 && w_muv.y <= 1.0) {
     w_clean = mix(w_clean, pow(w_m.rgb, vec3(1.15)) * (0.95 + 0.12 * w_noise(w_lp.xy * 260.0)), w_m.a * 0.96);

@@ -41,7 +41,36 @@ void main() {
 /** Wetness: how far around the spot the spray soaks the wall, and how long the wall takes to dry. */
 export const WET = { radius: 0.075, dryTime: 9 };
 /** Water running down from wet spots: speed in m/s and how fast a rivulet thins out per meter. */
-const DRIP = { speed: 0.08, fade: 5.8, rinse: 0.35 };
+export const DRIP = { speed: 0.08, fade: 5.8 };
+/**
+ * Runoff: where the spray pours more water than the wall holds, wetness climbs above 1 (up to 1 + max) and runs
+ * down the lanes. Only that running water rinses grime off, so clean drip trails grow under carefully washed spots
+ * and never under a quick wave. soak: runoff per unit of dose; drain: runoff per second that stops once the spray
+ * moves on; rinse: grime per second that running water takes off, per unit of runoff.
+ */
+export const RUNOFF = { soak: 4, max: 2, drain: 2, rinse: 2 };
+/** Seconds the spray pass keeps running after the last spray: the runoff drains, then the wall dries. */
+export const SETTLE = WET.dryTime + RUNOFF.max / RUNOFF.drain + 1;
+
+const OFF = new THREE.Vector2(-10, -10);
+
+/** The spray pass's inputs for one frame. Shared with the CPU twin of the pass that the tests run. */
+export function sprayInputs(dt: number, stamp: SprayStamp | null) {
+  const drip = DRIP.speed * dt;
+  return {
+    a: stamp ? stamp.a : OFF,
+    b: stamp ? stamp.b : OFF,
+    dose: stamp ? stamp.dose : 0,
+    wetOn: stamp?.wet ? 1 : 0,
+    dry: dt / WET.dryTime,
+    dripUv: drip / FACE.H,
+    dripKeep: Math.exp(-DRIP.fade * drip),
+    water: (stamp ? stamp.dose : 0) * RUNOFF.soak,
+    drain: RUNOFF.drain * dt,
+    rinse: RUNOFF.rinse * dt,
+    wetMax: 1 + RUNOFF.max,
+  };
+}
 
 // One frame: dirt comes off along the swept segment, strongest in the middle of the spot;
 // the spray soaks a wider spot, water runs down in a few thin rivulets, and everything slowly dries.
@@ -57,7 +86,10 @@ uniform float uWetOn;
 uniform float uDry;
 uniform float uDripUv;
 uniform float uDripKeep;
+uniform float uWater;
+uniform float uDrain;
 uniform float uRinse;
+uniform float uWetMax;
 varying vec2 vUv;
 ${NOISE_GLSL}
 float segDist(vec2 p, vec2 a, vec2 b) {
@@ -74,11 +106,17 @@ void main() {
   float above = texture2D(uPrev, vUv + vec2(0.0, uDripUv)).a;
   float lane = smoothstep(0.62, 0.82, w_noise(vec2(p.x * 160.0, 0.5)));
   float carried = above * uDripKeep * lane;
-  // Running water rinses a little grime off on its way down, leaving clean drip trails under washed spots.
-  m.rgb = max(m.rgb - carried * uRinse, 0.0);
-  float wet = max(m.a, carried);
-  wet = max(wet - uDry, 0.0);
-  wet = max(wet, uWetOn * (1.0 - smoothstep(0.5, 1.0, d / uWetRadius)));
+  // Only running water (wetness above 1) rinses grime off: clean drip trails grow under thoroughly washed spots,
+  // never under a quick wave.
+  m.rgb = max(m.rgb - max(carried - 1.0, 0.0) * uRinse, 0.0);
+  // Runoff drains away where it was poured; water arriving from above keeps running. Below 1 the wall dries as before.
+  float own = m.a > 1.0 ? max(m.a - uDrain, 1.0) : m.a;
+  float wet = max(own, carried);
+  if (wet <= 1.0) wet = max(wet - uDry, 0.0);
+  // The spray wets its spot at once; where the wall is already soaked, the water it pours becomes runoff.
+  float film = uWetOn * (1.0 - smoothstep(0.5, 1.0, d / uWetRadius));
+  wet = max(wet, film);
+  if (wet >= 1.0) wet = min(wet + film * uWater, uWetMax);
   m.a = wet;
   gl_FragColor = m;
 }
@@ -168,7 +206,10 @@ export class DirtMask {
         uDry: { value: 0 },
         uDripUv: { value: 0 },
         uDripKeep: { value: 1 },
+        uWater: { value: 0 },
+        uDrain: { value: 0 },
         uRinse: { value: 0 },
+        uWetMax: { value: 1 + RUNOFF.max },
       },
       depthTest: false,
       depthWrite: false,
@@ -221,27 +262,25 @@ export class DirtMask {
 
   /** One frame: spraying (if there is a stamp), running water and drying. */
   update(dt: number, stamp: SprayStamp | null): void {
-    if (stamp?.wet) this.wetLeft = WET.dryTime + 2;
+    if (stamp?.wet) this.wetLeft = SETTLE;
     if (!stamp && this.wetLeft <= 0) return;
     this.wetLeft -= dt;
     const src = this.targets[this.current];
     const dst = this.targets[1 - this.current];
     const u = this.sprayMat.uniforms;
+    const s = sprayInputs(dt, stamp);
     u.uPrev.value = src.texture;
-    if (stamp) {
-      u.uA.value.copy(stamp.a);
-      u.uB.value.copy(stamp.b);
-    } else {
-      u.uA.value.set(-10, -10);
-      u.uB.value.set(-10, -10);
-    }
-    u.uDose.value = stamp ? stamp.dose : 0;
-    u.uWetOn.value = stamp?.wet ? 1 : 0;
-    u.uDry.value = dt / WET.dryTime;
-    const drip = DRIP.speed * dt;
-    u.uDripUv.value = drip / FACE.H;
-    u.uDripKeep.value = Math.exp(-DRIP.fade * drip);
-    u.uRinse.value = DRIP.rinse * dt;
+    u.uA.value.copy(s.a);
+    u.uB.value.copy(s.b);
+    u.uDose.value = s.dose;
+    u.uWetOn.value = s.wetOn;
+    u.uDry.value = s.dry;
+    u.uDripUv.value = s.dripUv;
+    u.uDripKeep.value = s.dripKeep;
+    u.uWater.value = s.water;
+    u.uDrain.value = s.drain;
+    u.uRinse.value = s.rinse;
+    u.uWetMax.value = s.wetMax;
     this.draw(this.sprayMat, dst);
     this.current = 1 - this.current;
     this.uniform.value = dst.texture;
