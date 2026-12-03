@@ -29,7 +29,7 @@ There are no direct studies ([Live Science](https://www.livescience.com/62091-od
 
 - Kenney audio packs are CC0 ([kenney.nl/support](https://kenney.nl/support)); check each pack's license file.
 - Freesound with the "Creative Commons 0" filter; no CC0 pressure-washer recording found yet.
-- Safest and most original: record our own garden hose or a cheap pressure washer.
+- **Decision (Alex, 2026-12-03): free sounds only, no recordings of our own.** Other free libraries to check, each under its own license: Pixabay sound effects, Mixkit, the Sonniss GDC audio bundles. Every sound gets a row in `CREDITS.md`.
 
 ## Unverified
 
