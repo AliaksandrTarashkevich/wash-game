@@ -9,25 +9,22 @@ Levels: 1 — a brick garden wall with a mural hidden under the dirt (turntable)
 
 ## Where files go
 
-Everything goes into the game's media folder, outside Git: `~/Developer/AI-Studio/media/007-wash-game/`. Create missing folders.
+Save every image into the inbox folder `~/Developer/AI-Studio/creator-os/generated_images/wash-game/` (create it if missing), under its inbox name from the table: the target folder and file joined by dashes, for example `gen-D-brick.png`. Claude then moves each file to its final place in the game's media folder, `~/Developer/AI-Studio/media/007-wash-game/`. Do not edit any other files.
 
-| Batch | Folder | Files |
-| --- | --- | --- |
-| 1 — concept frames | `concepts/` | `wall-A.png`, `wall-D.png`, `pig-A.png`, `pig-D.png`, `cottage-A.png`, `cottage-D.png`, optional `shelf-A.png` |
-| 2 — level 1 art | `gen/A/` | `mural.png`, `ui-icons.png` |
-| 2 — level 1 art | `gen/D/` | `mural.png`, `ui-icons.png`, `brick.png`, `wood.png`, `grime.png`, `mud.png`, `moss.png`, `grass.png` |
-| 3 — model sheets | `models/` | `pig.png`, `cleaner.png`, optional `cleaner-back.png` |
+| Batch | Status | Final place | Inbox names |
+| --- | --- | --- | --- |
+| 1 — concept frames | done, 2026-12-03 | `concepts/` | — |
+| 2 — level 1 art, look A | go | `gen/A/` | `gen-A-mural.png`, `gen-A-ui-icons.png`, `gen-A-brick.png`, `gen-A-grime.png`, `gen-A-moss.png`, `gen-A-mud.png` |
+| 2 — level 1 art, look D | go | `gen/D/` | `gen-D-mural.png`, `gen-D-ui-icons.png`, `gen-D-brick.png`, `gen-D-wood.png`, `gen-D-grime.png`, `gen-D-mud.png`, `gen-D-moss.png`, `gen-D-grass.png` |
+| 3 — model sheets | go | `models/` | `models-pig.png`, `models-cleaner.png`, optional `models-cleaner-back.png` |
 
-After saving each file, add a line to `GEN_LOG.md` in the same media folder: date, file, prompt number, a short note (for example, "second try: the first one had letters on the wall"). If you cannot write files, give each image to Alex with its target file name.
+Keep `GEN_LOG.md` in the inbox too: one line per file with date, inbox name, prompt number and a short note (for example, "second try: the first one had letters on the wall").
 
-**If the media folder is read-only for you** (it was for batch 1): save into your own output folder and name each file after its target, folder included, for example `gen-D-brick.png` or `concepts-wall-A.png`. Claude moves them into place.
+The reference images the prompts ask you to attach are in `~/Developer/AI-Studio/media/007-wash-game/concepts/`.
 
-## Order and the stop point
+## Order
 
-1. Generate batch 1.
-2. **Stop.** Show Alex the frames in pairs, A next to D for each scene, and wait for his answer.
-3. Start batch 2 only after he says go. If he drops look D, skip every D file. For batch 2, attach the matching concept frame (`concepts/wall-A.png` or `concepts/wall-D.png`) as the style reference.
-4. Batch 3 also waits for his go.
+Batch 1 is done. Alex gave the go for batches 2 and 3 on 2026-12-03: run batch 2, then batch 3, without stopping in between. Attach the reference image named for each prompt.
 
 ## Rules for every image
 
@@ -149,7 +146,7 @@ Camera: straight on, slightly below eye level, shallow depth of field.
 Mood: proud, calm, cozy. No text, no letters, no logos, no UI.
 ```
 
-## Batch 2 — level 1 art (only after Alex's go)
+## Batch 2 — level 1 art (go: Alex, 2026-12-03)
 
 Attach the matching concept frame as the style reference: `concepts/wall-A.png` for files in `gen/A/`, `concepts/wall-D.png` for files in `gen/D/`.
 
@@ -203,9 +200,28 @@ Style: hand-painted in gouache and watercolor, visible soft brush strokes and fi
 | `moss.png` | soft green moss and pale lichen covering the whole surface, fuzzy and uneven |
 | `grass.png` | short lawn grass seen from above, fresh green with gentle variation, a few tiny clover leaves |
 
-## Batch 3 — model sheets for 3D (only after Alex's go)
+### 19–22. Tileable textures, look A: `gen/A/brick.png`, `grime.png`, `moss.png`, `mud.png`
 
-These images are turned into 3D models by an image-to-3D tool, so they follow its rules: one object, transparent background, even light, nothing else in the frame. Save them as PNG with real transparency.
+The same idea as the D textures, in the miniature look. Attach `concepts/wall-A.png`.
+
+```text
+Seamless tileable texture, square (1:1). Viewed straight on, flat and evenly lit: no shadows, no highlights, no perspective, no vignette, nothing lying on top, no text. The pattern must continue across the left/right and top/bottom edges.
+
+Subject: {SUBJECT}
+
+Style: the surface of a handmade miniature model, like the attached reference photo: chunky, slightly irregular shapes, soft color, crisp small details, no photo noise. Match its colors.
+```
+
+| File | {SUBJECT} |
+| --- | --- |
+| `brick.png` | old garden bricks: warm terracotta and brick red, some darker and some lighter, chipped corners and edges, cream mortar, slightly irregular rows, clean |
+| `grime.png` | a layer of dark brown-grey grime and soot covering the whole surface, with streaks running downward and darker blotches |
+| `moss.png` | thick dark-green moss with yellow-green tips and pale lichen spots, covering the whole surface, fuzzy and clumpy |
+| `mud.png` | thick, wet, dark-brown mud covering the whole surface, with glossy wet spots, small clumps and drips |
+
+## Batch 3 — model sheets for 3D (go: Alex, 2026-12-03)
+
+These images are turned into 3D models by an image-to-3D tool, so they follow its rules: one object, transparent background, even light, nothing else in the frame. Save them as PNG with real transparency. If your tool cannot make a transparent background, use pure white (#FFFFFF) and say so.
 
 ### 16. `models/pig.png` — reference: `concepts/pig-A.png`
 
@@ -250,4 +266,4 @@ The same figurine as in the attached image, in exactly the same A-pose, seen str
 
 ## When you are done
 
-Tell Alex which files you saved and where, which ones needed retries and why, and anything you could not make well.
+Tell Alex which files you saved in the inbox, which ones needed retries and why, and anything you could not make well. Do not touch any other files, including the build log.
