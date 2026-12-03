@@ -135,14 +135,14 @@ export class DirtMask {
     this.uniform.value = dst.texture;
   }
 
-  /** The grime (G) at a point of the face, read back synchronously. For dev checks only: it stalls the GPU. */
-  grimeAt(x: number, y: number): number {
+  /** The mask texel [mud, grime, moss, wet] at a point of the face, read back synchronously. Dev checks only: it stalls the GPU. */
+  sample(x: number, y: number): number[] {
     const t = this.targets[this.current];
     const px = Math.min(t.width - 1, Math.max(0, Math.floor((x / FACE.W) * t.width)));
     const py = Math.min(t.height - 1, Math.max(0, Math.floor((y / FACE.H) * t.height)));
     const buf = new Uint16Array(4);
     this.renderer.readRenderTargetPixels(t, px, py, 1, 1, buf);
-    return THREE.DataUtils.fromHalfFloat(buf[1]);
+    return Array.from(buf, (h) => THREE.DataUtils.fromHalfFloat(h));
   }
 
   private draw(mat: THREE.Material, target: THREE.WebGLRenderTarget): void {

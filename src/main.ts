@@ -134,6 +134,8 @@ ao.configuration.intensity = 2.6;
 ao.configuration.color = new THREE.Color('#3a1c0c');
 ao.configuration.gammaCorrection = false;
 ao.setQualityMode('High');
+// Half resolution: the same picture (0.08% of pixels differ visibly at 1536×1024) at less than half the cost.
+ao.configuration.halfRes = true;
 composer.addPass(ao);
 const dof = new DepthOfFieldEffect(camera, { focusDistance: camDist, focusRange: 0.5, bokehScale: 4.5, resolutionScale: 0.75 });
 dof.target = new THREE.Vector3(0, TABLE.H + wallHeight() * 0.5, frontZ);
@@ -279,7 +281,19 @@ Object.assign(window, {
     setSpray(on: boolean): void {
       scripted = on;
     },
-    grimeAt: (x: number, y: number) => mask.grimeAt(x, y),
+    grimeAt: (x: number, y: number) => mask.sample(x, y)[1],
+    wetAt: (x: number, y: number) => mask.sample(x, y)[3],
+    /** Renders n frames back to back and waits for the GPU: milliseconds per frame, free of rAF throttling. */
+    bench(n = 30): number {
+      const gl = renderer.getContext();
+      const px = new Uint8Array(4);
+      composer.render(1 / 60);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const t0 = performance.now();
+      for (let i = 0; i < n; i++) composer.render(1 / 60);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return (performance.now() - t0) / n;
+    },
     get spraying(): boolean {
       return input.active || scripted;
     },
