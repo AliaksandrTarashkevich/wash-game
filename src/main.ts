@@ -207,16 +207,19 @@ const sound = new WaterSound();
 muteWhenAway(sound, window, document);
 window.addEventListener('pointerdown', () => sound.unlock());
 window.addEventListener('keydown', () => sound.unlock());
+// Tap timing uses the events' own timestamps. With another mouse button held, a left press or release arrives
+// as a move (or as the other button's pointerup), so the hold follows e.buttons.
 canvas.addEventListener('pointerdown', (e) => {
   setPointer(e);
   if (e.button !== 0) return;
   capture(canvas, e.pointerId);
-  input.pointerDown(performance.now());
+  input.pointerDown(e.timeStamp);
 });
-canvas.addEventListener('pointermove', setPointer);
-canvas.addEventListener('pointerup', (e) => {
-  if (e.button === 0) input.pointerUp(performance.now());
+canvas.addEventListener('pointermove', (e) => {
+  setPointer(e);
+  input.syncButtons(e.buttons, e.timeStamp);
 });
+canvas.addEventListener('pointerup', (e) => input.syncButtons(e.buttons, e.timeStamp));
 canvas.addEventListener('pointercancel', () => input.cancel());
 window.addEventListener('blur', () => input.cancel());
 window.addEventListener('keydown', (e) => {

@@ -70,12 +70,16 @@ export class TurntableControls {
       capture(el, e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
-      if (this.dragX === null) return;
-      this.dragged += (e.clientX - this.dragX) * DRAG_SPIN;
+      // With another mouse button held, the right button's press or release arrives as a move: follow e.buttons.
+      if ((e.buttons & 2) === 0) {
+        this.dragX = null;
+        return;
+      }
+      if (this.dragX !== null) this.dragged += (e.clientX - this.dragX) * DRAG_SPIN;
       this.dragX = e.clientX;
     });
     const endDrag = (e: PointerEvent) => {
-      if (e.button === 2 || e.type === 'pointercancel') this.dragX = null;
+      if ((e.buttons & 2) === 0 || e.type === 'pointercancel') this.dragX = null;
     };
     el.addEventListener('pointerup', endDrag);
     el.addEventListener('pointercancel', endDrag);

@@ -43,6 +43,29 @@ describe('SprayInput', () => {
     expect(s.active).toBe(false);
   });
 
+  it('a hold ends when the left button comes up while the right one is still down', () => {
+    const s = new SprayInput();
+    s.pointerDown(0);
+    s.syncButtons(2, 900);
+    expect(s.active).toBe(false);
+  });
+
+  it('a left press while the right button is held sprays until the left comes up', () => {
+    const s = new SprayInput();
+    s.syncButtons(3, 0);
+    expect(s.active).toBe(true);
+    s.syncButtons(2, 900);
+    expect(s.active).toBe(false);
+  });
+
+  it('moving with no button down leaves a toggled spray on', () => {
+    const s = new SprayInput();
+    s.pointerDown(0);
+    s.pointerUp(100);
+    s.syncButtons(0, 500);
+    expect(s.active).toBe(true);
+  });
+
   it('releases holds on blur', () => {
     const s = new SprayInput();
     s.pointerDown(0);

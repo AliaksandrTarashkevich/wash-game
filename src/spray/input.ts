@@ -24,6 +24,16 @@ export class SprayInput {
     this.latched = ms - this.downAt < CLICK_MS ? !this.latchedAtDown : false;
   }
 
+  /**
+   * Follows the left button through `e.buttons` (bit 1). With another mouse button held, a left press or
+   * release arrives as a pointermove, and the last release as the other button's pointerup, so the bit is the truth.
+   */
+  syncButtons(buttons: number, ms: number): void {
+    const left = (buttons & 1) !== 0;
+    if (left && !this.held) this.pointerDown(ms);
+    else if (!left) this.pointerUp(ms);
+  }
+
   keyDown(): void {
     this.space = true;
   }
