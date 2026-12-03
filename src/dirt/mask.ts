@@ -41,7 +41,7 @@ void main() {
 /** Wetness: how far around the spot the spray soaks the wall, and how long the wall takes to dry. */
 export const WET = { radius: 0.075, dryTime: 9 };
 /** Water running down from wet spots: speed in m/s and how fast a rivulet thins out per meter. */
-const DRIP = { speed: 0.08, fade: 5.8 };
+const DRIP = { speed: 0.08, fade: 5.8, rinse: 0.35 };
 
 // One frame: dirt comes off along the swept segment, strongest in the middle of the spot;
 // the spray soaks a wider spot, water runs down in a few thin rivulets, and everything slowly dries.
@@ -57,6 +57,7 @@ uniform float uWetOn;
 uniform float uDry;
 uniform float uDripUv;
 uniform float uDripKeep;
+uniform float uRinse;
 varying vec2 vUv;
 ${NOISE_GLSL}
 float segDist(vec2 p, vec2 a, vec2 b) {
@@ -72,7 +73,10 @@ void main() {
   m.rgb = max(m.rgb - uDose * k, 0.0);
   float above = texture2D(uPrev, vUv + vec2(0.0, uDripUv)).a;
   float lane = smoothstep(0.62, 0.82, w_noise(vec2(p.x * 160.0, 0.5)));
-  float wet = max(m.a, above * uDripKeep * lane);
+  float carried = above * uDripKeep * lane;
+  // Running water rinses a little grime off on its way down, leaving clean drip trails under washed spots.
+  m.rgb = max(m.rgb - carried * uRinse, 0.0);
+  float wet = max(m.a, carried);
   wet = max(wet - uDry, 0.0);
   wet = max(wet, uWetOn * (1.0 - smoothstep(0.5, 1.0, d / uWetRadius)));
   m.a = wet;
@@ -164,6 +168,7 @@ export class DirtMask {
         uDry: { value: 0 },
         uDripUv: { value: 0 },
         uDripKeep: { value: 1 },
+        uRinse: { value: 0 },
       },
       depthTest: false,
       depthWrite: false,
@@ -236,6 +241,7 @@ export class DirtMask {
     const drip = DRIP.speed * dt;
     u.uDripUv.value = drip / FACE.H;
     u.uDripKeep.value = Math.exp(-DRIP.fade * drip);
+    u.uRinse.value = DRIP.rinse * dt;
     this.draw(this.sprayMat, dst);
     this.current = 1 - this.current;
     this.uniform.value = dst.texture;
