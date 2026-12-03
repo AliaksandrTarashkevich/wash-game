@@ -1,24 +1,31 @@
-import { DataUtils } from 'three';
 import { describe, expect, it } from 'vitest';
-import { averageHalfR, cleanPercent, shownPercent } from './progress';
+import { averageR, CleanMeter, cleanPercent, shownPercent } from './progress';
 
-function halfTexels(reds: number[]): Uint16Array {
-  const buf = new Uint16Array(reds.length * 4);
-  reds.forEach((r, i) => {
-    buf[i * 4] = DataUtils.toHalfFloat(r);
-    buf[i * 4 + 1] = DataUtils.toHalfFloat(0.7);
-    buf[i * 4 + 3] = DataUtils.toHalfFloat(1);
-  });
-  return buf;
-}
-
-describe('averageHalfR', () => {
-  it('averages the red channel of half-float RGBA texels', () => {
-    expect(averageHalfR(halfTexels([1, 0, 0.5, 0.5]))).toBeCloseTo(0.5, 5);
+describe('averageR', () => {
+  it('averages the red channel of RGBA float texels', () => {
+    const texels = new Float32Array([1, 0.7, 0, 1, 0, 0.7, 0, 1, 0.5, 0.7, 0, 1, 0.5, 0.7, 0, 1]);
+    expect(averageR(texels)).toBeCloseTo(0.5, 6);
   });
 
   it('is 0 for an empty buffer', () => {
-    expect(averageHalfR(new Uint16Array(0))).toBe(0);
+    expect(averageR(new Float32Array(0))).toBe(0);
+  });
+});
+
+describe('CleanMeter', () => {
+  it('waits for a real reading of the starting dirt: zero or NaN means the readback failed', () => {
+    const m = new CleanMeter();
+    expect(m.read(0)).toBeNull();
+    expect(m.read(Number.NaN)).toBeNull();
+    expect(m.read(0.8)).toBe(0);
+    expect(m.read(0.2)).toBe(75);
+  });
+
+  it('skips a failed reading once it has started', () => {
+    const m = new CleanMeter();
+    m.read(0.8);
+    expect(m.read(Number.NaN)).toBeNull();
+    expect(m.read(0.4)).toBe(50);
   });
 });
 

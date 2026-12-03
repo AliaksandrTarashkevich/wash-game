@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { WALL, wallHeight } from '../wall';
 import { FLAKE_GLSL, NOISE_GLSL } from './glsl';
-import { averageHalfR } from '../progress';
+import { averageR } from '../progress';
 import { SPRAY } from './stamp';
 
 /** The wall's front face in meters. The mask covers exactly this rectangle. */
@@ -122,7 +122,10 @@ void main() {
 }
 `;
 
-/** The progress readout: each texel of a small target averages how much dirt shows in its block of the mask. */
+/**
+ * The progress readout: each texel of a small target averages how much dirt shows in its block of the mask.
+ * The target is 32-bit float: Firefox can't read half floats back and returns zeros.
+ */
 const STATS = { w: 64, h: 32 };
 
 // Counts dirt exactly as the wall shader draws it (same flake threshold, hard edge), so "looks clean" means "counts as clean".
@@ -164,7 +167,7 @@ export class DirtMask {
   /** Seconds until the last spray has dried and run off; the pass can rest after that. */
   private wetLeft = 0;
   private readonly stats: THREE.WebGLRenderTarget;
-  private readonly statsBuf = new Uint16Array(STATS.w * STATS.h * 4);
+  private readonly statsBuf = new Float32Array(STATS.w * STATS.h * 4);
   private readonly measureMat: THREE.ShaderMaterial;
   private measuring: Promise<number> | null = null;
 
@@ -215,7 +218,7 @@ export class DirtMask {
       depthWrite: false,
     });
     this.stats = new THREE.WebGLRenderTarget(STATS.w, STATS.h, {
-      type: THREE.HalfFloatType,
+      type: THREE.FloatType,
       format: THREE.RGBAFormat,
       depthBuffer: false,
       stencilBuffer: false,
@@ -246,7 +249,7 @@ export class DirtMask {
     this.draw(this.measureMat, this.stats);
     this.measuring = this.renderer
       .readRenderTargetPixelsAsync(this.stats, 0, 0, STATS.w, STATS.h, this.statsBuf)
-      .then((buf) => averageHalfR(buf as Uint16Array))
+      .then((buf) => averageR(buf as Float32Array))
       .finally(() => {
         this.measuring = null;
       });

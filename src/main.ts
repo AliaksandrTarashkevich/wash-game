@@ -26,7 +26,7 @@ import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
 import { WaterSound } from './audio';
 import { Hud } from './hud';
-import { cleanPercent } from './progress';
+import { CleanMeter } from './progress';
 import { ResolutionGovernor } from './perf';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
@@ -282,21 +282,27 @@ function spray(dt: number): SprayStamp | null {
 }
 
 // How clean the wall is: measured on the GPU a few times a second, against the dirt it started with.
-let dirtyAtStart: number | null = null;
+// A failed readback is skipped; the next one tries again.
+const meter = new CleanMeter();
 let percent = 0;
 let measureClock = 0;
-void mask.measure().then((d) => {
-  dirtyAtStart = d;
-});
+function readPercent(): void {
+  mask
+    .measure()
+    .then((d) => {
+      const p = meter.read(d);
+      if (p === null) return;
+      percent = p;
+      hud.setPercent(percent);
+    })
+    .catch(() => {});
+}
+readPercent();
 function measure(dt: number): void {
   measureClock += dt;
   if (measureClock < 0.25) return;
   measureClock = 0;
-  void mask.measure().then((d) => {
-    if (dirtyAtStart === null) return;
-    percent = cleanPercent(d, dirtyAtStart);
-    hud.setPercent(percent);
-  });
+  readPercent();
 }
 
 /** One frame of the game: turn the table, aim, spray, render. */
