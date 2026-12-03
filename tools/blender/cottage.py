@@ -7,14 +7,30 @@ Run from the repository root:
 Options go after a double dash, for example
 ``blender --background --python tools/blender/cottage.py -- --fast --no-bake``:
 
-    --fast         small, quick preview render (for iterating)
+    --fast         half-size render, 32 samples, 48-sample AO bake, no side-by-side
     --no-bake      skip the ambient-occlusion bake
     --no-export    do not write public/models/cottage.glb
     --no-render    skip the preview render and the side-by-side picture
+    --check        report UV2 per part: overlaps, UVs outside 0..1, share in use
+    --pack SHAPE   UV2 packing: aabb (default, seconds), convex or concave (slow)
     --stage N      build only up to stage N: 1 shell, 2 house details, 3 garden
     --name NAME    file name of the preview render (default cottage-preview.png)
     --samples N    render samples (default 256, 32 with --fast)
+    --res PCT      render size in percent of 1536x1024 (default 100, 50 with --fast)
+    --cpu          render and bake on the CPU instead of the GPU (Metal)
     --blend PATH   also save the scene as a .blend file, for inspection
+
+Camera and look (for checking details and tuning; defaults match cottage-A):
+
+    --close                          close look at the house front, no depth of field
+    --target X,Y,Z --dist D          any close look (Blender Z-up coordinates), with
+        --elev DEG --azim DEG        elevation and azimuth; --elev/--dist/--azim
+                                     also move the main camera
+    --view NAME --look NAME          colour management (default Khronos PBR Neutral)
+    --exposure EV                    exposure (default 0)
+    --backdrop HEX                   backdrop colour (sRGB hex)
+    --sun W --fill W --rim W         light strengths
+    --ambient S                      world (ambient) strength
 
 Output:
     public/models/cottage.glb                        the diorama, Draco-compressed
@@ -46,7 +62,7 @@ from math import atan2, cos, pi, radians, sin, sqrt, tan
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector, noise
+from mathutils import Matrix, Vector, geometry, noise
 
 T0 = time.time()
 
@@ -80,6 +96,8 @@ STAGE = opt('--stage', 9)
 RENDER_NAME = opt('--name', 'cottage-preview.png')
 SAMPLES = opt('--samples', 32 if FAST else 256)
 BLEND_PATH = opt('--blend', '')
+CHECK = opt('--check')
+PACK = opt('--pack', 'aabb').upper()   # UV2 packing shape: aabb, convex or concave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
@@ -568,7 +586,12 @@ def add_detail(nt, base, kind, bump, bsdf):
 
 
 def simplify_for_export(mat):
-    """Strip render-only detail: the colour attribute feeds Base Color directly."""
+    """Strip render-only detail: the colour attribute feeds Base Color directly.
+
+    Sheen goes too: the glTF exporter writes the sheen tint at full strength and
+    ignores the weight, which would frost leaves and flowers white in three.js.
+    The script's own bookkeeping properties would otherwise land in the extras.
+    """
     nt = mat.node_tree
     bsdf = nt.nodes.get('Principled BSDF')
     for sock in ('Base Color', 'Normal'):
@@ -577,6 +600,10 @@ def simplify_for_export(mat):
     name = mat.get('vcol_node')
     if name:
         nt.links.new(nt.nodes[name].outputs['Color'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Sheen Weight'].default_value = 0.0
+    for key in ('vcol_node', 'detail'):
+        if key in mat:
+            del mat[key]
 
 
 MATS = {}
@@ -1556,6 +1583,11 @@ def build_path(rnd):
             continue
         cell = chaikin(cell, 2)
         cell = [c + (c - p).normalized() * rnd.uniform(-0.0012, 0.0012) for c in cell]
+        # The jitter can dent the outline; a dent lets the top chamfer fold over the
+        # stone's own top, which overlaps in UV2. Keep the outline convex.
+        cell = [cell[k] for k in geometry.convex_hull_2d([c.to_2d() for c in cell])]
+        if sum(a.x * b.y - b.x * a.y for a, b in zip(cell, cell[1:] + cell[:1])) < 0:
+            cell.reverse()
         top = rnd.uniform(0.0045, 0.0085)
         v, f = p_prism([(c.x, c.y) for c in cell], -0.004, top, cap_bottom=False, inset=0.0028, inset_h=0.0016)
         M = T(0, 0, G) @ T(p.x, p.y, 0) @ rot(radians(rnd.gauss(0, 1.2)), radians(rnd.gauss(0, 1.2)), 0) @ T(-p.x, -p.y, 0)
@@ -1986,6 +2018,213 @@ def make_part(key, geo, coll):
     return ob
 
 
+def select_only(ob):
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+
+
+def box_project_uv(me, layer, scale=4.0):
+    """UVMap: world-scale box projection, so tiling textures keep one size everywhere."""
+    data = layer.data
+    for poly in me.polygons:
+        n = poly.normal
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        for li in poly.loop_indices:
+            co = me.vertices[me.loops[li].vertex_index].co
+            if ax == 0:
+                uv = (co.y * (1 if n.x > 0 else -1), co.z)
+            elif ax == 1:
+                uv = (co.x * (-1 if n.y > 0 else 1), co.z)
+            else:
+                uv = (co.x, co.y * (1 if n.z > 0 else -1))
+            data[li].uv = (uv[0] * scale, uv[1] * scale)
+
+
+def part_area(me):
+    return sum(p.area for p in me.polygons)
+
+
+def mask_size(area):
+    """Suggested mask (and AO) resolution: about 700 texels per metre, a power of two."""
+    x = sqrt(area / 0.6) * 700.0
+    return int(max(128, min(1024, 2 ** round(math.log2(max(x, 1.0))))))
+
+
+def unwrap_uv2(ob):
+    """UVMap for textures, UV2 for the dirt mask: every face its own place, no overlaps.
+
+    Layers are addressed by index: Python references to them go stale once
+    edit mode rebuilds the mesh. UVMap (index 0) stays the active and render
+    layer, so the exporter writes it as TEXCOORD_0 and UV2 as TEXCOORD_1.
+    """
+    me = ob.data
+    box_project_uv(me, me.uv_layers.new(name='UVMap'))
+    me.uv_layers.new(name='UV2')
+    me.uv_layers.active_index = me.uv_layers.find('UV2')
+    size = mask_size(part_area(me))
+    select_only(ob)
+    t0 = time.time()
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.smart_project(angle_limit=radians(60), island_margin=0.0, area_weight=0.0,
+                             correct_aspect=True, scale_to_bounds=False)
+    t1 = time.time()
+    # Bounding-box packing: a few seconds for all parts. The concave packer took
+    # ~280 s and the convex one stalls for minutes on the porch wall, for the
+    # same result. The margin pads every island, so 2 texels each keeps islands
+    # at least 4 texels apart at the mask size.
+    bpy.ops.uv.pack_islands(rotate=True, rotate_method='ANY', scale=True, margin_method='FRACTION',
+                            margin=2.0 / size, shape_method=PACK)
+    t2 = time.time()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    me.uv_layers.active_index = me.uv_layers.find('UVMap')
+    me.uv_layers['UVMap'].active_render = True
+    ob['washMask'] = size
+    log(f'{ob.name}: UV2 {size}px, {part_area(me):.3f} m2, smart project {t1 - t0:.1f}s, '
+        f'pack {t2 - t1:.1f}s')
+    return size
+
+
+def uv2_report(ob, res=512):
+    """Check UV2: (cells covered by two different faces, share of the square in use, UVs outside 0..1)."""
+    clash = uv2_overlap_cells(ob, res)
+    me = ob.data
+    co = np.empty(len(me.loops) * 2, dtype=np.float32)
+    me.uv_layers['UV2'].data.foreach_get('uv', co)
+    outside = int(((co < -1e-4) | (co > 1 + 1e-4)).sum())
+    used = 0.0
+    uv = co.reshape(-1, 2)
+    for tri in me.loop_triangles:
+        (ax, ay), (bx, by), (cx, cy) = uv[list(tri.loops)]
+        used += abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2
+    return clash, used, outside
+
+
+def uv2_overlap_cells(ob, res=512):
+    """Rasterise UV2 triangles into a grid; count cells covered by two different faces."""
+    me = ob.data
+    uv = me.uv_layers['UV2'].data
+    me.calc_loop_triangles()
+    owner = np.full((res, res), -1, dtype=np.int64)
+    clash = 0
+    for tri in me.loop_triangles:
+        pts = [uv[li].uv for li in tri.loops]
+        (ax, ay), (bx, by), (cx, cy) = [(p.x * res, p.y * res) for p in pts]
+        x0, x1 = max(int(min(ax, bx, cx)), 0), min(int(max(ax, bx, cx)) + 1, res)
+        y0, y1 = max(int(min(ay, by, cy)), 0), min(int(max(ay, by, cy)) + 1, res)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if abs(d) < 1e-12:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+        l1 = ((by - cy) * (gx - cx) + (cx - bx) * (gy - cy)) / d
+        l2 = ((cy - ay) * (gx - cx) + (ax - cx) * (gy - cy)) / d
+        inside = (l1 > 0.02) & (l2 > 0.02) & (1 - l1 - l2 > 0.02)
+        cells = owner[y0:y1, x0:x1]
+        clash += int((inside & (cells >= 0) & (cells != tri.polygon_index)).sum())
+        cells[inside] = tri.polygon_index
+    return clash
+
+
+def gltf_output_group():
+    """The node group Blender's glTF exporter reads the occlusion map from."""
+    g = bpy.data.node_groups.get('glTF Material Output')
+    if g is None:
+        g = bpy.data.node_groups.new('glTF Material Output', 'ShaderNodeTree')
+        g.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
+        g.nodes.new('NodeGroupInput')
+    return g
+
+
+def bake_ao(ob, size, samples):
+    """Ambient occlusion from the whole diorama, baked into the part's UV2."""
+    key = ob['washPart']
+    img = bpy.data.images.new(f'ao_{key}', size, size, alpha=False, float_buffer=False, is_data=True)
+    nt = ob.data.materials[0].node_tree
+    tex = nt.nodes.new('ShaderNodeTexImage')
+    tex.image = img
+    tex.location = (-700, -500)
+    uvn = nt.nodes.new('ShaderNodeUVMap')
+    uvn.uv_map = 'UV2'
+    uvn.location = (-950, -500)
+    nt.links.new(uvn.outputs['UV'], tex.inputs['Vector'])
+    sep = nt.nodes.new('ShaderNodeSeparateColor')
+    sep.location = (-450, -500)
+    nt.links.new(tex.outputs['Color'], sep.inputs['Color'])
+    grp = nt.nodes.new('ShaderNodeGroup')
+    grp.node_tree = gltf_output_group()
+    grp.location = (-200, -500)
+    nt.links.new(sep.outputs['Red'], grp.inputs['Occlusion'])
+    nt.nodes.active = tex
+    select_only(ob)
+    scene = bpy.context.scene
+    scene.cycles.samples = samples
+    me = ob.data
+    me.uv_layers.active_index = me.uv_layers.find('UV2')
+    bpy.ops.object.bake(type='AO', uv_layer='UV2', margin=4, margin_type='EXTEND', use_clear=True,
+                        target='IMAGE_TEXTURES')
+    me.uv_layers.active_index = me.uv_layers.find('UVMap')
+    # soften the sampling noise a little; the bake margins keep islands from bleeding
+    px = np.empty(size * size * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    a = px.reshape(size, size, 4)
+    p = np.pad(a[:, :, 0], 1, mode='edge')
+    k = (p[:-2, :-2] + 2 * p[:-2, 1:-1] + p[:-2, 2:] + 2 * p[1:-1, :-2] + 4 * p[1:-1, 1:-1]
+         + 2 * p[1:-1, 2:] + p[2:, :-2] + 2 * p[2:, 1:-1] + p[2:, 2:]) / 16.0
+    a[:, :, 0] = a[:, :, 1] = a[:, :, 2] = k
+    a[:, :, 3] = 1.0
+    img.pixels.foreach_set(a.ravel())
+    img.pack()
+    return img
+
+
+def export_glb(dio):
+    for mat in bpy.data.materials:
+        if mat.node_tree and mat.node_tree.nodes.get('Principled BSDF'):
+            simplify_for_export(mat)
+    for o in bpy.context.view_layer.objects:
+        o.select_set(o.name in dio.objects)
+    os.makedirs(os.path.dirname(GLB_PATH), exist_ok=True)
+    bpy.ops.export_scene.gltf(
+        filepath=GLB_PATH, export_format='GLB', use_selection=True, export_apply=True, export_yup=True,
+        export_texcoords=True, export_normals=True, export_tangents=False, export_materials='EXPORT',
+        export_vertex_color='MATERIAL', export_all_vertex_colors=False, export_extras=True,
+        export_cameras=False, export_lights=False, export_animations=False,
+        export_image_format='JPEG', export_image_quality=90,
+        export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
+        export_draco_position_quantization=14, export_draco_normal_quantization=10,
+        export_draco_texcoord_quantization=12, export_draco_color_quantization=10)
+    log(f'exported {GLB_PATH} ({os.path.getsize(GLB_PATH) / 1e6:.2f} MB)')
+
+
+def side_by_side(concept_path, render_path, out_path, gap=24):
+    """Concept on the left, render on the right, same height."""
+    def pixels(path):
+        img = bpy.data.images.load(path)
+        w, h = img.size
+        px = np.empty(w * h * 4, dtype=np.float32)
+        img.pixels.foreach_get(px)
+        return px.reshape(h, w, 4)
+
+    pa, pb = pixels(concept_path), pixels(render_path)
+    if pa.shape != pb.shape:
+        log('side by side: sizes differ', pa.shape, pb.shape)
+        return
+    h, w = pa.shape[:2]
+    out = np.ones((h, 2 * w + gap, 4), dtype=np.float32)
+    out[:, :w] = pa
+    out[:, w + gap:] = pb
+    img = bpy.data.images.new('side_by_side', 2 * w + gap, h, alpha=False)
+    img.pixels.foreach_set(out.ravel())
+    img.filepath_raw = out_path
+    img.file_format = 'PNG'
+    img.save()
+    log('saved', out_path)
+
+
 # ---------------------------------------------------------------------------
 # Studio: camera, light, backdrop, render
 # ---------------------------------------------------------------------------
@@ -2129,9 +2368,10 @@ def main():
         build_garden(random.Random(9))
     build_lawn(dio)
 
+    parts = []
     for key in PARTS:
         if PART_GEO[key]:
-            make_part(key, PART_GEO[key], dio)
+            parts.append(make_part(key, PART_GEO[key], dio))
     for name, geo in DECOR.items():
         if geo:
             geo.build(name, dio, MATS[DECOR_MAT[name]], normals=DECOR_SHADING.get(name, 'smooth'))
@@ -2140,13 +2380,38 @@ def main():
     build_studio(studio)
     bpy.data.collections.remove(scratch)
 
+    t = time.time()
+    for ob in parts:
+        unwrap_uv2(ob)
+    log(f'UV2 for {len(parts)} parts in {time.time() - t:.0f}s')
+    if CHECK:
+        bad = []
+        for ob in parts:
+            clash, used, outside = uv2_report(ob)
+            log(f'check {ob.name}: overlapping cells {clash}, UVs outside 0..1: {outside}, '
+                f'square in use {used:.0%}')
+            if clash or outside:
+                bad.append(ob.name)
+        log('UV2 check:', 'clean, no overlaps' if not bad else f'PROBLEMS in {", ".join(bad)}')
+    if not NO_BAKE:
+        bpy.context.scene.world.light_settings.distance = 0.15
+        for ob in parts:
+            bake_ao(ob, ob['washMask'], 48 if FAST else 256)
+        log('AO baked for', len(parts), 'parts')
+
     if BLEND_PATH:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(BLEND_PATH))
     media = find_media_dir()
-    if not NO_RENDER and media:
-        out = os.path.join(media, 'cottage')
+    out = os.path.join(media, 'cottage') if media else None
+    if not NO_RENDER and out:
         os.makedirs(out, exist_ok=True)
+        bpy.context.scene.cycles.samples = SAMPLES
         render_preview(os.path.join(out, RENDER_NAME))
+        concept = os.path.join(media, 'concepts', 'cottage-A.png')
+        if os.path.exists(concept) and not FAST:
+            side_by_side(concept, os.path.join(out, RENDER_NAME), os.path.join(out, 'cottage-vs-concept.png'))
+    if not NO_EXPORT:
+        export_glb(dio)
     log('done')
 
 
