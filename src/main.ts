@@ -24,7 +24,7 @@ import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
-import { WaterSound } from './audio';
+import { muteWhenAway, WaterSound } from './audio';
 import { Hud } from './hud';
 import { CleanMeter } from './progress';
 import { ResolutionGovernor } from './perf';
@@ -204,6 +204,7 @@ function setPointer(e: PointerEvent): void {
 canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
 const sound = new WaterSound();
+muteWhenAway(sound, window, document);
 window.addEventListener('pointerdown', () => sound.unlock());
 window.addEventListener('keydown', () => sound.unlock());
 canvas.addEventListener('pointerdown', (e) => {

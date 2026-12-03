@@ -136,3 +136,19 @@ export class WaterSound {
     return { context: this.ctx ? this.ctx.state : 'none', target: Math.max(0, this.target) };
   }
 }
+
+/**
+ * Fades the spray out the moment the window loses focus or the tab is hidden. The frame loop that normally
+ * stops the sound doesn't run in a background tab, so without this the hiss would go on there.
+ */
+export function muteWhenAway(
+  sound: { update(s: { on: boolean; distance: number }): void },
+  win: EventTarget,
+  doc: EventTarget & { visibilityState: DocumentVisibilityState },
+): void {
+  const mute = () => sound.update({ on: false, distance: 0 });
+  win.addEventListener('blur', mute);
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.visibilityState === 'hidden') mute();
+  });
+}
