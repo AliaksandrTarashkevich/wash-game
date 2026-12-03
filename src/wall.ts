@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mulberry32 } from './rand';
+import { FLAKE_GLSL, NOISE_GLSL } from './dirt/glsl';
 
 /** Wall dimensions in meters of diorama space (the turntable is 2 m across). */
 export const WALL = {
@@ -19,91 +20,87 @@ export const pillarHeight = () => (WALL.rows + WALL.pillarExtraRows) * (WALL.bri
 
 export interface WallTextures {
   mural: THREE.Texture;
-  dirt: THREE.Texture;
   moss: THREE.Texture;
+  /** The live dirt mask; shared by all wall materials, its value swaps every frame. */
+  mask: { value: THREE.Texture };
+  /** Seconds, for anything that moves on the wall. */
+  time: { value: number };
 }
 
 const FRAG_PARS = /* glsl */ `
 uniform sampler2D uMural;
-uniform sampler2D uDirt;
+uniform sampler2D uMask;
 uniform sampler2D uMoss;
 uniform vec4 uFrontRect;
 uniform vec4 uMuralRect;
 uniform float uFrontZ;
-uniform float uDirtAmount;
+uniform float uTime;
 varying vec3 vLocalPos;
 varying vec3 vLocalNormal;
-
-float w_hash(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-float w_noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(w_hash(i), w_hash(i + vec2(1.0, 0.0)), u.x),
-             mix(w_hash(i + vec2(0.0, 1.0)), w_hash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-float w_fbm(vec2 p) {
-  float a = 0.5;
-  float s = 0.0;
-  for (int i = 0; i < 4; i++) { s += a * w_noise(p); p *= 2.03; a *= 0.5; }
-  return s;
-}
+${NOISE_GLSL}
+${FLAKE_GLSL}
 `;
 
+// Textures and derivatives are taken outside any branch: they are undefined in non-uniform control flow.
 const FRAG_COLOR = /* glsl */ `
 vec3 w_lp = vLocalPos;
 vec3 w_ln = normalize(vLocalNormal);
-float w_dirtSrc = 1.0;
-float w_moss = 0.0;
 vec3 w_clean = diffuseColor.rgb;
-vec2 w_fuv = (w_lp.xy - uFrontRect.xy) / (uFrontRect.zw - uFrontRect.xy);
+vec3 w_brick = diffuseColor.rgb;
+vec2 w_fp = w_lp.xy - uFrontRect.xy;
+vec2 w_fuv = w_fp / (uFrontRect.zw - uFrontRect.xy);
 float w_front = step(0.6, w_ln.z) * step(uFrontZ - 0.03, w_lp.z)
   * step(0.0, w_fuv.x) * step(w_fuv.x, 1.0) * step(0.0, w_fuv.y) * step(w_fuv.y, 1.0);
+vec4 w_mask = texture2D(uMask, clamp(w_fuv, 0.0, 1.0));
+float w_t = dirtLevel(w_mask.g, w_fp);
+// Edge width from the pixel's footprint, not fwidth(w_t): the flake field jumps at cell borders,
+// and a derivative of a jump would soften every border into a faint line across solid dirt.
+float w_aa = clamp(length(fwidth(w_fp)) * 40.0, 0.004, 0.08);
+float w_frontMoss = texture2D(uMoss, clamp(w_fuv, 0.0, 1.0)).r;
+vec2 w_muv = (w_lp.xy - uMuralRect.xy) / (uMuralRect.zw - uMuralRect.xy);
+vec4 w_m = texture2D(uMural, clamp(w_muv, 0.0, 1.0));
+float w_d = 1.0;
+float w_moss = 0.0;
+float w_wet = 0.0;
 if (w_front > 0.5) {
-  w_dirtSrc = texture2D(uDirt, w_fuv).r;
-  w_moss = texture2D(uMoss, w_fuv).r;
-  vec2 w_muv = (w_lp.xy - uMuralRect.xy) / (uMuralRect.zw - uMuralRect.xy);
+  w_d = smoothstep(0.5 - w_aa, 0.5 + w_aa, w_t);
+  w_wet = w_mask.a;
+  w_moss = w_frontMoss;
   if (w_muv.x >= 0.0 && w_muv.x <= 1.0 && w_muv.y >= 0.0 && w_muv.y <= 1.0) {
-    vec4 w_m = texture2D(uMural, w_muv);
     w_clean = mix(w_clean, pow(w_m.rgb, vec3(1.15)) * (0.95 + 0.12 * w_noise(w_lp.xy * 260.0)), w_m.a * 0.96);
   }
 } else {
   // Tops of bricks and caps grow moss; every other face stays grimy.
   w_moss = smoothstep(0.6, 0.95, w_ln.y) * smoothstep(0.4, 0.75, w_fbm(w_lp.xz * 16.0)) * 0.7;
 }
-float w_n = w_fbm(w_lp.xy * 38.0 + w_lp.z * 11.0);
-float w_d = smoothstep(0.42, 0.58, w_dirtSrc * uDirtAmount + (w_n - 0.5) * 0.42);
 vec3 w_grime = mix(vec3(0.018, 0.012, 0.007), vec3(0.06, 0.042, 0.022), w_fbm(w_lp.xy * 7.0));
-vec3 w_dirty = mix(w_grime, w_clean * 0.35, 0.3);
+// Only the brick shows faintly through the grime, never the mural: the sun stays a surprise.
+vec3 w_dirty = mix(w_grime, w_brick * 0.35, 0.3);
 w_dirty *= 0.82 + 0.34 * w_noise(vec2(w_lp.x * 120.0, w_lp.y * 3.0));
 vec3 w_col = mix(w_clean, w_dirty, w_d);
 float w_mm = smoothstep(0.5, 0.8, w_moss + (w_fbm(w_lp.xy * 55.0 + 3.1) - 0.5) * 0.55) * w_d;
 vec3 w_mossCol = mix(vec3(0.022, 0.034, 0.005), vec3(0.075, 0.095, 0.016), w_fbm(w_lp.xy * 70.0 + w_lp.z * 30.0));
 w_col = mix(w_col, w_mossCol, w_mm);
-float wWet = (1.0 - w_d) * w_front;
+float wWet = w_wet * w_front;
 w_col *= mix(1.0, 0.92, wWet);
 diffuseColor.rgb = w_col;
 `;
 
-/** Adds grime, moss, the hidden mural and the wet clean stripe to a standard material. */
+/** Adds grime from the live mask, moss, the hidden mural and wetness to a standard material. */
 export function patchWallMaterial(mat: THREE.MeshStandardMaterial, tex: WallTextures): void {
   const W = WALL.W;
   const H = wallHeight();
   const frontRect = new THREE.Vector4(-W / 2, 0, W / 2, H);
-  // The mural covers the middle of the wall; the clean stripe reveals part of it.
+  // The mural covers the middle of the wall, hidden under the grime.
   const muralRect = new THREE.Vector4(-W / 2 + W * 0.13, H * 0.27, -W / 2 + W * 0.97, H * 0.76);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uMural = { value: tex.mural };
-    shader.uniforms.uDirt = { value: tex.dirt };
+    shader.uniforms.uMask = tex.mask;
     shader.uniforms.uMoss = { value: tex.moss };
+    shader.uniforms.uTime = tex.time;
     shader.uniforms.uFrontRect = { value: frontRect };
     shader.uniforms.uMuralRect = { value: muralRect };
     shader.uniforms.uFrontZ = { value: WALL.T / 2 };
-    shader.uniforms.uDirtAmount = { value: 1.0 };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec3 vLocalNormal;')
       .replace(
@@ -122,7 +119,7 @@ export function patchWallMaterial(mat: THREE.MeshStandardMaterial, tex: WallText
         '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.16, wWet);',
       );
   };
-  mat.customProgramCacheKey = () => 'wall-grime-v1';
+  mat.customProgramCacheKey = () => 'wall-grime-v2';
 }
 
 interface Brick {

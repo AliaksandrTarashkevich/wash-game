@@ -14,10 +14,11 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, dirtMaskTexture, mossMaskTexture, muralTexture, softDotTexture } from './textures';
+import { backdropTexture, contactShadowTexture, mossMaskTexture, muralTexture, softDotTexture } from './textures';
 import { buildWall, WALL, wallHeight } from './wall';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
 import { Water } from './water';
+import { DirtMask } from './dirt/mask';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
 const SHOT_W = 1536;
@@ -94,7 +95,11 @@ const turntable = buildTurntable([
   { x: 0.6, z: frontZ + 0.16, r: 0.07 },
 ]);
 scene.add(turntable);
-const wall = buildWall({ mural: muralTexture(), dirt: dirtMaskTexture(), moss: mossMaskTexture() });
+// The dirt on the wall's front face lives on the GPU and starts fully grimy.
+const mask = new DirtMask(renderer);
+mask.reset();
+const time = { value: 0 };
+const wall = buildWall({ mural: muralTexture(), moss: mossMaskTexture(), mask: mask.uniform, time });
 wall.position.set(0, TABLE.H, wallZ);
 wall.add(buildMoss(), buildIvy());
 turntable.add(wall);
@@ -207,6 +212,7 @@ function frame(now: number): void {
   spin += spinVel;
   spinVel *= Math.pow(0.04, dt);
   turntable.rotation.y = spin;
+  time.value = now / 1000;
   placeCamera();
   water.update(dt);
   composer.render(dt);
@@ -215,10 +221,10 @@ function frame(now: number): void {
 }
 requestAnimationFrame(frame);
 
-// Dev helper: render a frame and save it as a PNG through the dev server.
-(window as unknown as { __shot: (name: string) => Promise<string> }).__shot = async (name: string) => {
+// Dev helper: render a frame and save it as a PNG through the dev server, into media/007-wash-game/<dir>/.
+(window as unknown as { __shot: (name: string, dir?: string) => Promise<string> }).__shot = async (name: string, dir = 'look-test') => {
   for (let i = 0; i < 3; i++) composer.render(1 / 60);
   const data = renderer.domElement.toDataURL('image/png');
-  const res = await fetch('/__shot', { method: 'POST', body: JSON.stringify({ name, data }) });
+  const res = await fetch('/__shot', { method: 'POST', body: JSON.stringify({ name, data, dir }) });
   return res.text();
 };

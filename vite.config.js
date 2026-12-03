@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const SHOT_DIR = path.resolve(here, '../../media/007-wash-game/look-test');
+const MEDIA_DIR = path.resolve(here, '../../media/007-wash-game');
 
-// Dev-only helper: the page POSTs a PNG data URL to /__shot and it lands in the media folder.
+// Dev-only helper: the page POSTs a PNG data URL to /__shot and it lands in media/007-wash-game/<dir>/.
 export default defineConfig({
   server: { port: 5199, strictPort: true },
   plugins: [{
@@ -18,12 +18,14 @@ export default defineConfig({
         req.on('data', (c) => chunks.push(c));
         req.on('end', () => {
           try {
-            const { name, data } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const { name, data, dir = 'look-test' } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             const file = path.basename(String(name)).replace(/[^\w.-]/g, '_');
             if (!file.endsWith('.png')) throw new Error('png only');
-            fs.mkdirSync(SHOT_DIR, { recursive: true });
-            fs.writeFileSync(path.join(SHOT_DIR, file), Buffer.from(String(data).split(',')[1], 'base64'));
-            res.end('saved ' + file);
+            if (!/^[\w-]+$/.test(String(dir))) throw new Error('bad dir');
+            const out = path.join(MEDIA_DIR, String(dir));
+            fs.mkdirSync(out, { recursive: true });
+            fs.writeFileSync(path.join(out, file), Buffer.from(String(data).split(',')[1], 'base64'));
+            res.end('saved ' + path.join(String(dir), file));
           } catch (e) { res.statusCode = 400; res.end(String(e)); }
         });
       });

@@ -136,64 +136,6 @@ export function muralTexture(): THREE.Texture {
   return colorTexture(c);
 }
 
-/**
- * Dirt mask for the wall's front face. White = dirty, black = clean.
- * The canvas reads like the wall seen from the front: top row = top of the wall.
- */
-export function dirtMaskTexture(): THREE.Texture {
-  const W = 1024;
-  const H = 512;
-  const { c, ctx } = makeCanvas(W, H);
-  const rnd = mulberry32(11);
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, W, H);
-
-  // The clean stripe the water has just cut, with ragged edges.
-  ctx.filter = 'blur(2px)';
-  ctx.fillStyle = '#000';
-  ctx.beginPath();
-  const x0 = W * 0.17;
-  const x1 = W * 0.93;
-  const top = (x: number) => H * 0.31 + Math.sin(x * 0.013) * 9 + (rnd() - 0.5) * 14;
-  const bot = (x: number) => H * 0.63 + Math.sin(x * 0.011 + 1.3) * 10 + (rnd() - 0.5) * 14;
-  ctx.moveTo(x0 + (rnd() - 0.5) * 20, top(x0));
-  for (let x = x0; x <= x1; x += 10) ctx.lineTo(x, top(x));
-  for (let y = H * 0.33; y <= H * 0.62; y += 10) ctx.lineTo(x1 + Math.sin(y * 0.08) * 10 + (rnd() - 0.5) * 10, y);
-  for (let x = x1; x >= x0; x -= 10) ctx.lineTo(x, bot(x));
-  for (let y = H * 0.62; y >= H * 0.33; y -= 10) ctx.lineTo(x0 + (rnd() - 0.5) * 26, y);
-  ctx.closePath();
-  ctx.fill();
-
-  // Clean trails where water ran down from the stripe.
-  ctx.filter = 'blur(1.5px)';
-  ctx.strokeStyle = '#000';
-  ctx.lineCap = 'round';
-  for (let i = 0; i < 9; i++) {
-    const x = W * (0.6 + rnd() * 0.32);
-    const y0 = H * 0.6;
-    const len = 40 + rnd() * 190;
-    ctx.lineWidth = 3 + rnd() * 8;
-    ctx.beginPath();
-    ctx.moveTo(x, y0);
-    ctx.lineTo(x + (rnd() - 0.5) * 6, y0 + len);
-    ctx.stroke();
-  }
-
-  // Half-washed speckles around the stripe edges.
-  ctx.filter = 'blur(3px)';
-  for (let i = 0; i < 140; i++) {
-    const x = x0 + rnd() * (x1 - x0);
-    const y = rnd() < 0.5 ? H * (0.27 + rnd() * 0.06) : H * (0.62 + rnd() * 0.07);
-    const r = 3 + rnd() * 10;
-    ctx.fillStyle = `rgba(0,0,0,${0.25 + rnd() * 0.5})`;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.filter = 'none';
-  return dataTexture(c);
-}
-
 /** Moss mask for the wall's front face: thick along the top and the base, patches elsewhere. */
 export function mossMaskTexture(): THREE.Texture {
   const W = 1024;
