@@ -14,6 +14,8 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use('/__shot', (req, res) => {
         if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+        // Only the game's own page may save: any other site open in the browser could POST here too.
+        if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; res.end('cross-origin'); return; }
         const chunks = [];
         req.on('data', (c) => chunks.push(c));
         req.on('end', () => {

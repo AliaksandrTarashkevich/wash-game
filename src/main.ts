@@ -343,77 +343,80 @@ function frame(now: number): void {
 }
 requestAnimationFrame(frame);
 
-// Dev helper: render a frame and save it as a PNG through the dev server, into media/007-wash-game/<dir>/.
-// With `withHud`, the readout card is painted on top, since the WebGL canvas can't see the HTML layer.
-(window as unknown as { __shot: (name: string, dir?: string, withHud?: boolean) => Promise<string> }).__shot = async (
-  name: string,
-  dir = 'look-test',
-  withHud = false,
-) => {
-  for (let i = 0; i < 3; i++) composer.render(1 / 60);
-  let data = renderer.domElement.toDataURL('image/png');
-  if (withHud) {
-    const c2 = document.createElement('canvas');
-    c2.width = renderer.domElement.width;
-    c2.height = renderer.domElement.height;
-    const ctx = c2.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(renderer.domElement, 0, 0);
-      hud.drawInto(ctx, c2.height / 820);
-      data = c2.toDataURL('image/png');
+// Dev helpers exist only on the dev server (npm run dev), never in a build.
+if (import.meta.env.DEV) {
+  // Dev helper: render a frame and save it as a PNG through the dev server, into media/007-wash-game/<dir>/.
+  // With `withHud`, the readout card is painted on top, since the WebGL canvas can't see the HTML layer.
+  (window as unknown as { __shot: (name: string, dir?: string, withHud?: boolean) => Promise<string> }).__shot = async (
+    name: string,
+    dir = 'look-test',
+    withHud = false,
+  ) => {
+    for (let i = 0; i < 3; i++) composer.render(1 / 60);
+    let data = renderer.domElement.toDataURL('image/png');
+    if (withHud) {
+      const c2 = document.createElement('canvas');
+      c2.width = renderer.domElement.width;
+      c2.height = renderer.domElement.height;
+      const ctx = c2.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(renderer.domElement, 0, 0);
+        hud.drawInto(ctx, c2.height / 820);
+        data = c2.toDataURL('image/png');
+      }
     }
-  }
-  const res = await fetch('/__shot', { method: 'POST', body: JSON.stringify({ name, data, dir }) });
-  return res.text();
-};
+    const res = await fetch('/__shot', { method: 'POST', body: JSON.stringify({ name, data, dir }) });
+    return res.text();
+  };
 
-// Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner) and spray.
-Object.assign(window, {
-  __game: {
-    aimAtFace(x: number, y: number): void {
-      const p = new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld).project(camera);
-      pointer.set(p.x, p.y);
-      hasPointer = true;
+  // Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner) and spray.
+  Object.assign(window, {
+    __game: {
+      aimAtFace(x: number, y: number): void {
+        const p = new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld).project(camera);
+        pointer.set(p.x, p.y);
+        hasPointer = true;
+      },
+      setSpray(on: boolean): void {
+        scripted = on;
+      },
+      /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
+      step(n = 1, dt = 1 / 60): void {
+        for (let i = 0; i < n; i++) tick(dt, i === n - 1);
+      },
+      grimeAt: (x: number, y: number) => mask.sample(x, y)[1],
+      wetAt: (x: number, y: number) => mask.sample(x, y)[3],
+      /** Renders n frames back to back and waits for the GPU: milliseconds per frame, free of rAF throttling. */
+      bench(n = 30): number {
+        const gl = renderer.getContext();
+        const px = new Uint8Array(4);
+        composer.render(1 / 60);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const t0 = performance.now();
+        for (let i = 0; i < n; i++) composer.render(1 / 60);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return (performance.now() - t0) / n;
+      },
+      get view(): { dist: number; elev: number; spin: number } {
+        return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
+      },
+      get audio(): { context: string; target: number } {
+        return sound.state;
+      },
+      /** The post-processing passes, to switch them off one by one when profiling. */
+      get passes(): { enabled: boolean; name: string }[] {
+        return composer.passes;
+      },
+      get pixelRatio(): number {
+        return renderer.getPixelRatio();
+      },
+      get percent(): number {
+        return percent;
+      },
+      measure: () => mask.measure(),
+      get spraying(): boolean {
+        return input.active || scripted;
+      },
     },
-    setSpray(on: boolean): void {
-      scripted = on;
-    },
-    /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
-    step(n = 1, dt = 1 / 60): void {
-      for (let i = 0; i < n; i++) tick(dt, i === n - 1);
-    },
-    grimeAt: (x: number, y: number) => mask.sample(x, y)[1],
-    wetAt: (x: number, y: number) => mask.sample(x, y)[3],
-    /** Renders n frames back to back and waits for the GPU: milliseconds per frame, free of rAF throttling. */
-    bench(n = 30): number {
-      const gl = renderer.getContext();
-      const px = new Uint8Array(4);
-      composer.render(1 / 60);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      const t0 = performance.now();
-      for (let i = 0; i < n; i++) composer.render(1 / 60);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      return (performance.now() - t0) / n;
-    },
-    get view(): { dist: number; elev: number; spin: number } {
-      return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
-    },
-    get audio(): { context: string; target: number } {
-      return sound.state;
-    },
-    /** The post-processing passes, to switch them off one by one when profiling. */
-    get passes(): { enabled: boolean; name: string }[] {
-      return composer.passes;
-    },
-    get pixelRatio(): number {
-      return renderer.getPixelRatio();
-    },
-    get percent(): number {
-      return percent;
-    },
-    measure: () => mask.measure(),
-    get spraying(): boolean {
-      return input.active || scripted;
-    },
-  },
-});
+  });
+}
