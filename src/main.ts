@@ -24,6 +24,7 @@ import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
+import { WaterSound } from './audio';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
 const SHOT_W = 1536;
@@ -192,6 +193,10 @@ function setPointer(e: PointerEvent): void {
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   hasPointer = true;
 }
+// Browsers allow sound only after a gesture: the first click or key starts it.
+const sound = new WaterSound();
+window.addEventListener('pointerdown', () => sound.unlock());
+window.addEventListener('keydown', () => sound.unlock());
 canvas.addEventListener('pointerdown', (e) => {
   setPointer(e);
   if (e.button !== 0) return;
@@ -246,6 +251,7 @@ function spray(dt: number): SprayStamp | null {
   if (!on && !stream.visible) {
     tracker.reset();
     splash.update(dt, null);
+    sound.update({ on: false, distance: 0 });
     return null;
   }
   const hit = aimNow();
@@ -258,6 +264,7 @@ function spray(dt: number): SprayStamp | null {
     hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
   }
   stream.update(dt, nozzle, target, on, open);
+  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target) });
   const landing = stream.connected && !open;
   splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming) } : null);
   if (landing && hit.kind === 'wall') return tracker.next(hit.face, dt);
@@ -325,6 +332,9 @@ Object.assign(window, {
     },
     get view(): { dist: number; elev: number; spin: number } {
       return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
+    },
+    get audio(): { context: string; target: number } {
+      return sound.state;
     },
     get spraying(): boolean {
       return input.active || scripted;
