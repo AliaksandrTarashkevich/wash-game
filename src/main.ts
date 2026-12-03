@@ -23,6 +23,7 @@ import { SprayInput } from './spray/input';
 import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
+import { capture, TurntableControls } from './controls';
 
 // Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
 const SHOT_W = 1536;
@@ -44,14 +45,15 @@ scene.environmentIntensity = 0.32;
 
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
 const look = new THREE.Vector3(0, 0.36, -0.02);
-let camDist = 3.6;
-const camElev = THREE.MathUtils.degToRad(13);
 const camAzim = THREE.MathUtils.degToRad(4);
+// Swipe to turn, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
+const controls = new TurntableControls(renderer.domElement, { dist: 3.6, elev: THREE.MathUtils.degToRad(13) });
 function placeCamera(): void {
+  const { dist, elev } = controls;
   camera.position.set(
-    look.x + camDist * Math.cos(camElev) * Math.sin(camAzim),
-    look.y + camDist * Math.sin(camElev),
-    look.z + camDist * Math.cos(camElev) * Math.cos(camAzim),
+    look.x + dist * Math.cos(elev) * Math.sin(camAzim),
+    look.y + dist * Math.sin(elev),
+    look.z + dist * Math.cos(elev) * Math.cos(camAzim),
   );
   camera.lookAt(look);
 }
@@ -139,7 +141,7 @@ ao.setQualityMode('High');
 // Half resolution: the same picture (0.08% of pixels differ visibly at 1536×1024) at less than half the cost.
 ao.configuration.halfRes = true;
 composer.addPass(ao);
-const dof = new DepthOfFieldEffect(camera, { focusDistance: camDist, focusRange: 0.5, bokehScale: 4.5, resolutionScale: 0.75 });
+const dof = new DepthOfFieldEffect(camera, { focusDistance: controls.dist, focusRange: 0.5, bokehScale: 4.5, resolutionScale: 0.75 });
 dof.target = new THREE.Vector3(0, TABLE.H + wallHeight() * 0.5, frontZ);
 composer.addPass(new EffectPass(camera, dof));
 composer.addPass(
@@ -178,26 +180,7 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-// Turn the turntable: two-finger swipe or Q/E. Pinch or wheel to zoom.
-let spin = 0;
-let spinVel = 0;
 const canvas = renderer.domElement;
-canvas.addEventListener(
-  'wheel',
-  (e) => {
-    e.preventDefault();
-    if (e.ctrlKey) camDist = THREE.MathUtils.clamp(camDist * (1 + e.deltaY * 0.01), 2.6, 6.2);
-    else {
-      spinVel += e.deltaX * 0.0006;
-      camDist = THREE.MathUtils.clamp(camDist * (1 + e.deltaY * 0.0015), 2.6, 6.2);
-    }
-  },
-  { passive: false },
-);
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'q' || e.key === 'Q') spinVel -= 0.02;
-  if (e.key === 'e' || e.key === 'E') spinVel += 0.02;
-});
 
 // Spray: a click toggles it, a held press or held Space sprays while held. It lands where the cursor points.
 const input = new SprayInput();
@@ -212,7 +195,7 @@ function setPointer(e: PointerEvent): void {
 canvas.addEventListener('pointerdown', (e) => {
   setPointer(e);
   if (e.button !== 0) return;
-  canvas.setPointerCapture(e.pointerId);
+  capture(canvas, e.pointerId);
   input.pointerDown(performance.now());
 });
 canvas.addEventListener('pointermove', setPointer);
@@ -269,7 +252,7 @@ function spray(dt: number): SprayStamp | null {
   nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   const open = hit.kind === 'none';
   if (open) {
-    target.copy(raycaster.ray.direction).multiplyScalar(camDist + 2.5).add(raycaster.ray.origin);
+    target.copy(raycaster.ray.direction).multiplyScalar(controls.dist + 2.5).add(raycaster.ray.origin);
   } else {
     target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
     hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
@@ -284,9 +267,8 @@ function spray(dt: number): SprayStamp | null {
 
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
-  spin += spinVel;
-  spinVel *= Math.pow(0.04, dt);
-  turntable.rotation.y = spin;
+  controls.update(dt);
+  turntable.rotation.y = controls.spin;
   time.value += dt;
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
@@ -340,6 +322,9 @@ Object.assign(window, {
       for (let i = 0; i < n; i++) composer.render(1 / 60);
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       return (performance.now() - t0) / n;
+    },
+    get view(): { dist: number; elev: number; spin: number } {
+      return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
     },
     get spraying(): boolean {
       return input.active || scripted;
