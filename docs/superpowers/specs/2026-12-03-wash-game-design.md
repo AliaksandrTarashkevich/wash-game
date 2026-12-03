@@ -1,6 +1,6 @@
 # wash-game — design
 
-**Status:** draft for Alex's approval, 2026-12-03.
+**Status:** ready for Alex's approval, 2026-12-03. A fresh builder read it; Alex answered its three open questions the same day.
 **Sources:** the 2026-12-03 conversation (Alex's words are quoted in `creator-os/videos/007-wash-game/BUILD_LOG.md`), the research digest `docs/research/2026-12-03-satisfaction.md`, the art brief `docs/art/GENERATE.md`, the style board `media/007-wash-game/style-board.html`, and the visual lessons from earlier work in `creator-os/discussions/2026-12-03-visual-lessons.md`.
 
 ## 1. Intent
@@ -55,7 +55,9 @@ A calm browser toy: you wash dirty things clean with a pressure washer. Each lev
 - **Camera mode depends on the level:** the turntable for the wall and the pig, walking for the cottage. No free switching.
 - **Accepted proposals:** points, combos, a chime per cleaned part, 1–3 stars, coins for nozzles and soap, no timer; the shelf of figurines; the before/after timelapse; level order wall → pig → cottage.
 - **Sounds:** free libraries only, no recordings of our own.
-- **Walking view:** a tiny cleaner seen from above and behind. This was the assistant's recommendation; Alex answered "otherwise I agree", so it is treated as accepted. Confirm.
+- **Walking view:** a tiny cleaner seen from above and behind; the assistant's recommendation, confirmed by Alex.
+- **He plays on the MacBook trackpad,** so the controls are built for it first; a mouse works too.
+- **Level length:** 5–15 minutes the first time (his pick from the assistant's options).
 - **Git from day one,** intermediate results committed, for a possible video.
 
 ## 5. Approaches considered
@@ -74,22 +76,28 @@ React Three Fiber was dropped: a React layer over a game loop adds little here. 
 
 A level opens on its diorama. You wash it part by part; every cleaned part chimes and sparkles and its name gets ticked off. At 100% the diorama gleams, the timelapse plays, stars and coins come in, and the figurine moves to the shelf.
 
+A first playthrough takes about 5–8 minutes for the wall and the pig, and 10–15 for the cottage. That sets how much dirt there is, how many parts each object has, and how many coins a level pays.
+
 ### Turntable levels: the wall, the pig
 
-- Hold the left mouse button to spray at the cursor. The stream comes from a nozzle at the lower right of the screen.
-- Drag with the right mouse button, or hold Space and drag, or press Q/E to rotate the turntable. It keeps spinning a little and slows down, like a real one.
-- Mouse wheel zooms within limits; the camera can tilt a little up and down.
+Controls are built for the MacBook trackpad first; a mouse works too.
+
+- **Spray:** click once to start, click again to stop, and the stream follows the cursor. A held click or mouse button sprays only while held; holding Space does the same. The stream comes from a nozzle at the lower right of the screen.
+- **Rotate:** swipe left or right with two fingers, or press Q/E; with a mouse, drag with the right button. The turntable keeps spinning a little and slows down, like a real one.
+- **Zoom:** pinch, or swipe up and down with two fingers; with a mouse, the wheel. W/S tilt the camera a little.
 - Keys 1–4 pick a nozzle.
 
 ### Walking level: the cottage
 
 - You are a tiny cleaner in blue overalls and a yellow cap, seen from above and behind.
-- WASD to walk, the mouse to look (the cursor is captured), hold the left button to spray at the crosshair, the wheel to move the camera closer or further.
+- WASD to walk. Moving a finger on the trackpad, or the mouse, looks around (the cursor is captured).
+- The spray works as on the turntable (click to toggle, or hold) and lands on the crosshair.
+- A two-finger swipe up or down moves the camera closer or further.
 - The camera never goes through walls. You cannot fall off the platform.
 
 ### Dirt
 
-- Three layers: **mud** comes off easily, **grime** takes more work, **moss and rust** need the turbo nozzle or soap.
+- Three layers: **mud** comes off easily, **grime** takes more work, **moss and rust** take the longest. Any nozzle removes every layer: tough dirt just goes slowly with a weak tool, and the turbo nozzle or soap make it quick. No tool is ever required, so nobody gets stuck.
 - Dirt sits where it would in life: in cracks and corners, along the bottom of walls, under the roof edge.
 - Each layer comes off in its own way: mud in soft washes, grime in streaks along your stroke, moss in torn clumps. Dirt breaks up at the edges instead of fading evenly.
 
@@ -101,7 +109,7 @@ A level opens on its diorama. You wash it part by part; every cleaned part chime
 | 25° fan | the everyday nozzle | from the start |
 | 40° fan | wide and gentle, fast on big flat areas | coins |
 | Turbo | a spinning jet, strong on tough dirt | coins |
-| Soap | spray foam, wait a moment, rinse: loosens tough dirt | coins |
+| Soap | spray foam, wait a moment, rinse: loosens tough dirt | coins, once; it never runs out |
 
 ### Score, stars, coins
 
@@ -122,7 +130,7 @@ The object goes from dirty to clean in about five seconds while the camera circl
 
 ### The shelf
 
-A cozy wooden shelf is the title screen and the hub. Every finished diorama stands on it, clean, with its stars on a small plaque; click one to play it again. The shop for nozzles and soap is on the shelf too. Progress is saved in the browser.
+A cozy wooden shelf is the title screen and the hub. Every finished diorama stands on it, clean, with its stars on a small plaque; click one to play it again. The shop for nozzles and soap is on the shelf too. Progress is saved in the browser, including a half-washed level: close the tab, come back, and the dirt is where you left it.
 
 ### Reactions
 
@@ -176,6 +184,7 @@ three.js on WebGL2, TypeScript, Vite. three-mesh-bvh for fast raycasts and walki
 - Progress per part comes from shrinking its mask on the GPU, weighted by which texels the UVs actually use, and reading the result back asynchronously a few times a second.
 - Wetness decays over time in the mask's alpha.
 - For the timelapse, small snapshots of every mask are saved every few seconds and replayed at the end.
+- The masks and snapshots of a level in progress are stored in the browser (IndexedDB), so a half-washed level survives closing the tab. Design this in from m1.
 
 ### Water and particles
 
@@ -204,13 +213,27 @@ A key to hide the UI, a free camera, and in-browser clip recording for B-roll. M
 | Tag | Milestone | Done when |
 | --- | --- | --- |
 | `m1-first-spray` | The wall diorama with placeholder materials on the turntable | Spraying removes one dirt layer under the cursor; stream, splashes and a basic sound; % clean shown |
-| `m2-satisfying-wall` | Level 1 complete in look A | Three layers, wet sheen, a chime and sparkle per part, points and combos, leftover glow, 0° and 25° nozzles, the mural revealed, a look pass against `wall-A.png`, free sounds, the end of level with timelapse and stars |
+| `m2-satisfying-wall` | Level 1 complete in look A | Three layers, wet sheen, a chime and sparkle per part, points and combos, leftover glow, 0° and 25° nozzles (moss comes off slowly with them, by design), the mural revealed, a look pass against `wall-A.png`, free sounds, the end of level with timelapse and stars, a half-washed level survives closing the tab |
 | `m3-look-d` | The painted look as a preset on level 1 | A and D side by side; Alex picks |
 | `m4-pig` | Level 2 | The pig in mud, its reaction at the end |
 | `m5-cottage` | Level 3 | The tiny cleaner walking and washing |
-| `m6-shelf` | The hub | Shelf, coins, shop, settings, saved progress |
+| `m6-shelf` | The hub | Shelf, coins, the shop with the 40° fan, turbo and soap, settings, saved stars and coins |
 | `m7-polish` | Ready to publish | Performance, loading, credits, a static build Alex can publish |
 
 ## 11. Left to the builder
 
 Exact numbers (mask resolutions, thresholds, combo timing, score values, star thresholds), the specific CC0 models, textures and sounds, libraries inside the chosen stack, code structure, and how to test.
+
+## 12. Calls the assistant made (Alex, check these)
+
+- The stack: three.js, TypeScript, Vite.
+- No tool is ever required: any nozzle removes every layer, tough dirt just goes slowly with a weak one. Soap is bought once and never runs out.
+- Stars come from score thresholds; combos reward unbroken washing, up to ×5; coins are a share of the score.
+- You start with the 0° and 25° nozzles; the 40° fan, turbo and soap arrive with the shop in m6.
+- A half-washed level is saved in the browser.
+- A part snaps clean once almost nothing is left on it; leftover dirt glows from 90%.
+- The spray toggles with a click and also works while held.
+- Music is off by default.
+- Small reactions at the end of a level: the pig shakes off the water, the lamp lights up, birds land on the roof.
+- Look D is built as a switchable preset on level 1, then Alex picks.
+- Desktop only in v1; phones later.
