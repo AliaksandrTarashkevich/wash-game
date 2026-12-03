@@ -1,6 +1,6 @@
 # wash-game — design
 
-**Status:** ready for Alex's approval, 2026-12-03. A fresh builder read it; Alex answered its three open questions the same day.
+**Status:** approved by Alex on 2026-12-03 ("Да, строим"), after the look test on branch `spike/wall-look`. A fresh builder read it first; Alex answered its three open questions the same day.
 **Sources:** the 2026-12-03 conversation (Alex's words are quoted in `creator-os/videos/007-wash-game/BUILD_LOG.md`), the research digest `docs/research/2026-12-03-satisfaction.md`, the art brief `docs/art/GENERATE.md`, the style board `media/007-wash-game/style-board.html`, and the visual lessons from earlier work in `creator-os/discussions/2026-12-03-visual-lessons.md`.
 
 ## 1. Intent
