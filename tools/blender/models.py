@@ -374,22 +374,67 @@ def apply_modifiers(ob):
 # ---------------------------------------------------------------------------
 
 def unwrap(ob, layer, margin=0.004):
-    """Smart UV Project into the named UV layer, then pack it tightly."""
+    """Smart UV Project into the named UV layer, then pack it tightly, with no overlaps.
+
+    Smart UV Project puts connected faces that look the same way into one island and does not
+    check that the island lies flat. Where the pig's ear lies on its head, the top of the ear
+    and the fold under it both face up, so they landed on the same texels: the colour bake wrote
+    the fold's deep red onto the ear and the ear's pink into the fold, and they would share one
+    spot of the dirt mask. Overlapping faces are projected again as islands of their own, with a
+    smaller angle each round and one island per face as the last resort.
+    """
     me = ob.data
     uv = me.uv_layers.get(layer) or me.uv_layers.new(name=layer)
     me.uv_layers.active = uv
     select_only(ob)
     bpy.ops.object.mode_set(mode='EDIT')
+    bpy.context.scene.tool_settings.use_uv_select_sync = True   # UV selection = mesh selection
+    bpy.ops.mesh.select_mode(type='FACE')
     bpy.ops.mesh.reveal()
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=radians(60), island_margin=margin, area_weight=0.0,
                              correct_aspect=True, scale_to_bounds=False)
+    pack_uv(margin)
+    for limit in (45, 30, 0):
+        n = select_uv_overlaps(me)
+        if not n:
+            break
+        log(f'{ob.name} {layer}: {n} faces overlap in UV, projected again '
+            + (f'at {limit} degrees' if limit else 'one island per face'))
+        if limit:
+            bpy.ops.uv.smart_project(angle_limit=radians(limit), island_margin=margin, area_weight=0.0,
+                                     correct_aspect=True, scale_to_bounds=False)
+        else:
+            bpy.ops.mesh.mark_seam(clear=False)
+            bpy.ops.uv.unwrap(method='ANGLE_BASED', margin=margin)
+            bpy.ops.mesh.mark_seam(clear=True)
+        bpy.ops.mesh.select_all(action='SELECT')
+        bpy.ops.uv.average_islands_scale()
+        pack_uv(margin)
+    n = select_uv_overlaps(me)
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.object.mode_set(mode='OBJECT')
+    if n:
+        raise SystemExit(f'{ob.name} {layer}: {n} faces still overlap in UV')
+    return uv
+
+
+def pack_uv(margin):
     try:
         bpy.ops.uv.pack_islands(rotate=True, margin=margin, shape_method='CONCAVE')
     except TypeError:
         bpy.ops.uv.pack_islands(rotate=True, margin=margin)
-    bpy.ops.object.mode_set(mode='OBJECT')
-    return uv
+
+
+def select_uv_overlaps(me):
+    """Select the faces whose UVs overlap other faces (edit mode, synced selection); return how many.
+
+    The plane cuts leave a few slivers well under a micrometre wide. They have no area to
+    share a texel with, so they do not count.
+    """
+    bpy.ops.mesh.select_all(action='DESELECT')
+    bpy.ops.uv.select_overlap()
+    return sum(1 for f in bmesh.from_edit_mesh(me).faces if f.select and f.calc_area() > 1e-10)
 
 
 def image(name, px, color=True):

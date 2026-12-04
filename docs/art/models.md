@@ -4,7 +4,7 @@ Made on 2026-12-03 from the approved character sheets. Route and licences were d
 
 | Model | File | Size in the game | Triangles | File size |
 | --- | --- | --- | --- | --- |
-| Pig (level 2, washed on the turntable) | `public/models/pig.glb` | 0.72 × 1.20 × 0.92 m (width × length × height) | 26,838 | 0.64 MB |
+| Pig (level 2, washed on the turntable) | `public/models/pig.glb` | 0.72 × 1.20 × 0.92 m (width × length × height) | 26,838 | 0.65 MB |
 | Tiny cleaner (level 3, the figure you walk as) | `public/models/cleaner.glb` | 0.058 × 0.037 × 0.100 m (width × depth × height) | 9,034 | 0.22 MB |
 
 Turntable renders: `media/007-wash-game/models/pig-turntable.png`, `cleaner-turntable.png` (eight views each, single frames in `models/turntable/`). The pig's parts in colour: `models/pig-parts.png`.
@@ -41,7 +41,7 @@ Steps:
 
 1. **Import and place.** The raw GLB is joined into one mesh, turned to face -Y in Blender (+Z in three.js), scaled, and moved so the origin is on the ground under the middle of the feet (hooves, boot soles).
 2. **Clean.** Merge by distance, drop floating bits, fill holes, recalculate normals, decimate to the budget (pig 24,000 triangles before the part cuts; the cleaner's 9,034 are already under 10,000), smooth shading.
-3. **Base colour.** A fresh UV map (`UVMap`, Smart UV Project, packed) and the generator's colour baked onto it from the raw mesh as emission, so it is copied exactly (pig 2048 px, cleaner 1024 px). Checked on the cleaner: the mean colour of the baked texture matches the raw one within 2%.
+3. **Base colour.** A fresh UV map (`UVMap`, Smart UV Project, packed, with no overlapping faces: see section 5) and the generator's colour baked onto it from the raw mesh as emission, so it is copied exactly (pig 2048 px, cleaner 1024 px). Checked on the cleaner: the mean colour of the baked texture matches the raw one within 2%.
 4. **Pig only: washable parts** (below).
 5. **Export.** GLB with Draco mesh compression and WebP textures (`KHR_draco_mesh_compression`, `EXT_texture_webp`; three.js `GLTFLoader` needs a `DRACOLoader`). Custom properties go out as `extras`.
 6. **Check.** The script reads the file back: names, both UV sets, occlusion map on `TEXCOORD_1`, size, feet at z = 0.
@@ -89,6 +89,10 @@ Before labelling, the mesh is cut along the planes, so the straight boundaries a
 - **The built-in browser cannot upload files**, and it may not read the clipboard (`Read permission denied`). Alex dragged the images into the Space by hand.
 - **TRELLIS.2 refused the free account** (see above).
 - **A download stayed under a temporary name** in `~/Downloads` (the desktop app was waiting); the file was complete (GLB length field = file size), so it was copied from there.
-- **Red speckles on the pig's right ear,** in the fold where the ear lies on the head (visible from behind, frames 180° and 225°). A shorter bake ray (1.5 mm instead of 7 mm) did not change them, and the raw mesh looked clean from a similar angle, so the cause is still open. Next: compare the raw texture at that exact spot, then either fix the bake there or paint over the speckles by hand.
+- **Red speckles on the pig's ear,** in the fold where the ear lies on the head: the ear on the pig's left (+X), on the right when the pig faces you, on the left of frames 180° and 225°. Found and fixed on 2026-12-04.
+  - *Cause: overlapping UVs, not the bake ray.* Smart UV Project puts connected faces that face the same way into one island and does not check that the island lies flat. The top of the ear and the fold under it both face up and are joined at the root of the ear, so they were projected onto the same texels. The bake wrote both surfaces there and the last triangle won: whole triangles of the fold's deep red showed on the ear, and pink ones in the red fold. 516 faces of the colour atlas overlapped, most of them at this ear and its fold and the rest mainly on the hooves, and 162 of the head's dirt-mask set `UV2`, so washing the ear would also have cleaned the fold. That is why a shorter ray changed nothing, and why the raw mesh, with its own UVs, looked clean.
+  - *How it was found.* The raw and the built pig rendered from exactly the 225° turntable camera with flat texture colour; then every triangle's UVs rasterised into texels, and triangles that share texels painted red. The red patches matched the speckles one for one.
+  - *Fix.* `unwrap()` now looks for overlapping faces after packing (Blender's Select Overlap), projects them again as islands of their own (at 45°, then 30°, then one island per face), packs again, and stops the build if any overlap is left. One round at 45° was enough for every UV set of the pig. Slivers well under a micrometre wide, left by the plane cuts, do not count: they have no area to share. In the written file, Draco rounds texture coordinates to 12 bits for each part on its own, so where a UV island crosses a cut between parts the two sides can share one texel along the cut. Both sides are neighbours with the same colour there, so it does not show; it was in the first file too.
+  - Evidence in `media/007-wash-game/models/ear-speckles/`: before and after crops of the turntable frames, the flat-colour renders, and the overlap map.
 - **Turntable frames all looked the same:** the glTF importer leaves objects in quaternion rotation mode, so setting Euler angles did nothing. Fixed in the script.
 - **First part split was patchy:** the head is turned, so a snout box along -Y landed on a cheek; ears were found only at their thin tips; and keeping one piece per part merged one leg of each pair into the belly. Fixed by the snout axis, the head-with-ears rule, and two pieces per pair of legs.
