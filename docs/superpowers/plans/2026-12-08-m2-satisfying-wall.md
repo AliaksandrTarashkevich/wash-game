@@ -198,8 +198,10 @@ As built: `LevelState` is `{ layout, mask, washTime, score: { total, level }, do
 **Files:** Modify `src/main.ts`, `src/props.ts`, `src/wall.ts`, `src/textures.ts`, `src/dirt/glsl.ts`.
 
 *Scope (2026-12-08):* the base, background, resolution and tilt-shift are being worked on separately (branches `fix/sharp` and `spike/base-bg`; Alex decides on merging them), so this pass leaves them, `src/perf.ts` and the DepthOfField alone. It covers the dirt's colors, trimming the ivy over the balloon, and whatever else reads wrong against the concept.
-- [ ] **Step 1:** Side by side with `concepts/wall-A.png` from the same angle: warm golden light from the left, soft shadows, walnut top with a light maple rim, tilt-shift blur on the table's front edge, bloom on wet highlights, light film grain; the dirt reads at a glance against the clean surfaces.
-- [ ] **Step 2:** Save `m2/11-look-compare.png` (concept · m1 · m2). Commit per visible change.
+- [x] **Step 1:** Side by side with `concepts/wall-A.png` from the same angle: warm golden light from the left, soft shadows, walnut top with a light maple rim, tilt-shift blur on the table's front edge, bloom on wet highlights, light film grain; the dirt reads at a glance against the clean surfaces.
+- [x] **Step 2:** Save `m2/11-look-compare.png` (concept · m1 · m2). Commit per visible change.
+
+*As built (2026-12-08):* the grime was a dark, even chocolate film; on the concept it's a dusty grey-brown one with the brick showing through. Now, in broad patches (noise at about 33 cm), 6–38% of the brick's own color shows through it, the mortar keeps only 4% and stays dark, and lighter patches of dust grey it. Tried and dropped: the brick through everywhere at 42%, which made the dirty wall look clean. Moss is yellower (`× (0.82, 0.86, 0.62)`). The ivy over the front is down to two short strands by the left pillar, so the balloon shows whole. The table, background, tilt-shift and bloom stay with `fix/sharp` and `spike/base-bg`. The shot is `m2/12-look-compare.png`, since 11 is the restore shot.
 
 ### Task 12: Check, footage, merge, tag, log
 

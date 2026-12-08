@@ -171,14 +171,23 @@ if (w_pi == uFrontPatch && w_lp.y <= uMuralMap.w) {
 vec3 w_grimeTex = textureGrad(uGrimeMap, w_fp * 2.0, w_gx * 2.0, w_gy * 2.0).rgb;
 vec3 w_mudTex = textureGrad(uMudMap, w_fp * 2.8, w_gx * 2.8, w_gy * 2.8).rgb;
 vec3 w_mossTex = textureGrad(uMossMap, w_fp * 4.0, w_gx * 4.0, w_gy * 4.0).rgb;
-// Grime: a dark film, darker where it's thick and in vertical streaks. Only a hint of the surface's own color shows
-// through it, never the mural: the sun stays a surprise.
-vec3 w_grime = mix(w_grimeTex * 0.75, w_brick * 0.3, 0.1);
-w_grime *= (0.82 + 0.34 * w_noise(vec2(w_fp.x * 120.0, w_fp.y * 3.0))) * mix(1.1, 0.8, smoothstep(0.82, 1.0, w_mask.g)) * w_rim.g;
-// Mud: dried earth splashed up from the table, browner and lighter than the grime and nothing like the brick.
+// Grime: a dusty grey-brown film, darker where it's thick and in vertical streaks, with lighter patches of dust. Where
+// the film is thin, in broad patches, the brick's own color shows through it, as on the concept (wall-A); the recessed
+// mortar holds more dirt and stays dark. Never the mural: the sun stays a surprise.
 const vec3 W_LUMA = vec3(0.2126, 0.7152, 0.0722);
+#ifdef W_MORTAR
+float w_through = 0.04;
+#else
+float w_through = 0.06 + 0.32 * smoothstep(0.45, 0.8, w_noise(w_fp * 3.0 + 7.3));
+#endif
+vec3 w_grime = mix(w_grimeTex * 0.8, w_brick * 0.55, w_through);
+float w_dust = smoothstep(0.4, 0.85, w_noise(w_fp * 7.0));
+w_grime = mix(w_grime, vec3(dot(w_grime, W_LUMA)) * vec3(1.12, 1.04, 0.95) * 1.2, 0.35 * w_dust);
+w_grime *= (0.84 + 0.3 * w_noise(vec2(w_fp.x * 120.0, w_fp.y * 3.0))) * mix(1.1, 0.82, smoothstep(0.82, 1.0, w_mask.g)) * w_rim.g;
+// Mud: dried earth splashed up from the table, browner and lighter than the grime and nothing like the brick.
 vec3 w_mud = mix(w_mudTex, vec3(dot(w_mudTex, W_LUMA)) * vec3(1.15, 0.95, 0.7), 0.6) * 0.9 * w_rim.r;
-vec3 w_moss = w_mossTex * 0.7 * w_rim.b;
+// Moss a little yellower and brighter, like the concept's.
+vec3 w_moss = w_mossTex * vec3(0.82, 0.86, 0.62) * w_rim.b;
 vec3 w_col = mix(w_clean, w_grime, w_vis.g);
 w_col = mix(w_col, w_mud, w_vis.r);
 w_col = mix(w_col, w_moss, w_vis.b);

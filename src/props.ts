@@ -282,9 +282,10 @@ export function buildIvy(): THREE.Group {
   const down = new THREE.Vector3(0, -1, 0);
   addVine([new THREE.Vector3(lx + 0.01, 0.0, pz), new THREE.Vector3(lx - 0.03, 0.16, pz), new THREE.Vector3(lx + 0.03, 0.32, pz), new THREE.Vector3(lx - 0.02, 0.48, pz), new THREE.Vector3(lx + 0.03, 0.62, pz), new THREE.Vector3(lx + 0.05, PH, pz)], front, up, 26, [0.024, 0.04]);
   addVine([new THREE.Vector3(lx + 0.06, PH + 0.05, 0.0), new THREE.Vector3(-W / 2 + 0.05, H + 0.06, 0.01), new THREE.Vector3(-W / 2 + 0.22, H + 0.06, -0.01), new THREE.Vector3(-W / 2 + 0.36, H + 0.058, 0.0)], up, new THREE.Vector3(1, 0, 0.2), 12, [0.022, 0.034]);
-  for (const hx of [0.07, 0.15, 0.24, 0.31]) {
+  // A few short strands hang over the front by the left pillar; none over the balloon in the mural.
+  for (const hx of [0.04, 0.09]) {
     const x = -W / 2 + hx;
-    const len = 0.08 + rnd() * 0.18;
+    const len = 0.06 + rnd() * 0.08;
     addVine([new THREE.Vector3(x, H + 0.05, T / 2 + 0.01), new THREE.Vector3(x + 0.01, H - len * 0.5, T / 2 + 0.012), new THREE.Vector3(x - 0.005, H - len, T / 2 + 0.01)], front, down, 5 + Math.floor(len * 30), [0.02, 0.032]);
   }
   addVine([new THREE.Vector3(rx - 0.02, 0.0, pz), new THREE.Vector3(rx + 0.03, 0.14, pz), new THREE.Vector3(rx - 0.01, 0.28, pz)], front, up, 9, [0.022, 0.034]);
