@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CpuMask, type Layer } from './cpuMask';
-import { FACE, PASS, SETTLE, spotWork } from './mask';
+import { FACE, PASS, SETTLE, facing, sprayNormal, spotWork } from './mask';
 import { StrokeTracker } from './stamp';
 import { layoutAtlas, patchSeed } from './atlas';
 import { FRAME, wallFrames } from '../level1/frames';
@@ -142,6 +142,24 @@ describe('the spot sweeping over a texel', () => {
     expect(across(0, r * 1.02, 0.1, dt, JET).pass).toBe(0);
     // At its very edge the jet crosses a texel quickly, so a normal pass softens the track's edges a little.
     expect(across(0, r * 0.9, NORMAL, dt, JET).pass).toBeCloseTo(1, 6);
+  });
+});
+
+describe("the stream on a brick's rounded edges", () => {
+  // Water from the default view: into the wall and down, 13° from above. `back` points back up the stream.
+  const back = new THREE.Vector3(0, Math.sin(0.2269), Math.cos(0.2269));
+  const meets = (n: THREE.Vector3) => facing(sprayNormal(n).dot(back));
+
+  it('washes a rounded lower edge with its face, though it leans away from the stream', () => {
+    const edge = new THREE.Vector3(0, -0.995, 0.1).normalize();
+    expect(facing(edge.dot(back))).toBe(0);
+    expect(meets(edge)).toBeGreaterThan(0.95);
+  });
+
+  it('leaves faces, tops and what faces straight down as they were', () => {
+    expect(meets(new THREE.Vector3(0, 0, 1))).toBe(facing(back.z));
+    expect(sprayNormal(new THREE.Vector3(0, 0.6, 0.8)).toArray()).toEqual([0, 0.6, 0.8]);
+    expect(meets(new THREE.Vector3(0, -1, 0))).toBe(0);
   });
 });
 

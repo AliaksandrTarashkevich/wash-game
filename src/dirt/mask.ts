@@ -169,6 +169,17 @@ export function sprayInputs(dt: number, stamp: SprayStamp | null) {
 
 /** How squarely the water meets a surface, from the cosine between the surface normal and the incoming water. */
 export const facing = (cos: number) => smoothstep(0, 0.35, cos);
+/** How much of a texel's downward lean the stream heeds (sprayNormal). */
+export const LEDGE = 0.15;
+/**
+ * The normal the stream judges a texel by. A brick's rounded lower edge faces down, away from a stream that always
+ * comes from above: taken literally, it would never wash and would stay a thin dirty line under every course. Water
+ * splashes onto it, so only LEDGE of its downward lean counts and it washes with its face; a surface facing straight
+ * down stays out of reach. GLSL twin in SPRAY_FRAG.
+ */
+export function sprayNormal(n: THREE.Vector3): THREE.Vector3 {
+  return new THREE.Vector3(n.x, n.y < 0 ? n.y * LEDGE : n.y, n.z).normalize();
+}
 /** Water soaks only surfaces that face the spray at all. */
 export const soaking = (cos: number) => smoothstep(-0.05, 0.15, cos);
 /** Whether a texel is within the spot's reach along the stream, from its distance in front of or behind the slide. */
@@ -375,7 +386,10 @@ void main() {
   vec3 P = texelFetch(uPos, t, 0).xyz;
   int pi = w_blockPatch(t);
   vec4 S = uPS[pi];
-  float cosIn = dot(nrm.xyz, -uDir);
+  // sprayNormal: a rounded lower edge washes with its face.
+  vec3 w_n = nrm.xyz;
+  if (w_n.y < 0.0) w_n.y *= ${float(LEDGE)};
+  float cosIn = dot(normalize(w_n), -uDir);
   // The texel from the spot: in the plane square to the stream, and in front of or behind it along the stream.
   vec3 o = P - uA;
   vec3 slide = uB - uA;
