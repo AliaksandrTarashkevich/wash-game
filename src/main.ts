@@ -29,9 +29,12 @@ import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
-import { muteWhenAway, WaterSound } from './audio';
-import { Hud } from './hud';
-import { CleanMeter, dirtShare } from './progress';
+import { CHIME, ChimeBank, muteWhenAway, WaterSound } from './audio';
+import { Hud, ICON, ICONS, iconUv } from './hud';
+import { dirtShare } from './progress';
+import { PARTS, blockArea, blockParts } from './level1/parts';
+import { PartTracker, type PartEvent } from './parts';
+import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { ResolutionGovernor } from './perf';
 
 // Level 1: the grimy garden wall on its turntable, with a mural under the grime.
@@ -153,6 +156,26 @@ const sources: FrameSource[] = frames.map((frame) => ({
 atlas.render(renderer, sources);
 const mask = new DirtMask(renderer, atlas, maskUniform);
 mask.reset();
+// The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
+const blockPart = blockParts(frames, atlas.patches);
+mask.setParts(blockPart);
+const parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
+atlas
+  .blockMeans(renderer)
+  .then(({ points, normals }) => {
+    blockPart.forEach((part, b) => {
+      // Only blocks the part's surface mostly covers.
+      if (part < 0 || points[b * 4 + 3] < 96) return;
+      const at = (a: Float32Array) => new THREE.Vector3(a[b * 4], a[b * 4 + 1], a[b * 4 + 2]);
+      sparkleSpots[part].push({ point: at(points), normal: at(normals).normalize() });
+    });
+  })
+  .catch(() => {});
+const iconSheet = new THREE.TextureLoader().load(ICONS.url);
+iconSheet.colorSpace = THREE.SRGBColorSpace;
+const sparkles = new Sparkles(iconSheet, new THREE.Vector4(...iconUv(ICON.sparkle)));
+turntable.add(sparkles.points);
 turntable.add(
   buildGrass([
     [-0.63, frontZ + 0.03], [-0.55, frontZ + 0.1], [-0.18, frontZ + 0.02], [0.05, frontZ + 0.03], [0.7, frontZ + 0.04],
@@ -225,6 +248,7 @@ const pointer = new THREE.Vector2();
 let hasPointer = false;
 let scripted = false;
 const hud = new Hud('Garden wall');
+hud.setParts(PARTS);
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -235,6 +259,7 @@ canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
 const sound = new WaterSound();
 muteWhenAway(sound, window, document);
+const chimes = new ChimeBank(() => sound.context);
 window.addEventListener('pointerdown', (e) => {
   sound.unlock();
   // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
@@ -338,19 +363,25 @@ function spray(dt: number): SprayStamp | null {
   return null;
 }
 
-// How clean everything is: measured on the GPU a few times a second, against the dirt it started with.
-// A failed readback is skipped; the next one tries again.
-const meter = new CleanMeter();
+// How clean each part is: measured on the GPU a few times a second, against the dirt it started with. A part that
+// is all but clean snaps clean, chimes one step up the scale and sparkles; the percent shows 100 only once all are.
 let percent = 0;
 let measureClock = 0;
+function finishPart(e: PartEvent, i: number): void {
+  const delay = i * CHIME.gap;
+  mask.snap(e.part);
+  hud.tickPart(e.part);
+  chimes.play(e.order, delay);
+  const spots = sparkleSpots[e.part];
+  sparkles.burst(spots, sparkleCount(spots.length), delay);
+}
 function readPercent(): void {
   mask
     .measure()
     .then((stats) => {
-      const p = meter.read(dirtShare(stats));
-      if (p === null) return;
-      percent = p;
-      hud.setPercent(percent);
+      parts.read(stats).forEach(finishPart);
+      percent = parts.percent;
+      hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
     })
     .catch(() => {});
 }
@@ -370,6 +401,8 @@ function tick(dt: number, draw = true): void {
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   mask.update(dt, spray(dt));
+  sparkles.setScale(mistScale);
+  sparkles.update(dt);
   hud.setSpraying(input.active || scripted);
   measure(dt);
   if (draw) composer.render(dt);
@@ -489,6 +522,15 @@ if (import.meta.env.DEV) {
         return percent;
       },
       measure: () => mask.measure().then(dirtShare),
+      /** Each part: how much of its starting dirt is gone (0–1), and whether it's done. */
+      get parts(): { name: string; progress: number; done: boolean }[] {
+        return PARTS.map((p) => ({ name: p.name, progress: parts.progress(p.id), done: parts.done(p.id) }));
+      },
+      /** Takes a reading now and acts on it, like the frame loop does. */
+      readParts: readPercent,
+      chime: (order: number) => chimes.play(order),
+      sparkle: (part: number) => sparkles.burst(sparkleSpots[part], sparkleCount(sparkleSpots[part].length)),
+      sparkleSpots: () => sparkleSpots.map((s) => s.length),
       /** Per patch of the atlas: its frame and face, the texels that count, and how many of them show dirt. */
       async patchStats(): Promise<{ frame: string; axis: number; counted: number; dirty: number }[]> {
         const stats = await mask.measure();

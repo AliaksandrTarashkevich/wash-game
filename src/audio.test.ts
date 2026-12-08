@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { muteWhenAway } from './audio';
+import { CHIME, chimeFrequency, muteWhenAway } from './audio';
 
 type Update = { on: boolean; distance: number };
 
@@ -26,5 +26,18 @@ describe('muteWhenAway', () => {
     doc.visibilityState = 'visible';
     doc.dispatchEvent(new Event('visibilitychange'));
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('chimes', () => {
+  it('climb a pentatonic scale from C5, an octave every five parts', () => {
+    const hz = [0, 1, 2, 3, 4, 5, 12].map(chimeFrequency);
+    const expected = [523.25, 587.33, 659.26, 783.99, 880.0, 1046.5, 2637.02];
+    hz.forEach((f, i) => expect(f).toBeCloseTo(expected[i], 1));
+  });
+
+  it('stay under −6 dBFS even if every partial peaks together', () => {
+    const sum = CHIME.partials.reduce((a, [, level]) => a + level, 0);
+    expect(sum * CHIME.gain).toBeLessThan(0.5);
   });
 });

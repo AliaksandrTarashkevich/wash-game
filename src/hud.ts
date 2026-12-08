@@ -4,10 +4,21 @@ import { NOZZLE_BAR, type Nozzle } from './spray/nozzles';
 const FONT = 'ui-rounded, "Arial Rounded MT Bold", "SF Pro Rounded", system-ui, sans-serif';
 const RING_R = 19;
 const RING_LEN = 2 * Math.PI * RING_R;
-/** The icon sheet (tools/icons.py): cells of 128 px, five across. Shown at half size. */
-const ICONS = { url: `${import.meta.env.BASE_URL}ui/icons.png`, cell: 128, cols: 5, shown: 48 };
+/** The icon sheet (tools/icons.py): cells of 128 px, five across, two down. Shown at 48 px. */
+export const ICONS = { url: `${import.meta.env.BASE_URL}ui/icons.png`, cell: 128, cols: 5, rows: 2, shown: 48 };
+/** Icons of the sheet by name. */
+export const ICON = { star: 0, starOutline: 1, coin: 2, drop: 3, soap: 4, sparkle: 5, jet: 6, fan: 7, turbo: 8, pig: 9 } as const;
+
+/** An icon's cell of the sheet in texture uv (v up): left, bottom, width, height. */
+export function iconUv(icon: number): [number, number, number, number] {
+  const col = icon % ICONS.cols;
+  const row = Math.floor(icon / ICONS.cols);
+  return [col / ICONS.cols, 1 - (row + 1) / ICONS.rows, 1 / ICONS.cols, 1 / ICONS.rows];
+}
 /** The nozzle bar's buttons, in CSS px: size and gap, for drawInto. Keep in step with index.html. */
 const BAR = { button: 76, gap: 8, pad: 8, bottom: 16 };
+/** The part list under the card, in CSS px, for drawInto. Keep in step with index.html. */
+const LIST = { top: 96, row: 20, tick: 14, gap: 8, padX: [12, 18], padY: 9, font: 13 };
 
 /** CSS background for an icon of the sheet at the shown size. */
 function iconStyle(icon: number): string {
@@ -18,14 +29,17 @@ function iconStyle(icon: number): string {
 }
 
 /**
- * The HTML layer over the game: the wall's name with how clean it is, a ring reticle in place of the cursor, and the
- * nozzle bar. Styles live in index.html. Everything the player can click carries the class `ui`.
+ * The HTML layer over the game: the wall's name with how clean it is, its parts with a tick for each one done, a
+ * ring reticle in place of the cursor, and the nozzle bar. Styles live in index.html. Everything the player can click
+ * carries the class `ui`.
  */
 export class Hud {
   /** Called when the player picks a nozzle on the bar. */
   onNozzle: ((n: Nozzle) => void) | null = null;
   private readonly card: HTMLDivElement;
   private readonly bar: HTMLDivElement;
+  private readonly list: HTMLUListElement;
+  private parts: { id: number; name: string; done: boolean }[] = [];
   private readonly icons = new Image();
   private nozzle: Nozzle['id'] | null = null;
   private readonly fill: SVGCircleElement;
@@ -61,8 +75,32 @@ export class Hud {
       b.addEventListener('click', () => this.onNozzle?.(n));
       this.bar.append(b);
     }
+    this.list = document.createElement('ul');
+    this.list.className = 'parts';
     this.icons.src = ICONS.url;
-    document.body.append(this.card, this.bar, this.reticle);
+    document.body.append(this.card, this.list, this.bar, this.reticle);
+  }
+
+  /** The parts to wash, in the order listed. */
+  setParts(parts: { id: number; name: string }[]): void {
+    this.parts = parts.map((p) => ({ ...p, done: false }));
+    this.list.replaceChildren(
+      ...this.parts.map((p) => {
+        const li = document.createElement('li');
+        li.dataset.id = String(p.id);
+        li.innerHTML = '<span class="tick"></span><span class="label"></span>';
+        (li.querySelector('.label') as HTMLSpanElement).textContent = p.name;
+        return li;
+      }),
+    );
+  }
+
+  /** Ticks a part off. */
+  tickPart(id: number): void {
+    const p = this.parts.find((q) => q.id === id);
+    if (!p || p.done) return;
+    p.done = true;
+    this.list.querySelector(`li[data-id="${id}"]`)?.classList.add('done');
   }
 
   /** Marks the nozzle in use on the bar. */
@@ -95,7 +133,53 @@ export class Hud {
   /** Paints the card and the nozzle bar into a 2D canvas, for screenshots of the WebGL canvas (which can't see the HTML layer). */
   drawInto(ctx: CanvasRenderingContext2D, scale: number): void {
     this.drawCard(ctx, scale);
+    this.drawParts(ctx, scale);
     this.drawBar(ctx, scale);
+  }
+
+  private drawParts(ctx: CanvasRenderingContext2D, s: number): void {
+    if (this.parts.length === 0) return;
+    ctx.save();
+    ctx.font = `${LIST.font * s}px ${FONT}`;
+    const text = Math.max(...this.parts.map((p) => ctx.measureText(p.name).width));
+    const w = (LIST.padX[0] + LIST.tick + LIST.gap + LIST.padX[1]) * s + text;
+    const h = (2 * LIST.padY + this.parts.length * LIST.row) * s;
+    const x = 18 * s;
+    const y = LIST.top * s;
+    ctx.save();
+    ctx.shadowColor = 'rgba(120, 60, 30, 0.14)';
+    ctx.shadowBlur = 18 * s;
+    ctx.shadowOffsetY = 6 * s;
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 18 * s);
+    ctx.fill();
+    ctx.restore();
+    ctx.textBaseline = 'middle';
+    this.parts.forEach((p, i) => {
+      const cy = y + (LIST.padY + (i + 0.5) * LIST.row) * s;
+      const cx = x + (LIST.padX[0] + LIST.tick / 2) * s;
+      ctx.globalAlpha = p.done ? 0.6 : 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, (LIST.tick / 2 - 1) * s, 0, Math.PI * 2);
+      ctx.lineWidth = 2 * s;
+      ctx.strokeStyle = p.done ? '#39b36b' : '#e6cfb6';
+      ctx.stroke();
+      if (p.done) {
+        ctx.fillStyle = '#39b36b';
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - 3 * s, cy + 0.2 * s);
+        ctx.lineTo(cx - 0.8 * s, cy + 2.4 * s);
+        ctx.lineTo(cx + 3.2 * s, cy - 2.4 * s);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#6b4630';
+      ctx.fillText(p.name, x + (LIST.padX[0] + LIST.tick + LIST.gap) * s, cy + 0.5 * s);
+    });
+    ctx.restore();
   }
 
   private drawBar(ctx: CanvasRenderingContext2D, s: number): void {

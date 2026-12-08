@@ -138,9 +138,76 @@ export class WaterSound {
     }
   }
 
+  /** The audio context, once a gesture has unlocked the sound. */
+  get context(): AudioContext | null {
+    return this.ctx;
+  }
+
   /** For dev checks. */
   get state(): { context: string; target: number } {
     return { context: this.ctx ? this.ctx.state : 'none', target: Math.max(0, this.target) };
+  }
+}
+
+/**
+ * A clean part's chime: a small bell (partials: ratio to the note, level, seconds to fade to 1/e), on the pentatonic
+ * scale from C5, one step higher for every part finished, so a level plays a little tune. Partials above `top` Hz are
+ * left out, so the high notes stay sweet.
+ */
+export const CHIME = {
+  root: 523.25,
+  scale: [0, 2, 4, 7, 9],
+  partials: [
+    [1, 1, 0.9],
+    [2, 0.38, 0.55],
+    [3, 0.16, 0.35],
+    [4.16, 0.08, 0.25],
+    [5.43, 0.04, 0.18],
+  ] as [number, number, number][],
+  gain: 0.24,
+  top: 9000,
+  /** Seconds between chimes when parts finish together. */
+  gap: 0.22,
+};
+
+/** The note of the `order`-th part finished, in Hz. */
+export function chimeFrequency(order: number): number {
+  const steps = CHIME.scale.length;
+  const semis = CHIME.scale[order % steps] + 12 * Math.floor(order / steps);
+  return CHIME.root * Math.pow(2, semis / 12);
+}
+
+/** Plays the chimes, synthesized: no recordings. Silent until the sound has been unlocked by a gesture. */
+export class ChimeBank {
+  private out: GainNode | null = null;
+
+  constructor(private readonly context: () => AudioContext | null) {}
+
+  /** The chime of the `order`-th part finished, `delay` seconds from now. */
+  play(order: number, delay = 0): void {
+    const ctx = this.context();
+    if (!ctx) return;
+    if (!this.out) {
+      this.out = ctx.createGain();
+      this.out.gain.value = CHIME.gain;
+      this.out.connect(ctx.destination);
+    }
+    const f = chimeFrequency(order);
+    const t0 = ctx.currentTime + 0.01 + delay;
+    // Higher notes a little softer, so the tune doesn't turn shrill as it climbs.
+    const level = 1 / (1 + 0.05 * order);
+    for (const [ratio, gain, fade] of CHIME.partials) {
+      if (f * ratio > CHIME.top) continue;
+      const osc = ctx.createOscillator();
+      osc.frequency.value = f * ratio;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(gain * level, t0 + 0.004);
+      g.gain.setTargetAtTime(0, t0 + 0.004, fade);
+      osc.connect(g).connect(this.out);
+      osc.start(t0);
+      osc.stop(t0 + 0.004 + fade * 7);
+    }
   }
 }
 

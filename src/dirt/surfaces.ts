@@ -116,6 +116,28 @@ void main() {
 
 const DILATE_PASSES = 3;
 
+// Per 16×16 block: the mean of the points (uWhich 0) or normals (1) of the texels that count, and how many count.
+const BLOCK_MEAN_FRAG = /* glsl */ `
+uniform sampler2D uPos;
+uniform sampler2D uNormal;
+uniform int uWhich;
+void main() {
+  ivec2 origin = ivec2(gl_FragCoord.xy) * ${ATLAS.block};
+  vec3 sum = vec3(0.0);
+  float n = 0.0;
+  for (int y = 0; y < ${ATLAS.block}; y++) {
+    for (int x = 0; x < ${ATLAS.block}; x++) {
+      ivec2 tc = origin + ivec2(x, y);
+      vec4 nr = texelFetch(uNormal, tc, 0);
+      if (nr.w < 0.75) continue;
+      sum += uWhich == 0 ? texelFetch(uPos, tc, 0).xyz : nr.xyz;
+      n += 1.0;
+    }
+  }
+  gl_FragColor = vec4(n > 0.0 ? sum / n : vec3(0.0), n);
+}
+`;
+
 function mrtTarget(depth: boolean): THREE.WebGLRenderTarget {
   const t = new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
     count: 3,
@@ -172,6 +194,49 @@ export class SurfaceAtlas {
 
   get pattern(): THREE.Texture {
     return this.target!.textures[2];
+  }
+
+  /**
+   * Where each 16×16 block of the atlas sits on the table: the mean point (turntable space) and normal of its texels
+   * that count, with their number in w. Read back from the GPU; for placing effects on a part. Valid after render().
+   */
+  async blockMeans(renderer: THREE.WebGLRenderer): Promise<{ points: Float32Array; normals: Float32Array }> {
+    const bw = ATLAS.W / ATLAS.block;
+    const bh = ATLAS.H / ATLAS.block;
+    const t = new THREE.WebGLRenderTarget(bw, bh, {
+      type: THREE.FloatType,
+      format: THREE.RGBAFormat,
+      depthBuffer: false,
+      stencilBuffer: false,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      generateMipmaps: false,
+    });
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: QUAD_VERT,
+      fragmentShader: BLOCK_MEAN_FRAG,
+      uniforms: { uPos: { value: this.position }, uNormal: { value: this.normal }, uWhich: { value: 0 } },
+      depthTest: false,
+      depthWrite: false,
+    });
+    const quad = new FullScreenQuad(mat);
+    const read = (which: number) => {
+      mat.uniforms.uWhich.value = which;
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(t);
+      quad.render(renderer);
+      renderer.setRenderTarget(prev);
+      return renderer.readRenderTargetPixelsAsync(t, 0, 0, bw, bh, new Float32Array(bw * bh * 4)) as Promise<Float32Array>;
+    };
+    try {
+      const points = await read(0);
+      const normals = await read(1);
+      return { points, normals };
+    } finally {
+      quad.dispose();
+      mat.dispose();
+      t.dispose();
+    }
   }
 
   /** GLSL for the atlas tables, sized for this level. */

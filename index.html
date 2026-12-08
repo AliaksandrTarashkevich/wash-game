@@ -20,6 +20,24 @@
   .hud.done .fill { stroke: #39b36b; }
   .hud .name { font-size: 15px; opacity: 0.78; }
   .hud .pct { font-size: 28px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .parts {
+    position: fixed; top: 96px; left: 18px; margin: 0; padding: 9px 18px 9px 12px; list-style: none;
+    border-radius: 18px; background: rgba(255, 248, 238, 0.86); box-shadow: 0 6px 18px rgba(120, 60, 30, 0.14);
+    color: var(--ink); font: 13px/20px var(--round); user-select: none; pointer-events: none;
+  }
+  .parts li { display: flex; align-items: center; gap: 8px; transition: opacity 0.5s; }
+  .parts .tick {
+    position: relative; flex: none; width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box;
+    border: 2px solid #e6cfb6; transition: background 0.25s, border-color 0.25s;
+  }
+  .parts .tick::after {
+    content: ''; position: absolute; left: 3px; top: 0.5px; width: 3px; height: 6px; border: solid #fff;
+    border-width: 0 2px 2px 0; transform: rotate(45deg) scale(0); transition: transform 0.25s 0.05s;
+  }
+  .parts li.done { opacity: 0.6; }
+  .parts li.done .tick { background: #39b36b; border-color: #39b36b; animation: tick-pop 0.35s ease-out; }
+  .parts li.done .tick::after { transform: rotate(45deg) scale(1); }
+  @keyframes tick-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.2); } 100% { transform: scale(1); } }
   .reticle {
     position: fixed; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
     border: 2px solid rgba(255, 255, 255, 0.95); box-sizing: border-box; pointer-events: none; opacity: 0;

@@ -254,6 +254,23 @@ void main() {
 }
 `;
 
+/** How wet a part looks the moment it snaps clean: a light sheen that dries off like a fresh wash. */
+export const SNAP_SHEEN = 0.35;
+
+// A part comes clean all at once: every layer goes from its blocks, and the surface glistens a little.
+const SNAP_FRAG = /* glsl */ `
+uniform sampler2D uPrev;
+uniform sampler2D uParts;
+uniform float uPart;
+uniform float uSheen;
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  vec4 m = texelFetch(uPrev, t, 0);
+  if (abs(texelFetch(uParts, t / ${ATLAS.block}, 0).r - uPart) < 0.5) m = vec4(0.0, 0.0, 0.0, max(m.a, uSheen));
+  gl_FragColor = m;
+}
+`;
+
 /**
  * The dirt on everything washable, living on the GPU in the dirt atlas.
  * RGBA16F: R mud, G grime, B moss, A wetness.
@@ -274,6 +291,8 @@ export class DirtMask {
   private readonly statsBuf = new Float32Array(STATS.w * STATS.h * 4);
   private readonly measureMat: THREE.ShaderMaterial;
   private measuring: Promise<Float32Array> | null = null;
+  private readonly snapMat: THREE.ShaderMaterial;
+  private partsTex: THREE.DataTexture | null = null;
 
   /** `uniform` is the object the surface materials read the mask from; its value swaps every update. */
   constructor(renderer: THREE.WebGLRenderer, surfaces: SurfaceAtlas, uniform: { value: THREE.Texture | null } = { value: null }) {
@@ -350,6 +369,37 @@ export class DirtMask {
       depthTest: false,
       depthWrite: false,
     });
+    this.snapMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: SNAP_FRAG,
+      uniforms: { uPrev: { value: null }, uParts: { value: null }, uPart: { value: -1 }, uSheen: { value: SNAP_SHEEN } },
+      depthTest: false,
+      depthWrite: false,
+    });
+  }
+
+  /** The part of each atlas block (−1: none), as blockParts gives it: what snap() clears. */
+  setParts(blockPart: Int16Array): void {
+    this.partsTex?.dispose();
+    const t = new THREE.DataTexture(Float32Array.from(blockPart), STATS.w, STATS.h, THREE.RedFormat, THREE.FloatType);
+    t.minFilter = THREE.NearestFilter;
+    t.magFilter = THREE.NearestFilter;
+    t.needsUpdate = true;
+    this.partsTex = t;
+    this.snapMat.uniforms.uParts.value = t;
+  }
+
+  /** Takes the last of the dirt off a part at once (it is almost clean by then); the spray pass dries its sheen after. */
+  snap(part: number): void {
+    if (!this.partsTex) throw new Error('setParts() first');
+    const src = this.targets[this.current];
+    const dst = this.targets[1 - this.current];
+    this.snapMat.uniforms.uPrev.value = src.texture;
+    this.snapMat.uniforms.uPart.value = part;
+    this.draw(this.snapMat, dst);
+    this.current = 1 - this.current;
+    this.uniform.value = dst.texture;
+    this.wetLeft = Math.max(this.wetLeft, SETTLE);
   }
 
   /**
