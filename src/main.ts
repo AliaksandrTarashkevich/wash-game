@@ -513,7 +513,8 @@ async function restoreLevel(patience = 3000): Promise<void> {
 const drawSize = new THREE.Vector2();
 /** Each frame of the finale: the level reacts (the lamp comes on), the surfaces replay the wash, then before and after, then the card. */
 function updateFinale(dt: number): void {
-  finale.update(dt);
+  // The gleam waits while the level still reacts (last frame's answer), so its dirt doesn't rewind on mid-reaction.
+  finale.update(dt, reacting);
   const f = dirt.finale;
   const share = finale.replay;
   f.replay.value = share === null ? -1 : share >= 1 ? 1e9 : history.timeAt(share);

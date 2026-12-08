@@ -73,10 +73,12 @@ export class Finale {
     return true;
   }
 
-  update(dt: number): void {
+  /** Moves the finale on by dt. While `hold` (the level still reacts: the pig shaking itself dry), the gleam waits. */
+  update(dt: number, hold = false): void {
     if (this.phase === 'idle') return;
     this.time += dt;
-    if (this.phase === 'gleam' && this.time >= FINALE.gleam) {
+    if (this.phase === 'gleam' && hold) this.time = Math.min(this.time, FINALE.gleam);
+    if (this.phase === 'gleam' && this.time >= FINALE.gleam && !hold) {
       this.phase = 'rewind';
       this.time -= FINALE.gleam;
     }
