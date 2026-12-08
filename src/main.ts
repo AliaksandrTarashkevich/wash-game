@@ -30,6 +30,7 @@ import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
+import { MiniSplash } from './water/miniSplash';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
@@ -115,8 +116,11 @@ const footing = diorama.footing;
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
 const look = diorama.view.look.clone();
 const camAzim = diorama.view.azim;
+// A level walked as the tiny cleaner (Diorama.walk) moves the camera itself, and the table's controls hear nothing.
+const walk = diorama.walk;
+walk?.setup(camera, renderer.domElement);
 // Swipe to turn and tilt, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-const controls = new TurntableControls(renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
+const controls = new TurntableControls(walk ? document.createElement('div') : renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
 function placeCamera(): void {
   const { dist, elev } = controls;
   camera.position.set(
@@ -311,9 +315,10 @@ window.addEventListener('keyup', (e) => {
 /** The nozzle in use; the stream and the bar follow it. */
 let tool: Nozzle = NOZZLES.fan25;
 function pickNozzle(n: Nozzle): void {
-  tool = n;
+  // Walking, the cleaner's own lance: the same nozzles at his size.
+  tool = walk ? walk.nozzles[n.id] : n;
   hud.setNozzle(n.id);
-  stream.setNozzle(n);
+  stream.setNozzle(tool);
 }
 hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
@@ -331,14 +336,19 @@ const tracker = new StrokeTracker();
 const aimNdc = new THREE.Vector2();
 
 /** Where the water lands this frame, in turntable space: from the nozzle toward what the aim points at. */
-function aimNow(): Landing {
+function aimNow(): Landing & { bend?: THREE.Vector3 | null } {
   camera.updateMatrixWorld();
   turntable.updateMatrixWorld();
   raycaster.setFromCamera(aimNdc, camera);
   toTable.copy(turntable.matrixWorld).invert();
-  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
   const ray = raycaster.ray.clone().applyMatrix4(toTable);
+  // Walking, the water starts at the cleaner's lance and arcs over what is in its way.
+  if (walk) {
+    walk.nozzle(nozzle);
+    return walk.land(ray, reach);
+  }
+  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes);
 }
 
@@ -346,7 +356,8 @@ function aimNow(): Landing {
 const stream = new Stream();
 pickNozzle(tool);
 scene.add(stream.mesh);
-const splash = new Splash(softDotTexture());
+// Walking, the splash is drawn at the cleaner's size.
+const splash = walk ? new MiniSplash(softDotTexture(), walk.splash) : new Splash(softDotTexture());
 splash.tableTop = LIFT + TABLE.H;
 scene.add(splash.group);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
@@ -355,6 +366,7 @@ const target = new THREE.Vector3();
 const hitNormal = new THREE.Vector3();
 const incoming = new THREE.Vector3();
 const splashAt = new THREE.Vector3();
+const bendAt = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
@@ -370,7 +382,9 @@ function spray(dt: number): SprayStamp | null {
   const open = hit.kind === 'none';
   target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
   if (!open) hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
-  stream.update(dt, nozzle, target, on, open);
+  // A lobbed stream bends through its arc's control point.
+  if (hit.bend) bendAt.copy(hit.bend).applyMatrix4(turntable.matrixWorld);
+  stream.update(dt, nozzle, target, on, open, hit.bend ? bendAt : undefined);
   const landing = stream.connected && !open;
   sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
   // Only the part of the strip that meets something splashes.
@@ -582,10 +596,11 @@ hud.onPhoto = () => {
 
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
-  controls.update(dt);
-  turntable.rotation.y = controls.spin + finale.spin;
+  if (!walk) controls.update(dt);
+  turntable.rotation.y = (walk ? 0 : controls.spin) + finale.spin;
   time.value += dt;
-  placeCamera();
+  if (walk) walk.update(dt, camera);
+  else placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   const stamp = spray(dt);
   mask.update(dt, stamp);
@@ -615,7 +630,7 @@ function stillMoving(): string[] {
   return restless({
     warmup: framesDrawn < WARMUP,
     spray: input.active || scripted || stream.visible,
-    turn: controls.moving,
+    turn: walk ? walk.moving : controls.moving,
     splash: splash.busy,
     sparkles: sparkles.busy,
     wet: mask.settling,

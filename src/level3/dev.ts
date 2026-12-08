@@ -187,7 +187,8 @@ const raycaster = new THREE.Raycaster();
 const stream = new Stream();
 scene.add(stream.mesh);
 // The wall's splash, a third the size: drops and mist to match a cleaner a hand tall.
-const splash = new MiniSplash(softDotTexture(), 0.3, COTTAGE.tableY);
+const splash = new MiniSplash(softDotTexture(), 0.3);
+splash.tableTop = COTTAGE.tableY;
 scene.add(splash.group);
 let tool: Nozzle = WALK_NOZZLES.fan25;
 function pick(n: Nozzle): void {

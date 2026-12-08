@@ -96,6 +96,22 @@ describe('CottageWalk', () => {
     expect(land.splash.reach).toBe(0.01);
   });
 
+  it('sends the water through soft things, as he walks through them', () => {
+    const g = garden();
+    settle(g);
+    const bush = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.02));
+    bush.position.set(0, 0.25, -0.15);
+    g.root.add(bush);
+    g.table.updateMatrixWorld(true);
+    const floor = g.root.children[0] as THREE.Mesh;
+    const wall = g.root.children[1] as THREE.Mesh;
+    const hits = new MeshHit([{ mesh: floor, key: null }, { mesh: wall, key: 'wall' }, { mesh: bush, key: null }], g.root);
+    Object.assign(g.walk, { hits, s: { ...(g.walk as unknown as { s: object }).s, hits, solid: (i: number) => i !== 2 } });
+    const land = g.walk.land(new THREE.Ray(new THREE.Vector3(0, 0.25, 0.1), new THREE.Vector3(0, 0, -1)), 0.01);
+    expect(land.kind).toBe('wash');
+    expect(land.point.z).toBeCloseTo(-0.29, 2);
+  });
+
   it('lets the water fly off when the aim meets nothing', () => {
     const g = garden();
     settle(g);
@@ -127,6 +143,19 @@ describe('CottageWalk', () => {
     g.walk.stick = [1, 0];
     settle(g, 30);
     expect(Math.abs(Math.cos(g.walk.facing) - Math.cos(Math.PI))).toBeLessThan(0.05);
+  });
+
+  it('stands him wherever a check asks, on the ground, the camera behind him', () => {
+    const g = garden();
+    settle(g);
+    g.walk.place(0.3, 0.1, Math.PI / 2);
+    settle(g, 30);
+    expect(g.walk.walker.pos.x).toBeCloseTo(0.3, 3);
+    expect(g.walk.walker.pos.z).toBeCloseTo(0.1, 3);
+    expect(g.walk.walker.pos.y).toBeCloseTo(0.12, 2);
+    expect(g.walk.facing).toBeCloseTo(Math.PI / 2, 3);
+    // Facing +x, the camera stands to his -x.
+    expect(g.walk.cam.position.x).toBeLessThan(0.3);
   });
 
   it('starts the water at the lance tip, by his hand', () => {

@@ -83,6 +83,16 @@ export class CottageWalk {
     s.root.add(this.figure);
   }
 
+  /** Stands him at (x, z), dropped onto whatever is under him, facing `yaw` with the camera behind him. */
+  place(x: number, z: number, yaw: number): void {
+    const w = this.walker;
+    w.pos.set(x, w.pos.y + 0.1, z);
+    w.vel.set(0, 0, 0);
+    w.heading = yaw;
+    this.face = yaw;
+    this.cam.yaw = yaw;
+  }
+
   /** The way he faces now: toward his water while he sprays, else the way he walks. */
   get facing(): number {
     return this.face;
@@ -140,18 +150,18 @@ export class CottageWalk {
 
   /**
    * Where the water lands when he aims along `view` (in the diorama's space): from the lance toward what the view
-   * meets, lobbed over whatever is in the way.
+   * meets, lobbed over whatever is in the way. Like him, the water goes through what is soft (grass, flowers, leaves).
    */
   land(view: THREE.Ray, reach: number): WalkLanding {
     this.sprayed = true;
     const nozzle = this.s.root.worldToLocal(this.nozzle(new THREE.Vector3()));
-    const aim = this.hits.raycast(view);
+    const aim = this.hits.raycast(view, Infinity, this.s.solid);
     if (!aim) {
       this.lob = null;
       const far = view.at(2, new THREE.Vector3());
       return this.open(far, far.clone().sub(nozzle).normalize(), reach, null);
     }
-    const lob = lobTo(this.hits, nozzle, aim);
+    const lob = lobTo(this.hits, nozzle, aim, this.s.solid);
     this.lob = lob;
     const dir = lob.p2.clone().sub(lob.p1).normalize();
     if (!lob.hit) return this.open(lob.p2.clone(), dir, reach, lob.p1.clone());

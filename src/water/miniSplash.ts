@@ -13,19 +13,30 @@ export class MiniSplash {
   constructor(
     dot: THREE.Texture,
     readonly k: number,
-    tableTop: number,
   ) {
     this.splash = new Splash(dot);
     this.splash.group.scale.setScalar(k);
-    this.splash.tableTop = tableTop / k;
   }
 
   get group(): THREE.Group {
     return this.splash.group;
   }
 
+  /** World height of the table top, where drops landing on it vanish. */
+  get tableTop(): number {
+    return this.splash.tableTop * this.k;
+  }
+
+  set tableTop(y: number) {
+    this.splash.tableTop = y / this.k;
+  }
+
   get busy(): boolean {
     return this.splash.busy;
+  }
+
+  get dirtState(): { levels: number[]; flying: number } {
+    return this.splash.dirtState;
   }
 
   /** Pixels per metre at 1 m, as for the wall's splash. */

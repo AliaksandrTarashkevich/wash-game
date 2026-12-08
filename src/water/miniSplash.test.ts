@@ -22,7 +22,7 @@ describe('MiniSplash', () => {
   const emit = () => ({ point: at.clone(), normal: new THREE.Vector3(0, 0, 1), incoming: new THREE.Vector3(0, 0, -1), reach: 0.006 });
 
   it('splashes where the water lands, in a spray k times smaller than the wall', () => {
-    const ms = new MiniSplash(new THREE.Texture(), 0.3, 0.12);
+    const ms = new MiniSplash(new THREE.Texture(), 0.3);
     ms.update(1 / 60, emit());
     const live = drops(ms);
     expect(live.length).toBeGreaterThan(5);
@@ -31,14 +31,21 @@ describe('MiniSplash', () => {
   });
 
   it('keeps the mist dots in step with the drops', () => {
-    const ms = new MiniSplash(new THREE.Texture(), 0.3, 0.12);
+    const ms = new MiniSplash(new THREE.Texture(), 0.3);
     ms.setPointScale(1000);
     const mist = ms.group.children.find((o) => (o as THREE.Points).isPoints) as THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
     expect(mist.material.uniforms.uScale.value).toBeCloseTo(300);
   });
 
+  it('knows the table top in world height', () => {
+    const ms = new MiniSplash(new THREE.Texture(), 0.3);
+    ms.tableTop = 0.12;
+    expect(ms.splash.tableTop).toBeCloseTo(0.4);
+    expect(ms.tableTop).toBeCloseTo(0.12);
+  });
+
   it('stops splashing when the water stops', () => {
-    const ms = new MiniSplash(new THREE.Texture(), 0.3, 0.12);
+    const ms = new MiniSplash(new THREE.Texture(), 0.3);
     ms.update(1 / 60, emit());
     for (let i = 0; i < 300; i++) ms.update(1 / 60, null);
     expect(ms.busy).toBe(false);
