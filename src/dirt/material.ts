@@ -13,6 +13,19 @@ export interface DirtLook {
   layers: { mud: THREE.Texture; grime: THREE.Texture; moss: THREE.Texture };
   /** How strongly the leftover dirt glows, 0–1 (glow.ts). */
   glow: { value: number };
+  /** The mask's replay attachment (REPLAY_OUT in mask.ts): when each texel came clean, and the dirt it started with. */
+  replay: { value: THREE.Texture | null };
+  /**
+   * The end of the level. replay: the wash time the timelapse shows, −1 off; compare: before and after side by side,
+   * split this many pixels from the left, −1 off; wetFor: how long, in wash seconds, a texel looks wet in the replay
+   * after it came clean.
+   */
+  finale: { replay: { value: number }; compare: { value: number }; wetFor: { value: number } };
+}
+
+/** The finale uniforms, all off. */
+export function finaleOff(): DirtLook['finale'] {
+  return { replay: { value: -1 }, compare: { value: -1 }, wetFor: { value: 1 } };
 }
 
 export interface DirtOptions {
@@ -48,6 +61,10 @@ uniform sampler2D uGrimeMap;
 uniform sampler2D uMossMap;
 uniform float uTime;
 uniform float uGlow;
+uniform sampler2D uReplayMap;
+uniform float uReplay;
+uniform float uCompare;
+uniform float uReplayWet;
 uniform vec3 uGlowColor;
 uniform vec3 uGlowLook;
 uniform int uFrame;
@@ -114,6 +131,15 @@ vec2 w_gx = vec2(dot(w_dx, uPU[w_pi].xyz), dot(w_dx, uPV[w_pi].xyz)) * uPS[w_pi]
 vec2 w_gy = vec2(dot(w_dy, uPU[w_pi].xyz), dot(w_dy, uPV[w_pi].xyz)) * uPS[w_pi].xy;
 vec2 w_auv = w_patchUv(w_pi, w_c);
 vec4 w_mask = texture2D(uMask, w_auv);
+// The end of the level (DirtLook.finale): the wash replayed, each texel as dirty as it started until the moment it came
+// clean, then wet for a moment; or before and after side by side. uReplay and uCompare are uniforms, so the branch is
+// uniform and may sample.
+if (uReplay >= 0.0 || uCompare >= 0.0) {
+  vec4 w_r = texture2D(uReplayMap, w_auv);
+  bool w_before = uCompare >= 0.0 ? gl_FragCoord.x < uCompare : !(w_r.x >= 0.0 && w_r.x <= uReplay);
+  if (w_before) w_mask = vec4(w_r.yzw, 0.0);
+  else if (uReplay >= 0.0) w_mask.a = max(w_mask.a, 1.0 - clamp((uReplay - w_r.x) / uReplayWet, 0.0, 1.0));
+}
 // Mud, grime, moss: above 0.5 a layer shows. The patterns are the ones stored with the surfaces, which the
 // measurement counts with, filtered between texels so their edges stay crisp but smooth.
 vec3 w_lv = layerLevels(w_mask.rgb, texture2D(uPattern, w_auv).rgb);
@@ -180,6 +206,10 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
     shader.uniforms.uMossMap = { value: look.layers.moss };
     shader.uniforms.uTime = look.time;
     shader.uniforms.uGlow = look.glow;
+    shader.uniforms.uReplayMap = look.replay;
+    shader.uniforms.uReplay = look.finale.replay;
+    shader.uniforms.uCompare = look.finale.compare;
+    shader.uniforms.uReplayWet = look.finale.wetFor;
     shader.uniforms.uGlowColor = { value: GLOW_LOOK.color };
     shader.uniforms.uGlowLook = { value: GLOW_LOOK.params };
     shader.uniforms.uFrame = { value: typeof opts.frame === 'number' ? opts.frame : 0 };
@@ -215,25 +245,46 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
   if (opts.mural) defines.W_MURAL = '';
   if (opts.mortar) defines.W_MORTAR = '';
   mat.defines = { ...mat.defines, ...defines };
-  mat.customProgramCacheKey = () => `dirt-v4:${Object.keys(defines).sort().join(',')}`;
+  mat.customProgramCacheKey = () => `dirt-v5:${Object.keys(defines).sort().join(',')}`;
 }
 
 /**
  * Moss tufts shrink away as the spray takes the moss they grow on: each instance reads the dirt mask's moss at its
- * anchor's atlas uv (instanced attribute aMossUv). Their shadows shrink with them.
+ * anchor's atlas uv (instanced attribute aMossUv). Their shadows shrink with them. At the end of the level they grow
+ * back for the replay until their moss comes clean, and stand on the before side of the comparison.
  */
 export function patchMossTufts(mesh: THREE.InstancedMesh, look: DirtLook): void {
-  const patch = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+  // The shadow pass keeps them whole: its fragments are in shadow-map pixels, not the screen's.
+  const patch = (shader: THREE.WebGLProgramParametersWithUniforms, split: boolean) => {
     shader.uniforms.uMask = look.mask;
+    shader.uniforms.uReplayMap = look.replay;
+    shader.uniforms.uReplay = look.finale.replay;
+    shader.uniforms.uCompare = look.finale.compare;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aMossUv;\nuniform sampler2D uMask;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed *= smoothstep(0.15, 0.55, texture2D(uMask, aMossUv).b);');
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute vec2 aMossUv;\nuniform sampler2D uMask;\nuniform sampler2D uReplayMap;\nuniform float uReplay;\nuniform float uCompare;',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+{
+  float w_moss = texture2D(uMask, aMossUv).b;
+  vec4 w_r = texture2D(uReplayMap, aMossUv);
+  if (uCompare >= 0.0 || (uReplay >= 0.0 && !(w_r.x >= 0.0 && w_r.x <= uReplay))) w_moss = w_r.w;
+  transformed *= smoothstep(0.15, 0.55, w_moss);
+}`,
+      );
+    if (!split) return;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uCompare;')
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (uCompare >= 0.0 && gl_FragCoord.x >= uCompare) discard;');
   };
   const mat = mesh.material as THREE.MeshStandardMaterial;
-  mat.onBeforeCompile = patch;
-  mat.customProgramCacheKey = () => 'moss-tufts-v1';
+  mat.onBeforeCompile = (shader) => patch(shader, true);
+  mat.customProgramCacheKey = () => 'moss-tufts-v2';
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  depth.onBeforeCompile = patch;
-  depth.customProgramCacheKey = () => 'moss-tufts-depth-v1';
+  depth.onBeforeCompile = (shader) => patch(shader, false);
+  depth.customProgramCacheKey = () => 'moss-tufts-depth-v2';
   mesh.customDepthMaterial = depth;
 }

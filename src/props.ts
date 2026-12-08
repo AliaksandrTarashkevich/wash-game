@@ -84,6 +84,17 @@ export function buildBench(): THREE.Group {
 }
 
 /** An old cast-iron street lamp. */
+/** The lamp's glow when it is off and when it comes on at the end of the level, and its light's intensity then. */
+export const LAMP = { off: 0.08, on: 2.4, light: 0.08 };
+
+/** Lights the lamp: k from 0 (off) to 1 (fully on). */
+export function lightLamp(lamp: THREE.Group, k: number): void {
+  const { glass, light } = lamp.userData as { glass: THREE.MeshStandardMaterial; light: THREE.PointLight };
+  glass.emissiveIntensity = LAMP.off + (LAMP.on - LAMP.off) * k;
+  light.intensity = LAMP.light * k;
+}
+
+/** A street lamp; it lights up at the end of the level (lightLamp). Its light is there from the start, at zero. */
 export function buildLamp(): THREE.Group {
   const g = new THREE.Group();
   const iron = new THREE.MeshStandardMaterial({ color: '#3b3229', metalness: 0.55, roughness: 0.42 });
@@ -102,7 +113,7 @@ export function buildLamp(): THREE.Group {
   add(new THREE.TorusGeometry(0.0115, 0.0036, 8, 24).rotateX(Math.PI / 2), 0.41);
   add(new THREE.CylinderGeometry(0.021, 0.012, 0.022, 16), 0.462);
   const glass = new THREE.MeshStandardMaterial({
-    color: '#f2dcb4', emissive: '#ffb860', emissiveIntensity: 0.08, roughness: 0.06, transparent: true, opacity: 0.45,
+    color: '#f2dcb4', emissive: '#ffb860', emissiveIntensity: LAMP.off, roughness: 0.06, transparent: true, opacity: 0.45,
   });
   add(new THREE.BoxGeometry(0.05, 0.07, 0.05), 0.508, glass);
   for (const sx of [-1, 1]) {
@@ -117,6 +128,12 @@ export function buildLamp(): THREE.Group {
   roof.rotation.y = Math.PI / 4;
   add(new THREE.SphereGeometry(0.009, 12, 8), 0.594);
   bakeTransforms(g);
+  // Added from the start so no material recompiles when it comes on.
+  const light = new THREE.PointLight('#ffb35c', 0, 0.9, 2);
+  light.position.y = 0.508;
+  g.add(light);
+  g.userData.glass = glass;
+  g.userData.light = light;
   return g;
 }
 

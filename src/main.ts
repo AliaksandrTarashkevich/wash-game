@@ -16,11 +16,11 @@ import {
 import { N8AOPostPass } from 'n8ao';
 import { backdropTexture, contactShadowTexture, loadTexture, softDotTexture } from './textures';
 import { buildWall, WALL, wallFrameAt, wallHeight } from './wall';
-import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
+import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, lightLamp, TABLE } from './props';
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
-import { GLOW_LOOK, patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
+import { finaleOff, GLOW_LOOK, patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
 import { atlasUv } from './dirt/atlas';
 import { FRAME, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
@@ -34,8 +34,9 @@ import { Hud, ICON, ICONS, iconUv } from './hud';
 import { dirtShare } from './progress';
 import { PARTS, blockArea, blockParts } from './level1/parts';
 import { PartTracker, type PartEvent } from './parts';
-import { Score } from './score';
+import { levelBase, Score } from './score';
 import { GlowSwitch } from './glow';
+import { Finale, WashHistory } from './finale';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { ResolutionGovernor } from './perf';
 
@@ -135,8 +136,8 @@ const dirtLayers = {
   moss: loadTexture('moss.webp', { tile: true }),
 };
 // Near the end the leftover dirt glows, so the last bits are easy to find (glow.ts).
-const glow = new GlowSwitch();
-const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers, glow: { value: 0 } };
+let glow = new GlowSwitch();
+const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers, glow: { value: 0 }, replay: { value: null }, finale: finaleOff() };
 const wall = buildWall({ mural: loadTexture('mural.webp'), dirt });
 wall.position.set(0, TABLE.H, wallZ);
 const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
@@ -158,12 +159,12 @@ const sources: FrameSource[] = frames.map((frame) => ({
   occluders: occluders[frame.id],
 }));
 atlas.render(renderer, sources);
-const mask = new DirtMask(renderer, atlas, maskUniform);
+const mask = new DirtMask(renderer, atlas, maskUniform, dirt.replay);
 mask.reset();
 // The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
 const blockPart = blockParts(frames, atlas.patches);
 mask.setParts(blockPart);
-const parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+let parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
 const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
 atlas
   .blockMeans(renderer)
@@ -274,7 +275,7 @@ window.addEventListener('keydown', () => sound.unlock());
 // as a move (or as the other button's pointerup), so the hold follows e.buttons.
 canvas.addEventListener('pointerdown', (e) => {
   setPointer(e);
-  if (e.button !== 0) return;
+  if (e.button !== 0 || finale.active) return;
   capture(canvas, e.pointerId);
   input.pointerDown(e.timeStamp);
 });
@@ -288,7 +289,7 @@ window.addEventListener('blur', () => input.cancel());
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Space') return;
   e.preventDefault();
-  if (!e.repeat) input.keyDown();
+  if (!e.repeat && !finale.active) input.keyDown();
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') input.keyUp();
@@ -303,6 +304,7 @@ function pickNozzle(n: Nozzle): void {
 }
 hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
+  if (finale.active) return;
   const n = nozzleForKey(e.key);
   if (n && !e.repeat) pickNozzle(n);
   // By the key's place, not its letter, so it works on any keyboard layout.
@@ -339,7 +341,7 @@ const flight = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
-  const on = (input.active || scripted) && hasPointer;
+  const on = (input.active || scripted) && hasPointer && !finale.active;
   splash.setPointScale(mistScale);
   if (!on && !stream.visible) {
     tracker.reset();
@@ -398,8 +400,16 @@ function peekDirt(stamp: SprayStamp, normal: THREE.Vector3): void {
 let percent = 0;
 let measureClock = 0;
 // Points for the dirt that came off between readings, times the combo, and a bonus for each part done.
-const score = new Score();
+let score = new Score();
 let lastReading = -1;
+// The end of the level: the wash replayed from the dirt it started with, then before and after, then the card.
+const finale = new Finale();
+let history = new WashHistory();
+let stars = 1;
+/** The before/after split, 0–1 across the view; the lamp, 0–1 lit. */
+let compareX = 0.5;
+let lampLit = 0;
+let cardShown = false;
 function finishPart(e: PartEvent, i: number): void {
   const delay = i * CHIME.gap;
   mask.snap(e.part);
@@ -418,22 +428,100 @@ function readPercent(): void {
       lastReading = time.value;
       events.forEach(finishPart);
       percent = parts.percent;
+      history.record(mask.washTime, parts.allDone ? 100 : percent);
       hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
+      if (parts.allDone && finale.start()) beginFinale();
     })
     .catch(() => {});
 }
 readPercent();
 function measure(dt: number): void {
+  if (finale.active) return;
   measureClock += dt;
   if (measureClock < 0.25) return;
   measureClock = 0;
   readPercent();
 }
 
+/** Everything is clean: the spray stops, the stars are counted, and the finale runs (updateFinale). */
+function beginFinale(): void {
+  input.cancel();
+  scripted = false;
+  hud.setPlaying(false);
+  stars = score.stars(levelBase(parts.startAmount * 1e4, PARTS.length));
+}
+
+const ease = (t: number) => t * t * (3 - 2 * t);
+const drawSize = new THREE.Vector2();
+/** Each frame of the finale: the lamp comes on, the surfaces replay the wash, then before and after, then the card. */
+function updateFinale(dt: number): void {
+  finale.update(dt);
+  const f = dirt.finale;
+  const share = finale.replay;
+  f.replay.value = share === null ? -1 : share >= 1 ? 1e9 : history.timeAt(share);
+  // Freshly washed texels stay wet for a moment of the replay.
+  f.wetFor.value = Math.max(0.25, 0.04 * history.timeAt(1));
+  f.compare.value = finale.phase === 'compare' ? compareX * renderer.getDrawingBufferSize(drawSize).x : -1;
+  if (!finale.active) return;
+  lampLit = Math.min(1, lampLit + dt);
+  lightLamp(lamp, ease(lampLit));
+  if (finale.phase === 'compare') hud.showCompare(compareX);
+  if (finale.showCard && !cardShown) {
+    cardShown = true;
+    hud.showCard({ stars, points: score.points });
+  }
+}
+hud.onCompare = (x) => {
+  compareX = x;
+};
+
+/** "Wash again": fresh dirt, a fresh score, the lamp off. */
+hud.onAgain = () => {
+  mask.reset();
+  parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+  score = new Score();
+  glow = new GlowSwitch();
+  history = new WashHistory();
+  finale.reset();
+  lastReading = -1;
+  percent = 0;
+  compareX = 0.5;
+  lampLit = 0;
+  cardShown = false;
+  lightLamp(lamp, 0);
+  hud.setParts(PARTS);
+  hud.setPercent(0);
+  hud.showCompare(null);
+  hud.showCard(null);
+  hud.setPlaying(true);
+  readPercent();
+};
+
+/** "Save photo": the view as it is (with the before/after line, if it shows) as a PNG. */
+hud.onPhoto = () => {
+  composer.render(0);
+  const src = renderer.domElement;
+  const c = document.createElement('canvas');
+  c.width = src.width;
+  c.height = src.height;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.drawImage(src, 0, 0);
+  hud.drawCompareInto(ctx, c.height / src.getBoundingClientRect().height);
+  c.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'garden-wall.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, 'image/png');
+};
+
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
   controls.update(dt);
-  turntable.rotation.y = controls.spin;
+  turntable.rotation.y = controls.spin + finale.spin;
   time.value += dt;
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
@@ -443,7 +531,9 @@ function tick(dt: number, draw = true): void {
   hud.setSpraying(input.active || scripted);
   hud.setScore(score.points, score.combo, score.comboFill, dt);
   if (glow.update(percent, dt) && !parts.allDone) hud.showHint('The last bits of dirt glow now · G turns the glow off');
-  dirt.glow.value = glow.value;
+  // Nothing glows in the finale: the dirt it replays is the dirt as it started.
+  dirt.glow.value = finale.active ? 0 : glow.value;
+  updateFinale(dt);
   measure(dt);
   if (draw) composer.render(dt);
 }
@@ -576,6 +666,24 @@ if (import.meta.env.DEV) {
       get glow(): { on: boolean; value: number } {
         return { on: glow.on(percent), value: glow.value };
       },
+      get finale(): { phase: string; timelapse: number; replay: number; compare: number; stars: number; washTime: number } {
+        return {
+          phase: finale.phase,
+          timelapse: finale.timelapse,
+          replay: dirt.finale.replay.value,
+          compare: dirt.finale.compare.value,
+          stars,
+          washTime: mask.washTime,
+        };
+      },
+      /** The replay attachment at a point of the wall's face: [clean time, start mud, grime, moss]. */
+      replayAt: (x: number, y: number) => mask.sampleReplay(frontUv(x, y)),
+      /** Drags the before/after line to x (0–1), as the player would. */
+      compareAt(x: number): void {
+        compareX = x;
+      },
+      /** The end card's buttons. */
+      washAgain: () => hud.onAgain?.(),
       glowLook: GLOW_LOOK,
       /** Washes a part clean at once, as if the player had; the next reading ticks it off. */
       snap: (part: number) => mask.snap(part),

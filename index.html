@@ -79,6 +79,55 @@
   .nozzles kbd {
     position: absolute; top: 5px; right: 7px; font: 600 10px var(--round); opacity: 0.5;
   }
+  body.ending .nozzles, body.ending .reticle { opacity: 0; pointer-events: none; transition: opacity 0.4s; }
+  body.ending canvas { cursor: default; }
+  .compare {
+    position: fixed; width: 44px; margin-left: -22px; display: none; cursor: ew-resize; touch-action: none;
+    user-select: none;
+  }
+  .compare.on { display: block; animation: fade-in 0.5s ease-out; }
+  .compare::before {
+    content: ''; position: absolute; left: 20.5px; top: 0; bottom: 0; width: 3px; background: #fff8ee;
+    box-shadow: 0 0 6px rgba(80, 40, 20, 0.35);
+  }
+  .compare .knob {
+    position: absolute; left: 2px; top: 50%; width: 40px; height: 40px; margin-top: -20px; border-radius: 50%;
+    background: #fff8ee; box-shadow: 0 2px 8px rgba(80, 40, 20, 0.35);
+  }
+  .compare .knob::before, .compare .knob::after {
+    content: ''; position: absolute; top: 14px; border: 6px solid transparent;
+  }
+  .compare .knob::before { left: 3px; border-right: 7px solid var(--ink); border-left: 0; }
+  .compare .knob::after { right: 3px; border-left: 7px solid var(--ink); border-right: 0; }
+  .compare .label {
+    position: absolute; top: 112px; height: 30px; padding: 0 12px; display: flex; align-items: center;
+    border-radius: 15px; background: rgba(255, 248, 238, 0.92); color: var(--ink); font: 600 14px var(--round);
+    white-space: nowrap; pointer-events: none;
+  }
+  .compare .before { right: 36px; }
+  .compare .after { left: 36px; }
+  .end {
+    position: fixed; left: 50%; bottom: 16px; width: 320px; height: 188px; box-sizing: border-box; margin-left: -160px;
+    padding: 14px 18px 18px; display: none; flex-direction: column; align-items: center; justify-content: space-between;
+    border-radius: 24px; background: rgba(255, 248, 238, 0.95); box-shadow: 0 6px 18px rgba(120, 60, 30, 0.18);
+    color: var(--ink); font-family: var(--round); user-select: none;
+  }
+  .end.on { display: flex; animation: rise-in 0.45s ease-out; }
+  .end .stars { display: flex; gap: 6px; }
+  .end .star { width: 52px; height: 52px; background-repeat: no-repeat; }
+  .end .star.got { animation: star-pop 0.4s ease-out backwards; }
+  .end .pts { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .end .buttons { display: flex; gap: 12px; }
+  .end button {
+    width: 136px; height: 44px; border: 0; border-radius: 16px; cursor: pointer; color: var(--ink);
+    font: 700 15px var(--round); background: #f6e3cc; transition: transform 0.1s, filter 0.15s;
+  }
+  .end button.again { background: #d9ecf8; }
+  .end button:hover { filter: brightness(1.04); }
+  .end button:active { transform: scale(0.96); }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes rise-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  @keyframes star-pop { 0% { transform: scale(0.3); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
   .toast {
     position: fixed; left: 50%; top: 18px; transform: translate(-50%, -6px); padding: 0 18px; height: 40px;
     display: flex; align-items: center; white-space: nowrap; border-radius: 20px; background: rgba(255, 248, 238, 0.92);

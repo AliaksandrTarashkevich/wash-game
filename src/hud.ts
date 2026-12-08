@@ -20,9 +20,8 @@ const BAR = { button: 76, gap: 8, pad: 8, bottom: 16 };
 /** The part list under the card, in CSS px, for drawInto. Keep in step with index.html. */
 const LIST = { top: 96, row: 20, tick: 14, gap: 8, padX: [12, 18], padY: 9, font: 13 };
 
-/** CSS background for an icon of the sheet at the shown size. */
-function iconStyle(icon: number): string {
-  const s = ICONS.shown;
+/** CSS background for an icon of the sheet at a size (the shown size by default). */
+function iconStyle(icon: number, s: number = ICONS.shown): string {
   const x = -(icon % ICONS.cols) * s;
   const y = -Math.floor(icon / ICONS.cols) * s;
   return `background-image: url(${ICONS.url}); background-size: ${ICONS.cols * s}px auto; background-position: ${x}px ${y}px`;
@@ -30,6 +29,9 @@ function iconStyle(icon: number): string {
 
 /** How long a hint stays up, in ms; it fades in and out over 0.4 s (index.html). */
 const HINT_MS = 6000;
+
+/** The end card and the before/after handle, in CSS px, for drawInto. Keep in step with index.html. */
+const END = { w: 320, h: 188, bottom: 16, star: 52, starGap: 6, labelTop: 112 };
 
 /** Points as the score card shows them. */
 const formatPoints = (p: number) => Math.round(p).toLocaleString('en-US');
@@ -43,6 +45,11 @@ const formatPoints = (p: number) => Math.round(p).toLocaleString('en-US');
 export class Hud {
   /** Called when the player picks a nozzle on the bar. */
   onNozzle: ((n: Nozzle) => void) | null = null;
+  /** Called while the player drags the before/after handle: 0–1 across the game view. */
+  onCompare: ((x: number) => void) | null = null;
+  /** The end card's buttons. */
+  onAgain: (() => void) | null = null;
+  onPhoto: (() => void) | null = null;
   private readonly card: HTMLDivElement;
   private readonly bar: HTMLDivElement;
   private readonly list: HTMLUListElement;
@@ -60,6 +67,10 @@ export class Hud {
   private readonly pts: HTMLDivElement;
   private readonly hint: HTMLDivElement;
   private hintTimer = 0;
+  private readonly compare: HTMLDivElement;
+  private compareX: number | null = null;
+  private readonly end: HTMLDivElement;
+  private endCard: { stars: number; points: number } | null = null;
   /** The points as shown, counting up toward the score; the combo and its ring as shown. */
   private shownPoints = 0;
   private shownText = '0';
@@ -113,8 +124,28 @@ export class Hud {
     this.hint = document.createElement('div');
     this.hint.className = 'toast';
     this.hint.setAttribute('role', 'status');
+    // Before and after: a line with a knob to drag across the game, and a label on each side.
+    this.compare = document.createElement('div');
+    this.compare.className = 'compare ui';
+    this.compare.innerHTML = '<div class="label before">Before</div><div class="label after">After</div><div class="knob"></div>';
+    this.compare.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      this.compare.setPointerCapture(e.pointerId);
+      this.dragCompare(e);
+    });
+    this.compare.addEventListener('pointermove', (e) => {
+      if (this.compare.hasPointerCapture(e.pointerId)) this.dragCompare(e);
+    });
+    this.end = document.createElement('div');
+    this.end.className = 'end ui';
+    this.end.innerHTML = `
+      <div class="stars"><span class="star"></span><span class="star"></span><span class="star"></span></div>
+      <div class="pts"></div>
+      <div class="buttons"><button type="button" class="again">Wash again</button><button type="button" class="photo">Save photo</button></div>`;
+    (this.end.querySelector('.again') as HTMLButtonElement).addEventListener('click', () => this.onAgain?.());
+    (this.end.querySelector('.photo') as HTMLButtonElement).addEventListener('click', () => this.onPhoto?.());
     this.icons.src = ICONS.url;
-    document.body.append(this.card, this.list, this.score, this.bar, this.hint, this.reticle);
+    document.body.append(this.card, this.list, this.score, this.bar, this.hint, this.compare, this.end, this.reticle);
   }
 
   /**
@@ -153,6 +184,47 @@ export class Hud {
     this.hint.classList.add('on');
     clearTimeout(this.hintTimer);
     this.hintTimer = window.setTimeout(() => this.hint.classList.remove('on'), HINT_MS);
+  }
+
+  /** While the level ends, the nozzle bar and the reticle step aside and the cursor comes back. */
+  setPlaying(on: boolean): void {
+    document.body.classList.toggle('ending', !on);
+  }
+
+  /** The before/after handle at `x` (0–1 across the game view), or null to hide it. */
+  showCompare(x: number | null): void {
+    this.compareX = x;
+    this.compare.classList.toggle('on', x !== null);
+    if (x === null) return;
+    const r = this.gameRect();
+    this.compare.style.left = `${r.left + x * r.width}px`;
+    this.compare.style.top = `${r.top}px`;
+    this.compare.style.height = `${r.height}px`;
+  }
+
+  /** The end card: 1–3 stars and the points; null hides it. */
+  showCard(card: { stars: number; points: number } | null): void {
+    this.endCard = card;
+    this.end.classList.toggle('on', card !== null);
+    if (!card) return;
+    this.end.querySelectorAll('.star').forEach((el, i) => {
+      const got = i < card.stars;
+      el.setAttribute('style', `${iconStyle(got ? ICON.star : ICON.starOutline, END.star)}; animation-delay: ${0.25 + i * 0.18}s`);
+      el.classList.toggle('got', got);
+    });
+    (this.end.querySelector('.pts') as HTMLDivElement).textContent = `${formatPoints(card.points)} points`;
+  }
+
+  /** The game canvas on the page (letterboxed in fixed-size shots). */
+  private gameRect(): DOMRect {
+    return (document.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect();
+  }
+
+  private dragCompare(e: PointerEvent): void {
+    const r = this.gameRect();
+    const x = Math.min(0.98, Math.max(0.02, (e.clientX - r.left) / r.width));
+    this.showCompare(x);
+    this.onCompare?.(x);
   }
 
   /** The parts to wash, in the order listed. */
@@ -209,8 +281,96 @@ export class Hud {
     this.drawCard(ctx, scale);
     this.drawScore(ctx, scale);
     this.drawParts(ctx, scale);
-    this.drawBar(ctx, scale);
+    if (!document.body.classList.contains('ending')) this.drawBar(ctx, scale);
     this.drawHint(ctx, scale);
+    this.drawCompare(ctx, scale);
+    this.drawEnd(ctx, scale);
+  }
+
+  /** Paints the before/after line, its knob and labels into a 2D canvas (for photos). */
+  drawCompareInto(ctx: CanvasRenderingContext2D, s: number): void {
+    this.drawCompare(ctx, s);
+  }
+
+  private drawCompare(ctx: CanvasRenderingContext2D, s: number): void {
+    if (this.compareX === null) return;
+    const x = this.compareX * ctx.canvas.width;
+    ctx.save();
+    ctx.shadowColor = 'rgba(80, 40, 20, 0.35)';
+    ctx.shadowBlur = 6 * s;
+    ctx.fillStyle = '#fff8ee';
+    ctx.fillRect(x - 1.5 * s, 0, 3 * s, ctx.canvas.height);
+    const ky = ctx.canvas.height / 2;
+    ctx.beginPath();
+    ctx.arc(x, ky, 20 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#6b4630';
+    for (const d of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x + d * 4 * s, ky - 6 * s);
+      ctx.lineTo(x + d * 11 * s, ky);
+      ctx.lineTo(x + d * 4 * s, ky + 6 * s);
+      ctx.fill();
+    }
+    ctx.font = `600 ${14 * s}px ${FONT}`;
+    ctx.textBaseline = 'middle';
+    for (const [text, d] of [['Before', -1], ['After', 1]] as const) {
+      const w = ctx.measureText(text).width + 24 * s;
+      const lx = d < 0 ? x - 14 * s - w : x + 14 * s;
+      const ly = END.labelTop * s;
+      ctx.fillStyle = 'rgba(255, 248, 238, 0.92)';
+      ctx.beginPath();
+      ctx.roundRect(lx, ly, w, 30 * s, 15 * s);
+      ctx.fill();
+      ctx.fillStyle = '#6b4630';
+      ctx.fillText(text, lx + 12 * s, ly + 15.5 * s);
+    }
+    ctx.restore();
+  }
+
+  private drawEnd(ctx: CanvasRenderingContext2D, s: number): void {
+    if (!this.endCard) return;
+    const w = END.w * s;
+    const h = END.h * s;
+    const x = ctx.canvas.width / 2 - w / 2;
+    const y = ctx.canvas.height - END.bottom * s - h;
+    ctx.save();
+    ctx.shadowColor = 'rgba(120, 60, 30, 0.18)';
+    ctx.shadowBlur = 18 * s;
+    ctx.shadowOffsetY = 6 * s;
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.95)';
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 24 * s);
+    ctx.fill();
+    ctx.restore();
+    const st = END.star * s;
+    const row = 3 * st + 2 * END.starGap * s;
+    for (let i = 0; i < 3; i++) {
+      const icon = i < this.endCard.stars ? ICON.star : ICON.starOutline;
+      const sx = (icon % ICONS.cols) * ICONS.cell;
+      const sy = Math.floor(icon / ICONS.cols) * ICONS.cell;
+      if (this.icons.complete) ctx.drawImage(this.icons, sx, sy, ICONS.cell, ICONS.cell, x + (w - row) / 2 + i * (st + END.starGap * s), y + 14 * s, st, st);
+    }
+    ctx.fillStyle = '#6b4630';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `bold ${22 * s}px ${FONT}`;
+    ctx.fillText(`${formatPoints(this.endCard.points)} points`, x + w / 2, y + 92 * s);
+    const bw = 136 * s;
+    const bh = 44 * s;
+    const by = y + h - 18 * s - bh;
+    [['Wash again', '#d9ecf8'], ['Save photo', '#f6e3cc']].forEach(([text, bg], i) => {
+      const bx = x + w / 2 + (i === 0 ? -bw - 6 * s : 6 * s);
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 16 * s);
+      ctx.fill();
+      ctx.fillStyle = '#6b4630';
+      ctx.font = `bold ${15 * s}px ${FONT}`;
+      ctx.fillText(text, bx + bw / 2, by + bh / 2 + 1 * s);
+    });
+    ctx.restore();
   }
 
   private drawHint(ctx: CanvasRenderingContext2D, s: number): void {

@@ -66,6 +66,15 @@ void main() {
 }
 `;
 
+/**
+ * The mask's second attachment, for the end of the level: R the wash time (DirtMask.washTime) at which the texel came
+ * clean, −1 while any dirt shows; GBA the dirt it started with (mud, grime, moss). Every pass that writes the mask
+ * writes it too.
+ */
+const REPLAY_OUT = /* glsl */ `
+layout(location = 1) out highp vec4 oReplay;
+`;
+
 /** Atlas texel of the fragment, its surface, and its patch. Needs uPos, uNormal, uBlocks. */
 const TEXEL_GLSL = /* glsl */ `
 uniform sampler2D uPos;
@@ -76,9 +85,11 @@ int w_blockPatch(ivec2 t) {
 }
 `;
 
-// Starting dirt (START_GLSL): mud along the foot, grime everywhere, moss where each frame grows it.
+// Starting dirt (START_GLSL): mud along the foot, grime everywhere, moss where each frame grows it. The replay
+// attachment keeps a copy of it, and no clean time yet.
 const INIT_FRAG = (glsl: string) => /* glsl */ `
 uniform float uTableH;
+${REPLAY_OUT}
 ${glsl}
 ${TEXEL_GLSL}
 ${NOISE_GLSL}
@@ -86,7 +97,7 @@ ${START_GLSL}
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
   vec4 nrm = texelFetch(uNormal, t, 0);
-  if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); return; }
+  if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); oReplay = vec4(-1.0, 0.0, 0.0, 0.0); return; }
   vec3 P = texelFetch(uPos, t, 0).xyz;
   int pi = w_blockPatch(t);
   vec4 S = uPS[pi];
@@ -100,6 +111,7 @@ void main() {
   // Moss grows on tops (the top patches), not on every brick's rounded upper edge.
   float mossUp = S.w > 0.5 ? 0.0 : nrm.y;
   gl_FragColor = vec4(startMud(h, nrm.y, p), startGrime(h, below, p), startMoss(h, mossUp, below, corner, p, grow), 0.0);
+  oReplay = vec4(-1.0, gl_FragColor.rgb);
 }
 `;
 
@@ -255,6 +267,10 @@ export function peel(d: { [i: number]: number }, k: number, work: number): void 
 // rivulets and rinses off what isn't moss, everything dries.
 const SPRAY_FRAG = (glsl: string) => /* glsl */ `
 uniform sampler2D uPrev;
+uniform sampler2D uPrevReplay;
+uniform sampler2D uPattern;
+uniform float uWashTime;
+${REPLAY_OUT}
 uniform vec3 uA;
 uniform vec3 uB;
 uniform vec3 uDir;
@@ -282,6 +298,7 @@ uniform float uWetMax;
 ${glsl}
 ${TEXEL_GLSL}
 ${NOISE_GLSL}
+${SPREAD_GLSL}
 // The spot's work on this texel this frame (spotWork in mask.ts): q is the texel from where the slide starts and mv the
 // slide, both in the plane square to the stream. Returns the share of a whole pass the spot made over the texel,
 // counted down when it crossed too quickly; inside gets the seconds the texel spent under the spot.
@@ -353,7 +370,7 @@ vec3 peel(vec3 d, float work) {
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
   vec4 nrm = texelFetch(uNormal, t, 0);
-  if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); return; }
+  if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); oReplay = vec4(-1.0, 0.0, 0.0, 0.0); return; }
   vec4 m = texelFetch(uPrev, t, 0);
   vec3 P = texelFetch(uPos, t, 0).xyz;
   int pi = w_blockPatch(t);
@@ -396,6 +413,13 @@ void main() {
   if (wet >= 1.0) wet = min(wet + W_POUR * inside * soak, uWetMax);
   m.a = wet;
   gl_FragColor = m;
+  // The moment the last of its dirt stops showing, as the surface shader and the measurement see it.
+  vec4 r = texelFetch(uPrevReplay, t, 0);
+  if (r.x < 0.0) {
+    vec3 lv = layerLevels(m.rgb, texelFetch(uPattern, t, 0).rgb);
+    if (max(lv.r, max(lv.g, lv.b)) < 0.5) r.x = uWashTime;
+  }
+  oReplay = r;
 }
 `;
 
@@ -439,25 +463,36 @@ export const SNAP_SHEEN = 0.35;
 // A part comes clean all at once: every layer goes from its blocks, and the surface glistens a little.
 const SNAP_FRAG = /* glsl */ `
 uniform sampler2D uPrev;
+uniform sampler2D uPrevReplay;
 uniform sampler2D uParts;
 uniform float uPart;
 uniform float uSheen;
+uniform float uWashTime;
+${REPLAY_OUT}
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
   vec4 m = texelFetch(uPrev, t, 0);
-  if (abs(texelFetch(uParts, t / ${ATLAS.block}, 0).r - uPart) < 0.5) m = vec4(0.0, 0.0, 0.0, max(m.a, uSheen));
+  vec4 r = texelFetch(uPrevReplay, t, 0);
+  if (abs(texelFetch(uParts, t / ${ATLAS.block}, 0).r - uPart) < 0.5) {
+    m = vec4(0.0, 0.0, 0.0, max(m.a, uSheen));
+    if (r.x < 0.0) r.x = uWashTime;
+  }
   gl_FragColor = m;
+  oReplay = r;
 }
 `;
 
 /**
  * The dirt on everything washable, living on the GPU in the dirt atlas.
- * RGBA16F: R mud, G grime, B moss, A wetness.
+ * RGBA16F: R mud, G grime, B moss, A wetness; a second attachment keeps what the end of the level replays (REPLAY_OUT).
  * Two render targets take turns: each update reads one and writes the other.
- * One texture holds the whole state, so saving a half-washed level is a single readback.
  */
 export class DirtMask {
   readonly uniform: { value: THREE.Texture };
+  /** The replay attachment of the live target (REPLAY_OUT); its value swaps with the mask's. */
+  readonly replay: { value: THREE.Texture };
+  /** Seconds spent washing (frames with a stamp) since the last reset: the clock the replay attachment records. */
+  washTime = 0;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly targets: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private current = 0;
@@ -476,10 +511,16 @@ export class DirtMask {
   private readonly peekBuf = new Uint16Array(4);
 
   /** `uniform` is the object the surface materials read the mask from; its value swaps every update. */
-  constructor(renderer: THREE.WebGLRenderer, surfaces: SurfaceAtlas, uniform: { value: THREE.Texture | null } = { value: null }) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    surfaces: SurfaceAtlas,
+    uniform: { value: THREE.Texture | null } = { value: null },
+    replay: { value: THREE.Texture | null } = { value: null },
+  ) {
     this.renderer = renderer;
     const make = () =>
       new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
+        count: 2,
         type: THREE.HalfFloatType,
         format: THREE.RGBAFormat,
         depthBuffer: false,
@@ -493,6 +534,8 @@ export class DirtMask {
     this.targets = [make(), make()];
     uniform.value = this.targets[0].texture;
     this.uniform = uniform as { value: THREE.Texture };
+    replay.value = this.targets[0].textures[1];
+    this.replay = replay as { value: THREE.Texture };
     const glsl = surfaces.glsl();
     const surfaceUniforms = () => ({
       ...surfaces.uniforms,
@@ -513,6 +556,9 @@ export class DirtMask {
       uniforms: {
         ...surfaceUniforms(),
         uPrev: { value: null },
+        uPrevReplay: { value: null },
+        uPattern: { value: surfaces.pattern },
+        uWashTime: { value: 0 },
         uA: { value: new THREE.Vector3() },
         uB: { value: new THREE.Vector3() },
         uDir: { value: new THREE.Vector3(0, -1, 0) },
@@ -552,7 +598,14 @@ export class DirtMask {
     this.snapMat = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: SNAP_FRAG,
-      uniforms: { uPrev: { value: null }, uParts: { value: null }, uPart: { value: -1 }, uSheen: { value: SNAP_SHEEN } },
+      uniforms: {
+        uPrev: { value: null },
+        uPrevReplay: { value: null },
+        uParts: { value: null },
+        uPart: { value: -1 },
+        uSheen: { value: SNAP_SHEEN },
+        uWashTime: { value: 0 },
+      },
       depthTest: false,
       depthWrite: false,
     });
@@ -575,10 +628,11 @@ export class DirtMask {
     const src = this.targets[this.current];
     const dst = this.targets[1 - this.current];
     this.snapMat.uniforms.uPrev.value = src.texture;
+    this.snapMat.uniforms.uPrevReplay.value = src.textures[1];
     this.snapMat.uniforms.uPart.value = part;
+    this.snapMat.uniforms.uWashTime.value = this.washTime;
     this.draw(this.snapMat, dst);
-    this.current = 1 - this.current;
-    this.uniform.value = dst.texture;
+    this.swap();
     this.wetLeft = Math.max(this.wetLeft, SETTLE);
   }
 
@@ -604,6 +658,7 @@ export class DirtMask {
   reset(): void {
     this.draw(this.initMat, this.targets[this.current]);
     this.wetLeft = 0;
+    this.washTime = 0;
     this.update(0, { a: OFF.clone(), b: OFF.clone(), dir: DOWN.clone(), frame: 0, half: [0, 0], round: false, power: 0, wet: false });
   }
 
@@ -612,11 +667,14 @@ export class DirtMask {
     if (stamp?.wet) this.wetLeft = SETTLE;
     if (!stamp && this.wetLeft <= 0) return;
     this.wetLeft -= dt;
+    if (stamp) this.washTime += dt;
     const src = this.targets[this.current];
     const dst = this.targets[1 - this.current];
     const u = this.sprayMat.uniforms;
     const s = sprayInputs(dt, stamp);
     u.uPrev.value = src.texture;
+    u.uPrevReplay.value = src.textures[1];
+    u.uWashTime.value = this.washTime;
     u.uA.value.copy(s.a);
     u.uB.value.copy(s.b);
     u.uDir.value.copy(s.dir);
@@ -634,8 +692,25 @@ export class DirtMask {
     u.uRinse.value = s.rinse;
     u.uWetMax.value = s.wetMax;
     this.draw(this.sprayMat, dst);
+    this.swap();
+  }
+
+  /** The target just written becomes the live one. */
+  private swap(): void {
     this.current = 1 - this.current;
-    this.uniform.value = dst.texture;
+    const t = this.targets[this.current];
+    this.uniform.value = t.texture;
+    this.replay.value = t.textures[1];
+  }
+
+  /** The replay texel [clean time, start mud, grime, moss] at an atlas uv. Dev checks only: it stalls the GPU. */
+  sampleReplay(uv: THREE.Vector2): number[] {
+    const t = this.targets[this.current];
+    const px = Math.min(t.width - 1, Math.max(0, Math.floor(uv.x * t.width)));
+    const py = Math.min(t.height - 1, Math.max(0, Math.floor(uv.y * t.height)));
+    const buf = new Uint16Array(4);
+    this.renderer.readRenderTargetPixels(t, px, py, 1, 1, buf, undefined, 1);
+    return Array.from(buf, (h) => THREE.DataUtils.fromHalfFloat(h));
   }
 
   /**

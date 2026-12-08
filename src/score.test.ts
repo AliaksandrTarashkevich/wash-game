@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { POINTS, Score } from './score';
+import { POINTS, Score, levelBase } from './score';
 
 const DT = 1 / 60;
 /** Feeds `seconds` of readings, removing `cm2` of dirt in each. */
@@ -82,6 +82,10 @@ describe('Score', () => {
     expect(s.stars(base)).toBe(2);
     s.add(1.2 * base / POINTS.perCm2, DT);
     expect(s.stars(base)).toBe(3);
+  });
+
+  it("measures stars against all of the level's dirt at ×1 and every part's bonus", () => {
+    expect(levelBase(1000, 13)).toBe(1000 * POINTS.perCm2 + 13 * POINTS.partBonus);
   });
 
   it('fills the ring toward the next step', () => {

@@ -8,6 +8,11 @@ export const POINTS = { perCm2: 3, partBonus: 250, comboEvery: 5, decayAfter: 1.
 /** Stars: one for finishing; two and three for scores this many times the level's base (all its dirt at ×1). */
 export const STARS = { two: 2.2, three: 3.4 };
 
+/** A level's base: the points for washing off all its dirt (`startCm2`) at ×1, and every part's bonus. */
+export function levelBase(startCm2: number, parts: number): number {
+  return startCm2 * POINTS.perCm2 + parts * POINTS.partBonus;
+}
+
 export class Score {
   private total = 0;
   /** The combo as a smooth level, 1 to maxCombo: its whole part is the multiplier, the rest fills the ring. */
