@@ -100,13 +100,15 @@
 
 **Files:** Modify `src/dirt/mask.ts`, `src/dirt/glsl.ts`, `src/dirt/cpuMask.ts`, `src/wall.ts`, `src/props.ts`, `src/dirt/mask.test.ts`.
 
-**Interfaces:** Produces `export const LAYERS = { mud: { tough: 0.5 }, grime: { tough: 1 }, moss: { tough: 3.2 } }`; GLSL `float mudVis(float, vec2)`, `grimeVis`, `mossVis`, `vec3 dirtVisible(vec3 rgb, vec2 p)`.
+**Interfaces:** Produces `export const LAYERS = { mud: { tough: 0.35, rinse: 1 }, grime: { tough: 1, rinse: 1 }, moss: { tough: 4, rinse: 0 } }` and `GIVE`, `RINSE` (per channel) in `mask.ts`; `SprayStamp` gains `radius`, `power`; `StrokeTracker.next(landing, dt, nozzle = NOZZLES.fan25)`; `SPRAY = { rate: 1.6, maxJump: 0.25 }`; GLSL `layerPatterns(vec2) → vec3`, `layerLevels(amounts, patterns) → vec3` (a layer shows above 0.5), `startMud/startGrime/startMoss` (`START_GLSL`); `Frame.moss?: MossGrowth { top, droop, foot, corners }`; `SurfaceAtlas.pattern` (third attachment: the three patterns per texel); `buildMoss() → { mesh, anchors }`, `wallFrameAt(p)`, `patchMossTufts(mesh, look)`.
 
-- [ ] **Step 1: Failing tests** (CPU twin, 25° fan held still): the spot centre loses its mud in under 0.4 s, its grime in 0.5–1 s, its moss in 1.8–3.5 s; with the 0° jet moss goes at least twice as fast.
-- [ ] **Step 2:** Starting dirt from the surface atlas (position, normal, part) and 3D noise: mud in the bottom 15–20 cm with splashes; grime everywhere, streaky under the top; moss on up-facing surfaces, under the header, at the base and in the corners by the pillars, thinner grime where moss is thick so the green reads at the start.
-- [ ] **Step 3:** Looks: `mud.webp`, `grime.webp`, `moss.webp` sampled in patch meters; mud in soft washes (big blobs, soft edges), grime in vertical streaks, moss in torn clumps (ragged cells); order moss < grime < mud; m1's dark rim at flake edges per layer. Measure pass counts a texel dirty when any layer shows.
-- [ ] **Step 4:** Moss tufts: each instance gets its anchor's atlas uv (`atlasUv`) as an attribute; the vertex shader scales it by the moss left there.
-- [ ] **Step 5:** Browser check, save `m2/03-three-layers.png`. Commit `Three kinds of dirt: mud washes off fast, grime takes work, moss holds on`.
+*As built (2026-12-08):* the hold-still timings below were first planned as mud < 0.4 s, grime 0.5–1 s, moss 1.8–3.5 s; at those rates one careful pass no longer cleaned grime, which is m1's core feel, so m1's spray rate stays and the moss got tougher instead. Layer order is grime, then mud, then moss on top, so the green reads from the start without thinning the grime under it. The surface shader reads the patterns from the atlas (linear filtered) instead of computing them per pixel.
+
+- [x] **Step 1: Failing tests** (CPU twin, 25° fan held still): the spot centre loses its mud in under 0.2 s, its grime in 0.2–0.45 s, its moss in 1–2 s; with the 0° jet moss goes at least twice as fast; one careful pass clears grime and mud along its line but only thins moss.
+- [x] **Step 2:** Starting dirt from the surface atlas (position, normal, part) and 3D noise: mud in the bottom 15–20 cm with splashes; grime everywhere, streaky under the top; moss on up-facing surfaces, under the header, at the base and in the corners by the pillars, thinner grime where moss is thick so the green reads at the start.
+- [x] **Step 3:** Looks: `mud.webp`, `grime.webp`, `moss.webp` sampled in patch meters; mud in soft washes (big blobs, soft edges), grime in vertical streaks, moss in torn clumps (ragged cells); order moss < grime < mud; m1's dark rim at flake edges per layer. Measure pass counts a texel dirty when any layer shows.
+- [x] **Step 4:** Moss tufts: each instance gets its anchor's atlas uv (`atlasUv`) as an attribute; the vertex shader scales it by the moss left there.
+- [x] **Step 5:** Browser check, save `m2/03-three-layers.png`. Commit `Three kinds of dirt: mud washes off fast, grime takes work, moss holds on`.
 
 ### Task 4: Two nozzles
 

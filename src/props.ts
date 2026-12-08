@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mulberry32, wave1 } from './rand';
-import { WALL, wallHeight, pillarHeight } from './wall';
+import { CAP, HEADER, WALL, wallHeight, pillarHeight } from './wall';
 import { woodTexture, wetMaskTexture } from './textures';
 
 export const TABLE = { R: 1.0, H: 0.12, topR: 0.945 };
@@ -123,37 +123,61 @@ export function buildLamp(): THREE.Group {
 const MOSS = ['#334312', '#3d5016', '#495e1b', '#2b3a0d', '#56691f', '#5c6a24'].map((c) => new THREE.Color(c));
 const LEAF = ['#2f5a1c', '#3e6b22', '#4c7a29', '#5a8a2e', '#365f1f', '#6a9634'].map((c) => new THREE.Color(c));
 
-/** Moss clumps on the wall: along the top, hanging over the front edge, on the caps and at the base. Wall space. */
-export function buildMoss(): THREE.InstancedMesh {
+/** Where a moss tuft grows on the wall group: a point on the surface and its outward normal, wall space. */
+export interface MossAnchor {
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+}
+
+/**
+ * Moss clumps on the wall: along the top, hanging over the front edge, on the caps and at the base. Wall space.
+ * Each tuft remembers where it grows, so it can shrink away when the spray takes the moss there.
+ */
+export function buildMoss(): { mesh: THREE.InstancedMesh; anchors: MossAnchor[] } {
   const rnd = mulberry32(77);
   const { W, T, pillar } = WALL;
   const H = wallHeight();
   const PH = pillarHeight();
-  const items: Array<{ p: THREE.Vector3; s: number }> = [];
-  const tryAdd = (p: THREE.Vector3, s: number, keep: number) => { if (rnd() < keep) items.push({ p, s }); };
+  const UP = new THREE.Vector3(0, 1, 0);
+  const FRONT = new THREE.Vector3(0, 0, 1);
+  const items: Array<{ p: THREE.Vector3; s: number; a: MossAnchor }> = [];
+  const tryAdd = (p: THREE.Vector3, s: number, keep: number, point: THREE.Vector3, normal: THREE.Vector3) => {
+    if (rnd() < keep) items.push({ p, s, a: { point, normal } });
+  };
+  const headerTop = H + HEADER.y + HEADER.h / 2;
 
   for (let i = 0; i < 2600; i++) {
     const x = (rnd() - 0.5) * W;
-    tryAdd(new THREE.Vector3(x, H + 0.05 + rnd() * 0.006, (rnd() - 0.5) * (T + 0.01)), 0.0045 + rnd() * 0.009, 0.3 + wave1(x * 7 + 1.3) * 0.7);
+    const z = (rnd() - 0.5) * (T + 0.01);
+    tryAdd(new THREE.Vector3(x, H + 0.05 + rnd() * 0.006, z), 0.0045 + rnd() * 0.009, 0.3 + wave1(x * 7 + 1.3) * 0.7, new THREE.Vector3(x, headerTop, z), UP);
   }
   for (let i = 0; i < 900; i++) {
     const x = (rnd() - 0.5) * W;
     const hang = rnd() * rnd();
-    tryAdd(new THREE.Vector3(x, H + 0.045 - hang * 0.12, T / 2 + 0.006 + rnd() * 0.008), 0.003 + rnd() * 0.007 * (1 - hang), 0.15 + wave1(x * 5 + 4.1) * 0.85);
+    const y = H + 0.045 - hang * 0.12;
+    const face = T / 2 + (y > H ? HEADER.overhang : 0);
+    tryAdd(new THREE.Vector3(x, y, T / 2 + 0.006 + rnd() * 0.008), 0.003 + rnd() * 0.007 * (1 - hang), 0.15 + wave1(x * 5 + 4.1) * 0.85, new THREE.Vector3(x, y, face), FRONT);
   }
   for (const side of [-1, 1]) {
     const cx = side * (W / 2 + pillar / 2);
     for (let i = 0; i < 420; i++) {
-      tryAdd(new THREE.Vector3(cx + (rnd() - 0.5) * (pillar + 0.03), PH + 0.046 + rnd() * 0.005, (rnd() - 0.5) * (pillar + 0.03)), 0.0045 + rnd() * 0.009, 0.75);
+      const x = cx + (rnd() - 0.5) * (pillar + 0.03);
+      const z = (rnd() - 0.5) * (pillar + 0.03);
+      tryAdd(new THREE.Vector3(x, PH + 0.046 + rnd() * 0.005, z), 0.0045 + rnd() * 0.009, 0.75, new THREE.Vector3(x, PH + CAP.h, z), UP);
     }
     for (let i = 0; i < 80; i++) {
       const hang = rnd() * rnd();
-      tryAdd(new THREE.Vector3(cx + (rnd() - 0.5) * (pillar + 0.03), PH + 0.04 - hang * 0.14, pillar / 2 + 0.02 + rnd() * 0.006), 0.003 + rnd() * 0.007, 0.6);
+      const x = cx + (rnd() - 0.5) * (pillar + 0.03);
+      const y = PH + 0.04 - hang * 0.14;
+      const face = pillar / 2 + (y > PH ? CAP.overhang : 0);
+      tryAdd(new THREE.Vector3(x, y, pillar / 2 + 0.02 + rnd() * 0.006), 0.003 + rnd() * 0.007, 0.6, new THREE.Vector3(x, y, face), FRONT);
     }
   }
   for (let i = 0; i < 900; i++) {
     const x = (rnd() - 0.5) * (W + pillar * 2);
-    tryAdd(new THREE.Vector3(x, rnd() * 0.035, T / 2 + 0.008 + rnd() * 0.03 + (Math.abs(x) > W / 2 ? 0.02 : 0)), 0.004 + rnd() * 0.01, 0.2 + wave1(x * 6 + 2.2) * 0.8);
+    const y = rnd() * 0.035;
+    const inPillar = Math.abs(x) > W / 2;
+    tryAdd(new THREE.Vector3(x, y, T / 2 + 0.008 + rnd() * 0.03 + (inPillar ? 0.02 : 0)), 0.004 + rnd() * 0.01, 0.2 + wave1(x * 6 + 2.2) * 0.8, new THREE.Vector3(x, y, inPillar ? pillar / 2 : T / 2), FRONT);
   }
 
   const geo = new THREE.IcosahedronGeometry(1, 0);
@@ -171,7 +195,7 @@ export function buildMoss(): THREE.InstancedMesh {
   });
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  return mesh;
+  return { mesh, anchors: items.map((it) => it.a) };
 }
 
 function leafGeometry(): THREE.BufferGeometry {

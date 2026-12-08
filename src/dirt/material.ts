@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FLAKE_GLSL, NOISE_GLSL } from './glsl';
+import { NOISE_GLSL, SPREAD_GLSL } from './glsl';
 import type { SurfaceAtlas } from './surfaces';
 
 /** What every washable material shares: the live dirt mask, the atlas it lives in, and the clock. */
@@ -9,6 +9,8 @@ export interface DirtLook {
   atlas: SurfaceAtlas;
   /** Seconds, for anything that moves on a surface. */
   time: { value: number };
+  /** Each kind of dirt's own texture, tiling, sampled in patch meters. */
+  layers: { mud: THREE.Texture; grime: THREE.Texture; moss: THREE.Texture };
 }
 
 export interface DirtOptions {
@@ -17,12 +19,10 @@ export interface DirtOptions {
    * where |x| ≤ split.x and y < split.y, otherwise the pillar on that side.
    */
   frame: number | { split: THREE.Vector2; wall: number; left: number; right: number };
-  /** The wall's front: the mural under the dirt, moss growing on the face. */
-  mural?: { map: THREE.Texture; moss: THREE.Texture; frame: number; frontRect: THREE.Vector4; muralMap: THREE.Vector4 };
+  /** The wall's front: the mural under the dirt. */
+  mural?: { map: THREE.Texture; frame: number; frontRect: THREE.Vector4; muralMap: THREE.Vector4 };
   /** Mortar: the mural shows a touch darker in the joints. */
   mortar?: boolean;
-  /** Up-facing surfaces grow moss. */
-  moss?: boolean;
 }
 
 const VERT_PARS = /* glsl */ `
@@ -32,13 +32,16 @@ varying vec3 vLocalNormal;
 
 const FRAG_PARS = (atlasGlsl: string) => /* glsl */ `
 uniform sampler2D uMask;
+uniform sampler2D uPattern;
+uniform sampler2D uMudMap;
+uniform sampler2D uGrimeMap;
+uniform sampler2D uMossMap;
 uniform float uTime;
 uniform int uFrame;
 uniform vec2 uSplit;
 uniform vec3 uSplitFrames;
 #ifdef W_MURAL
 uniform sampler2D uMural;
-uniform sampler2D uMoss;
 uniform vec4 uFrontRect;
 uniform vec4 uMuralMap;
 uniform int uFrontPatch;
@@ -47,7 +50,7 @@ varying vec3 vLocalPos;
 varying vec3 vLocalNormal;
 ${atlasGlsl}
 ${NOISE_GLSL}
-${FLAKE_GLSL}
+${SPREAD_GLSL}
 `;
 
 // Fresh-washed surfaces glisten: thin streaks of water slide down and a few beads twinkle in the low sun.
@@ -73,8 +76,9 @@ const FRAG_GLINTS = /* glsl */ `
 `;
 
 // Every washable surface finds its texel of the dirt atlas: its frame, then the patch its normal points to, then
-// its place on that patch. Textures and derivatives are taken outside any branch: they are undefined in
-// non-uniform control flow.
+// its place on that patch. Over the clean surface lie grime, then mud, then moss, each where its amount and its
+// pattern put it above 0.5, as the measurement counts them. Textures and derivatives are taken outside any
+// branch: they are undefined in non-uniform control flow.
 const FRAG_COLOR = /* glsl */ `
 vec3 w_lp = vLocalPos;
 vec3 w_ln = normalize(vLocalNormal);
@@ -85,51 +89,57 @@ int w_f = uFrame;
 #endif
 int w_pi = w_patchFor(w_f, w_lp, w_ln);
 vec2 w_c = w_patchCoords(w_f, w_pi, w_lp);
-// Meters on the patch: the flake field and the streaks live here, as they do in the mask passes.
+// Meters on the patch: the patterns and the streaks live here, as they do in the mask passes.
 vec2 w_fp = w_c * uPS[w_pi].xy + w_seed(w_pi);
-vec4 w_mask = texture2D(uMask, w_patchUv(w_pi, w_c));
-float w_t = dirtLevel(w_mask.g, w_fp);
-// Edge width from the pixel's footprint, not fwidth(w_t): the flake field jumps at cell borders,
-// and a derivative of a jump would soften every border into a faint line across solid dirt.
-float w_aa = clamp(length(fwidth(w_fp)) * 40.0, 0.004, 0.08);
-float w_d = smoothstep(0.5 - w_aa, 0.5 + w_aa, w_t);
+// The pixel's footprint in patch meters, from the local position: unlike w_fp it doesn't jump at patch seams.
+vec3 w_dx = dFdx(w_lp);
+vec3 w_dy = dFdy(w_lp);
+vec2 w_gx = vec2(dot(w_dx, uPU[w_pi].xyz), dot(w_dx, uPV[w_pi].xyz)) * uPS[w_pi].xy;
+vec2 w_gy = vec2(dot(w_dy, uPU[w_pi].xyz), dot(w_dy, uPV[w_pi].xyz)) * uPS[w_pi].xy;
+vec2 w_auv = w_patchUv(w_pi, w_c);
+vec4 w_mask = texture2D(uMask, w_auv);
+// Mud, grime, moss: above 0.5 a layer shows. The patterns are the ones stored with the surfaces, which the
+// measurement counts with, filtered between texels so their edges stay crisp but smooth.
+vec3 w_lv = layerLevels(w_mask.rgb, texture2D(uPattern, w_auv).rgb);
+// Edge width from the pixel's footprint, not fwidth(w_lv): the patterns jump at cell borders, and a derivative of a
+// jump would soften every border into a faint line. Mud dries in soft-edged washes.
+float w_aa = clamp((length(w_gx) + length(w_gy)) * 40.0, 0.004, 0.08);
+vec3 w_aas = vec3(max(w_aa, 0.1), w_aa, w_aa);
+vec3 w_vis = smoothstep(0.5 - w_aas, 0.5 + w_aas, w_lv);
+// Each layer is a little darker right at its border, so flakes and clumps read crisply.
+vec3 w_rim = 1.0 - vec3(0.25, 0.35, 0.3) * (1.0 - smoothstep(vec3(0.5), vec3(0.62, 0.58, 0.6), w_lv));
 float w_wet = min(w_mask.a, 1.0); // above 1 is runoff (mask.ts): nothing looks wetter than soaked
 vec3 w_brick = diffuseColor.rgb;
 vec3 w_clean = diffuseColor.rgb;
-float w_moss = 0.0;
 #ifdef W_MURAL
-vec2 w_fuv = (w_lp.xy - uFrontRect.xy) / (uFrontRect.zw - uFrontRect.xy);
-float w_frontMoss = texture2D(uMoss, clamp(w_fuv, 0.0, 1.0)).r;
 // The mural is painted over the whole face below the header row: face meters to mural uv (uMuralMap: x scale, y scale, y offset, face top).
 vec2 w_muv = vec2((w_lp.x - uFrontRect.x) * uMuralMap.x, w_lp.y * uMuralMap.y + uMuralMap.z);
 vec4 w_m = texture2D(uMural, clamp(w_muv, 0.0, 1.0));
-if (w_pi == uFrontPatch) {
-  w_moss = w_frontMoss;
-  if (w_lp.y <= uMuralMap.w) {
-    // Paint over brick: each brick keeps a little of its own brightness, the recessed mortar is a touch darker.
+if (w_pi == uFrontPatch && w_lp.y <= uMuralMap.w) {
+  // Paint over brick: each brick keeps a little of its own brightness, the recessed mortar is a touch darker.
 #ifdef W_MORTAR
-    float w_shade = 0.8;
+  float w_shade = 0.8;
 #else
-    float w_shade = clamp(dot(w_brick, vec3(0.2126, 0.7152, 0.0722)) / 0.16, 0.82, 1.12);
+  float w_shade = clamp(dot(w_brick, vec3(0.2126, 0.7152, 0.0722)) / 0.16, 0.82, 1.12);
 #endif
-    w_clean = w_m.rgb * w_shade * (0.96 + 0.08 * w_noise(w_lp.xy * 260.0));
-  }
+  w_clean = w_m.rgb * w_shade * (0.96 + 0.08 * w_noise(w_lp.xy * 260.0));
 }
 #endif
-#ifdef W_MOSS
-// Tops of bricks and caps grow moss.
-w_moss = max(w_moss, smoothstep(0.6, 0.95, w_ln.y) * smoothstep(0.4, 0.75, w_fbm(w_lp.xz * 16.0)) * 0.7);
-#endif
-vec3 w_grime = mix(vec3(0.018, 0.012, 0.007), vec3(0.06, 0.042, 0.022), w_fbm(w_fp * 7.0));
-// Only the surface's own color shows faintly through the grime, never the mural: the sun stays a surprise.
-vec3 w_dirty = mix(w_grime, w_brick * 0.35, 0.3);
-w_dirty *= 0.82 + 0.34 * w_noise(vec2(w_fp.x * 120.0, w_fp.y * 3.0));
-// Flake edges: the dirt is a little darker right at its border, so chips read crisply.
-w_dirty *= 1.0 - 0.35 * (1.0 - smoothstep(0.5, 0.58, w_t));
-vec3 w_col = mix(w_clean, w_dirty, w_d);
-float w_mm = smoothstep(0.5, 0.8, w_moss + (w_fbm(w_fp * 55.0 + 3.1) - 0.5) * 0.55) * w_d;
-vec3 w_mossCol = mix(vec3(0.022, 0.034, 0.005), vec3(0.075, 0.095, 0.016), w_fbm(w_fp * 70.0 + w_lp.z * 30.0));
-w_col = mix(w_col, w_mossCol, w_mm);
+// The layers' own textures, tiling in patch meters.
+vec3 w_grimeTex = textureGrad(uGrimeMap, w_fp * 2.0, w_gx * 2.0, w_gy * 2.0).rgb;
+vec3 w_mudTex = textureGrad(uMudMap, w_fp * 2.8, w_gx * 2.8, w_gy * 2.8).rgb;
+vec3 w_mossTex = textureGrad(uMossMap, w_fp * 4.0, w_gx * 4.0, w_gy * 4.0).rgb;
+// Grime: a dark film, darker where it's thick and in vertical streaks. Only a hint of the surface's own color shows
+// through it, never the mural: the sun stays a surprise.
+vec3 w_grime = mix(w_grimeTex * 0.75, w_brick * 0.3, 0.1);
+w_grime *= (0.82 + 0.34 * w_noise(vec2(w_fp.x * 120.0, w_fp.y * 3.0))) * mix(1.1, 0.8, smoothstep(0.82, 1.0, w_mask.g)) * w_rim.g;
+// Mud: dried earth splashed up from the table, browner and lighter than the grime and nothing like the brick.
+const vec3 W_LUMA = vec3(0.2126, 0.7152, 0.0722);
+vec3 w_mud = mix(w_mudTex, vec3(dot(w_mudTex, W_LUMA)) * vec3(1.15, 0.95, 0.7), 0.6) * 0.9 * w_rim.r;
+vec3 w_moss = w_mossTex * 0.7 * w_rim.b;
+vec3 w_col = mix(w_clean, w_grime, w_vis.g);
+w_col = mix(w_col, w_mud, w_vis.r);
+w_col = mix(w_col, w_moss, w_vis.b);
 float wWet = w_wet;
 // Wet paint, brick and wood look deeper and richer, then lighten again as they dry.
 w_col = mix(w_col, pow(max(w_col, 0.0), vec3(1.1)) * 0.95, wWet);
@@ -145,13 +155,16 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, atlas.uniforms);
     shader.uniforms.uMask = look.mask;
+    shader.uniforms.uPattern = { value: atlas.pattern };
+    shader.uniforms.uMudMap = { value: look.layers.mud };
+    shader.uniforms.uGrimeMap = { value: look.layers.grime };
+    shader.uniforms.uMossMap = { value: look.layers.moss };
     shader.uniforms.uTime = look.time;
     shader.uniforms.uFrame = { value: typeof opts.frame === 'number' ? opts.frame : 0 };
     shader.uniforms.uSplit = { value: split ? split.split : new THREE.Vector2() };
     shader.uniforms.uSplitFrames = { value: split ? new THREE.Vector3(split.wall, split.left, split.right) : new THREE.Vector3() };
     if (opts.mural) {
       shader.uniforms.uMural = { value: opts.mural.map };
-      shader.uniforms.uMoss = { value: opts.mural.moss };
       shader.uniforms.uFrontRect = { value: opts.mural.frontRect };
       shader.uniforms.uMuralMap = { value: opts.mural.muralMap };
       shader.uniforms.uFrontPatch = { value: frontPatch!.index };
@@ -179,7 +192,26 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
   if (split) defines.W_SPLIT = '';
   if (opts.mural) defines.W_MURAL = '';
   if (opts.mortar) defines.W_MORTAR = '';
-  if (opts.moss) defines.W_MOSS = '';
   mat.defines = { ...mat.defines, ...defines };
-  mat.customProgramCacheKey = () => `dirt-v1:${Object.keys(defines).sort().join(',')}`;
+  mat.customProgramCacheKey = () => `dirt-v3:${Object.keys(defines).sort().join(',')}`;
+}
+
+/**
+ * Moss tufts shrink away as the spray takes the moss they grow on: each instance reads the dirt mask's moss at its
+ * anchor's atlas uv (instanced attribute aMossUv). Their shadows shrink with them.
+ */
+export function patchMossTufts(mesh: THREE.InstancedMesh, look: DirtLook): void {
+  const patch = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+    shader.uniforms.uMask = look.mask;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aMossUv;\nuniform sampler2D uMask;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed *= smoothstep(0.15, 0.55, texture2D(uMask, aMossUv).b);');
+  };
+  const mat = mesh.material as THREE.MeshStandardMaterial;
+  mat.onBeforeCompile = patch;
+  mat.customProgramCacheKey = () => 'moss-tufts-v1';
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  depth.onBeforeCompile = patch;
+  depth.customProgramCacheKey = () => 'moss-tufts-depth-v1';
+  mesh.customDepthMaterial = depth;
 }

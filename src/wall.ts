@@ -66,7 +66,6 @@ export function frontBricks(): { x0: number; x1: number; row: number }[] {
 
 export interface WallTextures {
   mural: THREE.Texture;
-  moss: THREE.Texture;
   /** The live dirt and the atlas it lives in, shared by every washable material. */
   dirt: DirtLook;
 }
@@ -76,7 +75,13 @@ export function wallSplit(): THREE.Vector2 {
   return new THREE.Vector2(WALL.W / 2, wallHeight() + HEADER.y + HEADER.h / 2 + 0.02);
 }
 
-/** Adds the live dirt, moss, the hidden mural and wetness to a material of the wall group. */
+/** The frame a point of the wall group belongs to: the split rule the wall's shader uses (W_SPLIT). */
+export function wallFrameAt(p: THREE.Vector3): number {
+  const s = wallSplit();
+  return Math.abs(p.x) <= s.x && p.y < s.y ? WALL_FRAMES.wall : p.x < 0 ? WALL_FRAMES.pillarL : WALL_FRAMES.pillarR;
+}
+
+/** Adds the live dirt, the hidden mural and wetness to a material of the wall group. */
 function patchWallMaterial(mat: THREE.MeshStandardMaterial, tex: WallTextures, opts: { mortar?: boolean } = {}): void {
   const W = WALL.W;
   const H = wallHeight();
@@ -84,9 +89,8 @@ function patchWallMaterial(mat: THREE.MeshStandardMaterial, tex: WallTextures, o
   const muralMap = new THREE.Vector4(1 / W, 1 / (MURAL.px * MURAL.H), (MURAL.H - MURAL.bottom) / MURAL.H, H);
   patchDirtMaterial(mat, tex.dirt, {
     frame: { split: wallSplit(), wall: WALL_FRAMES.wall, left: WALL_FRAMES.pillarL, right: WALL_FRAMES.pillarR },
-    mural: { map: tex.mural, moss: tex.moss, frame: WALL_FRAMES.wall, frontRect: new THREE.Vector4(-W / 2, 0, W / 2, H), muralMap },
+    mural: { map: tex.mural, frame: WALL_FRAMES.wall, frontRect: new THREE.Vector4(-W / 2, 0, W / 2, H), muralMap },
     mortar: opts.mortar,
-    moss: true,
   });
 }
 

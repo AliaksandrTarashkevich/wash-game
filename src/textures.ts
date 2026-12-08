@@ -52,30 +52,6 @@ export function loadTexture(name: string, opts: { tile?: boolean; color?: boolea
   return t;
 }
 
-/** Moss mask for the wall's front face: thick along the top and the base, patches elsewhere. */
-export function mossMaskTexture(): THREE.Texture {
-  const W = 1024;
-  const H = 512;
-  const { c, ctx } = makeCanvas(W, H);
-  const rnd = mulberry32(23);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, W, H);
-  const blob = (x: number, y: number, r: number, a: number) => {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, `rgba(255,255,255,${a})`);
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  };
-  for (let i = 0; i < 160; i++) blob(rnd() * W, rnd() * H * 0.16, 20 + rnd() * 50, 0.5 + rnd() * 0.5);
-  for (let i = 0; i < 40; i++) blob(rnd() * W, H * (0.16 + rnd() * 0.25), 8 + rnd() * 26, 0.25 + rnd() * 0.35);
-  for (let i = 0; i < 120; i++) blob(rnd() * W, H * (0.84 + rnd() * 0.16), 18 + rnd() * 45, 0.5 + rnd() * 0.5);
-  for (let i = 0; i < 25; i++) blob(rnd() * W * 0.22, rnd() * H, 12 + rnd() * 30, 0.3 + rnd() * 0.35);
-  return dataTexture(c);
-}
-
 /** Wet patch on the turntable top: white = wet. UVs follow THREE.CircleGeometry. */
 export function wetMaskTexture(radius: number, spots: Array<{ x: number; z: number; r: number }>): THREE.Texture {
   const S = 512;

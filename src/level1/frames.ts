@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Frame } from '../dirt/atlas';
+import type { Frame, MossGrowth } from '../dirt/atlas';
 import { CAP, HEADER, WALL, WALL_FRAMES, pillarHeight, wallHeight } from '../wall';
 import { TABLE } from '../props';
 
@@ -27,6 +27,7 @@ export function wallFrames(): Frame[] {
     texels: { 5: 0.0025, 2: 0.0025 },
     axes: [4, 5, 2],
     topMin: H + HEADER.y,
+    moss: { top: 1, droop: 1, foot: 1, corners: 1 },
   };
   const c = pillar / 2 + CAP.overhang + 0.002;
   const pillarFrame = (id: number, name: string, cx: number): Frame => ({
@@ -37,12 +38,13 @@ export function wallFrames(): Frame[] {
     texel: 0.0025,
     axes: [4, 0, 1, 5, 2],
     topMin: PH + CAP.h / 2,
+    moss: { top: 1, droop: 1, foot: 0.9, corners: 0 },
   });
   return [wall, pillarFrame(FRAME.pillarL, 'left pillar', -(W / 2 + pillar / 2)), pillarFrame(FRAME.pillarR, 'right pillar', W / 2 + pillar / 2)];
 }
 
 /** A frame around a baked object: its meshes sit at identity, so their geometry is already in the object's space. */
-export function objectFrame(id: number, name: string, root: THREE.Object3D, texel: number, topMin: number): Frame {
+export function objectFrame(id: number, name: string, root: THREE.Object3D, texel: number, topMin: number, moss?: MossGrowth): Frame {
   const box = new THREE.Box3();
   root.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -51,12 +53,19 @@ export function objectFrame(id: number, name: string, root: THREE.Object3D, texe
     box.union(m.geometry.boundingBox!);
   });
   box.expandByScalar(0.002);
-  return { id, name, min: box.min, max: box.max, texel, axes: [4, 0, 1, 5, 2], topMin };
+  return { id, name, min: box.min, max: box.max, texel, axes: [4, 0, 1, 5, 2], topMin, moss };
 }
 
-/** Every washable frame of level 1, in FRAME order. The lamp's top patch is its roof; lower up-facing rims use the sides. */
+/**
+ * Every washable frame of level 1, in FRAME order. The lamp's top patch is its roof; lower up-facing rims use the sides.
+ * Moss keeps to the stone and the iron's feet; the bench's wood only gets a little at its feet.
+ */
 export function levelFrames(bench: THREE.Object3D, lamp: THREE.Object3D): Frame[] {
-  return [...wallFrames(), objectFrame(FRAME.bench, 'bench', bench, 0.0015, -1), objectFrame(FRAME.lamp, 'lamp', lamp, 0.0015, 0.54)];
+  return [
+    ...wallFrames(),
+    objectFrame(FRAME.bench, 'bench', bench, 0.0015, -1, { top: 0, droop: 0, foot: 0.4, corners: 0 }),
+    objectFrame(FRAME.lamp, 'lamp', lamp, 0.0015, 0.54, { top: 0.8, droop: 0, foot: 0.6, corners: 0 }),
+  ];
 }
 
 /** How far inside a solid a surface point must sit to count as hidden; surfaces touching it count too. */

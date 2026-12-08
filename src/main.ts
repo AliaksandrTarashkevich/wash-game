@@ -14,13 +14,13 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, loadTexture, mossMaskTexture, softDotTexture } from './textures';
-import { buildWall, WALL, wallHeight } from './wall';
+import { backdropTexture, contactShadowTexture, loadTexture, softDotTexture } from './textures';
+import { buildWall, WALL, wallFrameAt, wallHeight } from './wall';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
 import { DirtMask, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
-import { patchDirtMaterial, type DirtLook } from './dirt/material';
+import { patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
 import { atlasUv } from './dirt/atlas';
 import { FRAME, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
@@ -123,15 +123,24 @@ lamp.position.set(-0.6, TABLE.H, frontZ + 0.07);
 const frames = levelFrames(bench, lamp);
 const atlas = new SurfaceAtlas(frames);
 const maskUniform: { value: THREE.Texture | null } = { value: null };
-const dirt: DirtLook = { mask: maskUniform, atlas, time };
-const wall = buildWall({ mural: loadTexture('mural.webp'), moss: mossMaskTexture(), dirt });
+const dirtLayers = {
+  mud: loadTexture('mud.webp', { tile: true }),
+  grime: loadTexture('grime.webp', { tile: true }),
+  moss: loadTexture('moss.webp', { tile: true }),
+};
+const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers };
+const wall = buildWall({ mural: loadTexture('mural.webp'), dirt });
 wall.position.set(0, TABLE.H, wallZ);
 const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
 for (const [root, frame] of [[bench, FRAME.bench], [lamp, FRAME.lamp]] as const) {
   for (const m of washable(root)) patchDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { frame });
 }
 const wallMeshes = washable(wall);
-wall.add(buildMoss(), buildIvy());
+const moss = buildMoss();
+const mossUv = moss.anchors.flatMap((a) => atlasUv(frames, atlas.patches, wallFrameAt(a.point), a.point, a.normal).toArray());
+moss.mesh.geometry.setAttribute('aMossUv', new THREE.InstancedBufferAttribute(Float32Array.from(mossUv), 2));
+patchMossTufts(moss.mesh, dirt);
+wall.add(moss.mesh, buildIvy());
 turntable.add(wall, bench, lamp);
 const occluders = frameOccluders(wallZ);
 const sources: FrameSource[] = frames.map((frame) => ({

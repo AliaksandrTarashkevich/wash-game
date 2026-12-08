@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { SprayStamp } from './mask';
 import { SPRAY, StrokeTracker, type Landing } from './stamp';
+import { NOZZLES } from '../spray/nozzles';
 
 const dt = 1 / 60;
 const INTO_WALL = new THREE.Vector3(0, 0, -1);
@@ -16,7 +17,7 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 /** Dirt one stamp takes off a flat face it hits square on: dose × the spot's profile, summed (CPU copy of SPRAY_FRAG's spot). */
 function removedBy(s: SprayStamp): number {
-  const r = SPRAY.radius;
+  const r = s.radius;
   const h = r / 30;
   const ab = s.b.clone().sub(s.a);
   const p = new THREE.Vector3();
@@ -78,7 +79,7 @@ describe('StrokeTracker', () => {
   it('removes as much dirt per frame when sweeping as when holding still', () => {
     const t = new StrokeTracker();
     const still = removedBy(t.next(on(0.3, 0.3), dt)!);
-    for (const len of [SPRAY.radius, 2 * SPRAY.radius, 4 * SPRAY.radius]) {
+    for (const len of [NOZZLES.fan25.radius, 2 * NOZZLES.fan25.radius, 4 * NOZZLES.fan25.radius]) {
       t.reset();
       t.next(on(0.3, 0.3), dt);
       const swept = removedBy(t.next(on(0.3 + len, 0.3), dt)!);

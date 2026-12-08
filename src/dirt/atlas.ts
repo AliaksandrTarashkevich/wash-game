@@ -40,6 +40,18 @@ export interface Frame {
   axes: Axis[];
   /** The top patch only serves points above this height (local y); lower up-facing points use the nearest side. */
   topMin: number;
+  /**
+   * Where moss starts on the frame, weights 0–1: on surfaces facing up, drooping over the top edge of its sides,
+   * along its foot, and in the corners at both ends of its sides. None if absent.
+   */
+  moss?: MossGrowth;
+}
+
+export interface MossGrowth {
+  top: number;
+  droop: number;
+  foot: number;
+  corners: number;
 }
 
 export interface Patch {
@@ -184,8 +196,8 @@ export function blockPatches(patches: Patch[]): Int16Array {
 /**
  * Uniform tables for the shaders. Per patch: u and v as (axis / size, offset / size), so that
  * dot(local − frameMin, U.xyz) + U.w is the normalized coordinate; the content rectangle in atlas uv; the size in meters,
- * the meters per texel along v and whether water runs down it. Per frame: min (w: topMin), max, and the patch index
- * per axis (−1 = none).
+ * the meters per texel along v and whether water runs down it; its frame. Per frame: min (w: topMin), max, the patch
+ * index per axis (−1 = none), and where moss starts (top, droop, foot, corners).
  */
 export function atlasUniforms(frames: Frame[], patches: Patch[]) {
   const PU: THREE.Vector4[] = [];
@@ -210,7 +222,10 @@ export function atlasUniforms(frames: Frame[], patches: Patch[]) {
     );
     PS.push(new THREE.Vector4(p.size.x, p.size.y, p.size.y / (p.rect.h - 2 * g), isSide(p.axis) ? 1 : 0));
   }
+  // The frame of each patch.
+  const PF = patches.map((p) => p.frame);
   const FMin = frames.map((f) => new THREE.Vector4(f.min.x, f.min.y, f.min.z, f.topMin));
+  const FMoss = frames.map((f) => (f.moss ? new THREE.Vector4(f.moss.top, f.moss.droop, f.moss.foot, f.moss.corners) : new THREE.Vector4()));
   const FMax = frames.map((f) => new THREE.Vector4(f.max.x, f.max.y, f.max.z, 0));
   // The patch of each frame face, six per frame packed into two vec4s (−1: no patch).
   const FPatch: THREE.Vector4[] = [];
@@ -223,7 +238,9 @@ export function atlasUniforms(frames: Frame[], patches: Patch[]) {
     uPV: { value: PV },
     uPR: { value: PR },
     uPS: { value: PS },
+    uPF: { value: PF },
     uFMin: { value: FMin },
+    uFMoss: { value: FMoss },
     uFMax: { value: FMax },
     uFPatch: { value: FPatch },
   };
@@ -239,7 +256,9 @@ uniform vec4 uPU[${patchCount}];
 uniform vec4 uPV[${patchCount}];
 uniform vec4 uPR[${patchCount}];
 uniform vec4 uPS[${patchCount}];
+uniform float uPF[${patchCount}];
 uniform vec4 uFMin[${frameCount}];
+uniform vec4 uFMoss[${frameCount}];
 uniform vec4 uFMax[${frameCount}];
 uniform vec4 uFPatch[${frameCount * 2}];
 float w_facePatch(int f, int axis) {

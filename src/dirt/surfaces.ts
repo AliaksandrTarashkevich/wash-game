@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { AXES, ATLAS, atlasGlsl, atlasUniforms, blockPatches, layoutAtlas, type AtlasUniforms, type Frame, type Patch } from './atlas';
-import { FLAKE_GLSL, NOISE_GLSL } from './glsl';
+import { LAYER_GLSL, NOISE_GLSL } from './glsl';
 
 /** One washable frame and what carries it into the atlas. */
 export interface FrameSource {
@@ -32,12 +32,13 @@ void main() {
 }
 `;
 
-// Writes, for the texel under each fragment: its point and normal on the table, the flake threshold of its spot,
-// and whether it counts (1: the outermost surface here belongs to this patch and is not hidden; 0.5: it holds a
-// surface that doesn't count; 0, left by the clear: nothing).
+// Writes, for the texel under each fragment: its point and normal on the table, whether it counts (1: the outermost
+// surface here belongs to this patch and is not hidden; 0.5: it holds a surface that doesn't count; 0, left by the
+// clear: nothing), and the patterns of the three layers at its spot.
 const SURFACE_FRAG = (frames: number, patches: number) => /* glsl */ `
 layout(location = 0) out highp vec4 oPos;
 layout(location = 1) out highp vec4 oNormal;
+layout(location = 2) out highp vec4 oPattern;
 uniform int uFrame;
 uniform int uPatch;
 uniform mat4 uRootToTable;
@@ -48,7 +49,7 @@ varying vec3 vLocal;
 varying vec3 vNormalL;
 ${atlasGlsl(frames, patches)}
 ${NOISE_GLSL}
-${FLAKE_GLSL}
+${LAYER_GLSL}
 void main() {
   vec3 n = normalize(vNormalL);
   int pi = w_patchFor(uFrame, vLocal, n);
@@ -61,8 +62,9 @@ void main() {
     if (i < uOccCount && all(greaterThan(P, uOccMin[i])) && all(lessThan(P, uOccMax[i]))) hid = true;
   }
   float counts = (pi == uPatch && inside && !hid) ? 1.0 : 0.5;
-  oPos = vec4(P, flakeField(c * uPS[uPatch].xy + w_seed(uPatch)));
+  oPos = vec4(P, 1.0);
   oNormal = vec4(N, counts);
+  oPattern = vec4(layerPatterns(c * uPS[uPatch].xy + w_seed(uPatch)), 0.0);
 }
 `;
 
@@ -79,13 +81,16 @@ void main() {
 const DILATE_FRAG = /* glsl */ `
 layout(location = 0) out highp vec4 oPos;
 layout(location = 1) out highp vec4 oNormal;
+layout(location = 2) out highp vec4 oPattern;
 uniform sampler2D uPos;
 uniform sampler2D uNormal;
+uniform sampler2D uPattern;
 uniform sampler2D uBlocks;
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
   vec4 p = texelFetch(uPos, t, 0);
   vec4 n = texelFetch(uNormal, t, 0);
+  vec4 pat = texelFetch(uPattern, t, 0);
   if (n.w == 0.0) {
     float own = texelFetch(uBlocks, t / ${ATLAS.block}, 0).r;
     ivec2 size = textureSize(uPos, 0);
@@ -99,19 +104,21 @@ void main() {
       if (nq.w == 0.0) continue;
       p = texelFetch(uPos, q, 0);
       n = vec4(nq.xyz, 0.5);
+      pat = texelFetch(uPattern, q, 0);
       break;
     }
   }
   oPos = p;
   oNormal = n;
+  oPattern = pat;
 }
 `;
 
 const DILATE_PASSES = 3;
 
 function mrtTarget(depth: boolean): THREE.WebGLRenderTarget {
-  return new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
-    count: 2,
+  const t = new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
+    count: 3,
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
     depthBuffer: depth,
@@ -120,12 +127,17 @@ function mrtTarget(depth: boolean): THREE.WebGLRenderTarget {
     magFilter: THREE.NearestFilter,
     generateMipmaps: false,
   });
+  // The surface shader reads the patterns between texels: their thresholded edges stay crisp but follow a smooth line.
+  t.textures[2].minFilter = THREE.LinearFilter;
+  t.textures[2].magFilter = THREE.LinearFilter;
+  return t;
 }
 
 /**
  * Where every texel of the dirt atlas sits on the table, rendered once at load: the meshes of each frame are drawn
  * into each of its patches by an orthographic camera looking at that face from outside, so the outermost surface
- * wins. textures[0]: point in turntable space + flake threshold; textures[1]: normal + whether the texel counts.
+ * wins. textures[0]: point in turntable space; textures[1]: normal + whether the texel counts; textures[2]: the
+ * patterns of mud, grime and moss there (LAYER_GLSL), so the passes that count dirt needn't compute them.
  */
 export class SurfaceAtlas {
   readonly frames: Frame[];
@@ -149,13 +161,17 @@ export class SurfaceAtlas {
     this.blocks.needsUpdate = true;
   }
 
-  /** Point + flake, and normal + counts. Valid after render(). */
+  /** Point, normal + counts, and the layer patterns. Valid after render(). */
   get position(): THREE.Texture {
     return this.target!.textures[0];
   }
 
   get normal(): THREE.Texture {
     return this.target!.textures[1];
+  }
+
+  get pattern(): THREE.Texture {
+    return this.target!.textures[2];
   }
 
   /** GLSL for the atlas tables, sized for this level. */
@@ -253,7 +269,7 @@ export class SurfaceAtlas {
       glslVersion: THREE.GLSL3,
       vertexShader: QUAD_VERT,
       fragmentShader: DILATE_FRAG,
-      uniforms: { uPos: { value: null }, uNormal: { value: null }, uBlocks: { value: this.blocks } },
+      uniforms: { uPos: { value: null }, uNormal: { value: null }, uPattern: { value: null }, uBlocks: { value: this.blocks } },
       depthTest: false,
       depthWrite: false,
     });
@@ -263,6 +279,7 @@ export class SurfaceAtlas {
     for (let i = 0; i < DILATE_PASSES; i++) {
       dilate.uniforms.uPos.value = src.textures[0];
       dilate.uniforms.uNormal.value = src.textures[1];
+      dilate.uniforms.uPattern.value = src.textures[2];
       renderer.setRenderTarget(dst);
       quad.render(renderer);
       [src, dst] = [dst, src];
