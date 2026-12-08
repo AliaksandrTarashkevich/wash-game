@@ -14,7 +14,7 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, mossMaskTexture, muralTexture, softDotTexture } from './textures';
+import { backdropTexture, contactShadowTexture, loadTexture, mossMaskTexture, softDotTexture } from './textures';
 import { buildWall, WALL, wallHeight } from './wall';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
 import { DirtMask, type SprayStamp } from './dirt/mask';
@@ -29,7 +29,7 @@ import { Hud } from './hud';
 import { CleanMeter } from './progress';
 import { ResolutionGovernor } from './perf';
 
-// Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
+// Level 1: the grimy garden wall on its turntable, with a mural under the grime.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
 const params = new URLSearchParams(location.search);
 const sizeParam = params.get('size')?.match(/^(\d+)x(\d+)$/);
@@ -51,10 +51,10 @@ scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.32;
 
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
-const look = new THREE.Vector3(0, 0.36, -0.02);
+const look = new THREE.Vector3(0, 0.5, -0.02);
 const camAzim = THREE.MathUtils.degToRad(4);
 // Swipe to turn, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-const controls = new TurntableControls(renderer.domElement, { dist: 3.6, elev: THREE.MathUtils.degToRad(13) });
+const controls = new TurntableControls(renderer.domElement, { dist: 4.1, elev: THREE.MathUtils.degToRad(13) });
 function placeCamera(): void {
   const { dist, elev } = controls;
   camera.position.set(
@@ -112,7 +112,7 @@ scene.add(turntable);
 const mask = new DirtMask(renderer);
 mask.reset();
 const time = { value: 0 };
-const wall = buildWall({ mural: muralTexture(), moss: mossMaskTexture(), mask: mask.uniform, time });
+const wall = buildWall({ mural: loadTexture('mural.webp'), moss: mossMaskTexture(), mask: mask.uniform, time });
 wall.position.set(0, TABLE.H, wallZ);
 wall.add(buildMoss(), buildIvy());
 turntable.add(wall);

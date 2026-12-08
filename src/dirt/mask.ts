@@ -171,7 +171,7 @@ export class DirtMask {
   private readonly measureMat: THREE.ShaderMaterial;
   private measuring: Promise<number> | null = null;
 
-  constructor(renderer: THREE.WebGLRenderer, size = { w: 1024, h: 512 }) {
+  constructor(renderer: THREE.WebGLRenderer, size = { w: 1024, h: 672 }) {
     this.renderer = renderer;
     const make = () =>
       new THREE.WebGLRenderTarget(size.w, size.h, {
