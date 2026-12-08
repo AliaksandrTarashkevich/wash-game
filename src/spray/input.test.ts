@@ -79,4 +79,28 @@ describe('SprayInput', () => {
     s.cancel();
     expect(s.active).toBe(false);
   });
+
+  it('presses that start on the UI do not spray', () => {
+    const s = new SprayInput();
+    s.uiPress();
+    // Dragged off the nozzle bar onto the game with the button still down.
+    s.syncButtons(1, 100);
+    expect(s.active).toBe(false);
+    s.syncButtons(0, 300);
+    expect(s.active).toBe(false);
+    // The next press on the game works as usual.
+    s.pointerDown(400);
+    s.pointerUp(480);
+    expect(s.active).toBe(true);
+  });
+
+  it('a lost UI release does not leave the next hold stuck on', () => {
+    const s = new SprayInput();
+    s.uiPress(); // released outside the window: no event reached us
+    s.pointerDown(100);
+    s.syncButtons(1, 200);
+    expect(s.active).toBe(true);
+    s.syncButtons(0, 900);
+    expect(s.active).toBe(false);
+  });
 });

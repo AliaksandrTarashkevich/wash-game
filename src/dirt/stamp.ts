@@ -1,28 +1,47 @@
 import * as THREE from 'three';
 import type { SprayStamp } from './mask';
+import { NOZZLES, type Nozzle } from '../spray/nozzles';
 
-/** The spray spot on the wall: radius in meters, dirt removed per second at its centre, longest join between frames. */
-export const SPRAY = { radius: 0.045, rate: 1.6, maxJump: 0.25 };
+/** The longest join between two frames' spots, in meters: a farther jump starts a new stroke. */
+export const SPRAY = { maxJump: 0.25 };
+
+/** Where the stream lands this frame: a point on a washable frame, in turntable space, and the way the water flies. */
+export interface Landing {
+  point: THREE.Vector3;
+  frame: number;
+  dir: THREE.Vector3;
+}
 
 /**
- * Turns the spot's position on the face, frame by frame, into stamps.
- * Consecutive hits are joined into a segment so fast strokes leave no gaps, and the frame's
- * dose is spread over the swept length, so sweeping fast never cleans more per second than holding still:
- * with the spot's profile, a segment of length len covers (1 + 0.97·len/radius) times the dirt a dot does.
+ * Turns the spot's position, frame by frame, into stamps.
+ * Consecutive hits are joined into a segment the spot slides along, so the mask counts every texel it sweeps over,
+ * however fast. The nozzle sets the spot's shape and power.
+ * A stroke breaks on a jump and when the spot moves onto another object: the segment would cut through the air.
  */
 export class StrokeTracker {
-  private last: THREE.Vector2 | null = null;
+  private last: THREE.Vector3 | null = null;
+  private lastFrame = -1;
 
-  next(face: THREE.Vector2 | null, dt: number): SprayStamp | null {
-    if (!face) {
+  next(landing: Landing | null, nozzle: Nozzle = NOZZLES.fan25): SprayStamp | null {
+    if (!landing) {
       this.last = null;
       return null;
     }
-    const b = face.clone();
-    const a = this.last && this.last.distanceTo(b) <= SPRAY.maxJump ? this.last.clone() : b.clone();
-    const len = a.distanceTo(b);
+    const b = landing.point.clone();
+    const joined = this.last && this.lastFrame === landing.frame && this.last.distanceTo(b) <= SPRAY.maxJump;
+    const a = joined ? this.last!.clone() : b.clone();
     this.last = b.clone();
-    return { a, b, dose: (SPRAY.rate * dt) / (1 + len / SPRAY.radius), wet: true };
+    this.lastFrame = landing.frame;
+    return {
+      a,
+      b,
+      dir: landing.dir.clone(),
+      frame: landing.frame,
+      half: [nozzle.spot.w / 2, nozzle.spot.h / 2],
+      round: nozzle.spot.round,
+      power: nozzle.power,
+      wet: true,
+    };
   }
 
   reset(): void {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mulberry32, wave1 } from './rand';
-import { WALL, wallHeight, pillarHeight } from './wall';
+import { CAP, HEADER, WALL, wallHeight, pillarHeight } from './wall';
 import { woodTexture, wetMaskTexture } from './textures';
 
 export const TABLE = { R: 1.0, H: 0.12, topR: 0.945 };
@@ -39,6 +39,24 @@ export function buildTurntable(wetSpots: Array<{ x: number; z: number; r: number
   return g;
 }
 
+/**
+ * Moves every child mesh's own transform into its geometry, so each mesh sits at identity and its object space is
+ * the group's space: what the dirt atlas needs to find a surface's place from its vertices.
+ */
+export function bakeTransforms(group: THREE.Group): void {
+  for (const child of group.children) {
+    const m = child as THREE.Mesh;
+    if (!m.isMesh) continue;
+    m.updateMatrix();
+    m.geometry = m.geometry.clone().applyMatrix4(m.matrix);
+    m.position.set(0, 0, 0);
+    m.rotation.set(0, 0, 0);
+    m.scale.set(1, 1, 1);
+    m.updateMatrix();
+    m.userData.washable = true;
+  }
+}
+
 /** A small slatted garden bench. */
 export function buildBench(): THREE.Group {
   const g = new THREE.Group();
@@ -61,10 +79,22 @@ export function buildBench(): THREE.Group {
     add(new RoundedBoxGeometry(0.016, 0.13, 0.014, 2, 0.003), mat(0.84), sx * (L / 2 - 0.022), 0.168, -0.062, -0.12);
     add(new RoundedBoxGeometry(0.014, 0.014, 0.1, 2, 0.003), mat(0.84), sx * (L / 2 - 0.022), 0.058, 0);
   }
+  bakeTransforms(g);
   return g;
 }
 
 /** An old cast-iron street lamp. */
+/** The lamp's glow when it is off and when it comes on at the end of the level, and its light's intensity then. */
+export const LAMP = { off: 0.08, on: 2.4, light: 0.08 };
+
+/** Lights the lamp: k from 0 (off) to 1 (fully on). */
+export function lightLamp(lamp: THREE.Group, k: number): void {
+  const { glass, light } = lamp.userData as { glass: THREE.MeshStandardMaterial; light: THREE.PointLight };
+  glass.emissiveIntensity = LAMP.off + (LAMP.on - LAMP.off) * k;
+  light.intensity = LAMP.light * k;
+}
+
+/** A street lamp; it lights up at the end of the level (lightLamp). Its light is there from the start, at zero. */
 export function buildLamp(): THREE.Group {
   const g = new THREE.Group();
   const iron = new THREE.MeshStandardMaterial({ color: '#3b3229', metalness: 0.55, roughness: 0.42 });
@@ -83,7 +113,7 @@ export function buildLamp(): THREE.Group {
   add(new THREE.TorusGeometry(0.0115, 0.0036, 8, 24).rotateX(Math.PI / 2), 0.41);
   add(new THREE.CylinderGeometry(0.021, 0.012, 0.022, 16), 0.462);
   const glass = new THREE.MeshStandardMaterial({
-    color: '#f2dcb4', emissive: '#ffb860', emissiveIntensity: 0.08, roughness: 0.06, transparent: true, opacity: 0.45,
+    color: '#f2dcb4', emissive: '#ffb860', emissiveIntensity: LAMP.off, roughness: 0.06, transparent: true, opacity: 0.45,
   });
   add(new THREE.BoxGeometry(0.05, 0.07, 0.05), 0.508, glass);
   for (const sx of [-1, 1]) {
@@ -97,43 +127,74 @@ export function buildLamp(): THREE.Group {
   const roof = add(new THREE.ConeGeometry(0.05, 0.042, 4, 1), 0.568);
   roof.rotation.y = Math.PI / 4;
   add(new THREE.SphereGeometry(0.009, 12, 8), 0.594);
+  bakeTransforms(g);
+  // Added from the start so no material recompiles when it comes on.
+  const light = new THREE.PointLight('#ffb35c', 0, 0.9, 2);
+  light.position.y = 0.508;
+  g.add(light);
+  g.userData.glass = glass;
+  g.userData.light = light;
   return g;
 }
 
 const MOSS = ['#334312', '#3d5016', '#495e1b', '#2b3a0d', '#56691f', '#5c6a24'].map((c) => new THREE.Color(c));
 const LEAF = ['#2f5a1c', '#3e6b22', '#4c7a29', '#5a8a2e', '#365f1f', '#6a9634'].map((c) => new THREE.Color(c));
 
-/** Moss clumps on the wall: along the top, hanging over the front edge, on the caps and at the base. Wall space. */
-export function buildMoss(): THREE.InstancedMesh {
+/** Where a moss tuft grows on the wall group: a point on the surface and its outward normal, wall space. */
+export interface MossAnchor {
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+}
+
+/**
+ * Moss clumps on the wall: along the top, hanging over the front edge, on the caps and at the base. Wall space.
+ * Each tuft remembers where it grows, so it can shrink away when the spray takes the moss there.
+ */
+export function buildMoss(): { mesh: THREE.InstancedMesh; anchors: MossAnchor[] } {
   const rnd = mulberry32(77);
   const { W, T, pillar } = WALL;
   const H = wallHeight();
   const PH = pillarHeight();
-  const items: Array<{ p: THREE.Vector3; s: number }> = [];
-  const tryAdd = (p: THREE.Vector3, s: number, keep: number) => { if (rnd() < keep) items.push({ p, s }); };
+  const UP = new THREE.Vector3(0, 1, 0);
+  const FRONT = new THREE.Vector3(0, 0, 1);
+  const items: Array<{ p: THREE.Vector3; s: number; a: MossAnchor }> = [];
+  const tryAdd = (p: THREE.Vector3, s: number, keep: number, point: THREE.Vector3, normal: THREE.Vector3) => {
+    if (rnd() < keep) items.push({ p, s, a: { point, normal } });
+  };
+  const headerTop = H + HEADER.y + HEADER.h / 2;
 
   for (let i = 0; i < 2600; i++) {
     const x = (rnd() - 0.5) * W;
-    tryAdd(new THREE.Vector3(x, H + 0.05 + rnd() * 0.006, (rnd() - 0.5) * (T + 0.01)), 0.0045 + rnd() * 0.009, 0.3 + wave1(x * 7 + 1.3) * 0.7);
+    const z = (rnd() - 0.5) * (T + 0.01);
+    tryAdd(new THREE.Vector3(x, H + 0.05 + rnd() * 0.006, z), 0.0045 + rnd() * 0.009, 0.3 + wave1(x * 7 + 1.3) * 0.7, new THREE.Vector3(x, headerTop, z), UP);
   }
   for (let i = 0; i < 900; i++) {
     const x = (rnd() - 0.5) * W;
     const hang = rnd() * rnd();
-    tryAdd(new THREE.Vector3(x, H + 0.045 - hang * 0.12, T / 2 + 0.006 + rnd() * 0.008), 0.003 + rnd() * 0.007 * (1 - hang), 0.15 + wave1(x * 5 + 4.1) * 0.85);
+    const y = H + 0.045 - hang * 0.12;
+    const face = T / 2 + (y > H ? HEADER.overhang : 0);
+    tryAdd(new THREE.Vector3(x, y, T / 2 + 0.006 + rnd() * 0.008), 0.003 + rnd() * 0.007 * (1 - hang), 0.15 + wave1(x * 5 + 4.1) * 0.85, new THREE.Vector3(x, y, face), FRONT);
   }
   for (const side of [-1, 1]) {
     const cx = side * (W / 2 + pillar / 2);
     for (let i = 0; i < 420; i++) {
-      tryAdd(new THREE.Vector3(cx + (rnd() - 0.5) * (pillar + 0.03), PH + 0.046 + rnd() * 0.005, (rnd() - 0.5) * (pillar + 0.03)), 0.0045 + rnd() * 0.009, 0.75);
+      const x = cx + (rnd() - 0.5) * (pillar + 0.03);
+      const z = (rnd() - 0.5) * (pillar + 0.03);
+      tryAdd(new THREE.Vector3(x, PH + 0.046 + rnd() * 0.005, z), 0.0045 + rnd() * 0.009, 0.75, new THREE.Vector3(x, PH + CAP.h, z), UP);
     }
     for (let i = 0; i < 80; i++) {
       const hang = rnd() * rnd();
-      tryAdd(new THREE.Vector3(cx + (rnd() - 0.5) * (pillar + 0.03), PH + 0.04 - hang * 0.14, pillar / 2 + 0.02 + rnd() * 0.006), 0.003 + rnd() * 0.007, 0.6);
+      const x = cx + (rnd() - 0.5) * (pillar + 0.03);
+      const y = PH + 0.04 - hang * 0.14;
+      const face = pillar / 2 + (y > PH ? CAP.overhang : 0);
+      tryAdd(new THREE.Vector3(x, y, pillar / 2 + 0.02 + rnd() * 0.006), 0.003 + rnd() * 0.007, 0.6, new THREE.Vector3(x, y, face), FRONT);
     }
   }
   for (let i = 0; i < 900; i++) {
     const x = (rnd() - 0.5) * (W + pillar * 2);
-    tryAdd(new THREE.Vector3(x, rnd() * 0.035, T / 2 + 0.008 + rnd() * 0.03 + (Math.abs(x) > W / 2 ? 0.02 : 0)), 0.004 + rnd() * 0.01, 0.2 + wave1(x * 6 + 2.2) * 0.8);
+    const y = rnd() * 0.035;
+    const inPillar = Math.abs(x) > W / 2;
+    tryAdd(new THREE.Vector3(x, y, T / 2 + 0.008 + rnd() * 0.03 + (inPillar ? 0.02 : 0)), 0.004 + rnd() * 0.01, 0.2 + wave1(x * 6 + 2.2) * 0.8, new THREE.Vector3(x, y, inPillar ? pillar / 2 : T / 2), FRONT);
   }
 
   const geo = new THREE.IcosahedronGeometry(1, 0);
@@ -151,7 +212,7 @@ export function buildMoss(): THREE.InstancedMesh {
   });
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  return mesh;
+  return { mesh, anchors: items.map((it) => it.a) };
 }
 
 function leafGeometry(): THREE.BufferGeometry {
@@ -221,9 +282,10 @@ export function buildIvy(): THREE.Group {
   const down = new THREE.Vector3(0, -1, 0);
   addVine([new THREE.Vector3(lx + 0.01, 0.0, pz), new THREE.Vector3(lx - 0.03, 0.16, pz), new THREE.Vector3(lx + 0.03, 0.32, pz), new THREE.Vector3(lx - 0.02, 0.48, pz), new THREE.Vector3(lx + 0.03, 0.62, pz), new THREE.Vector3(lx + 0.05, PH, pz)], front, up, 26, [0.024, 0.04]);
   addVine([new THREE.Vector3(lx + 0.06, PH + 0.05, 0.0), new THREE.Vector3(-W / 2 + 0.05, H + 0.06, 0.01), new THREE.Vector3(-W / 2 + 0.22, H + 0.06, -0.01), new THREE.Vector3(-W / 2 + 0.36, H + 0.058, 0.0)], up, new THREE.Vector3(1, 0, 0.2), 12, [0.022, 0.034]);
-  for (const hx of [0.07, 0.15, 0.24, 0.31]) {
+  // A few short strands hang over the front by the left pillar; none over the balloon in the mural.
+  for (const hx of [0.04, 0.09]) {
     const x = -W / 2 + hx;
-    const len = 0.08 + rnd() * 0.18;
+    const len = 0.06 + rnd() * 0.08;
     addVine([new THREE.Vector3(x, H + 0.05, T / 2 + 0.01), new THREE.Vector3(x + 0.01, H - len * 0.5, T / 2 + 0.012), new THREE.Vector3(x - 0.005, H - len, T / 2 + 0.01)], front, down, 5 + Math.floor(len * 30), [0.02, 0.032]);
   }
   addVine([new THREE.Vector3(rx - 0.02, 0.0, pz), new THREE.Vector3(rx + 0.03, 0.14, pz), new THREE.Vector3(rx - 0.01, 0.28, pz)], front, up, 9, [0.022, 0.034]);

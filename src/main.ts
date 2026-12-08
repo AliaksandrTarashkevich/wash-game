@@ -14,22 +14,34 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, mossMaskTexture, muralTexture, softDotTexture } from './textures';
-import { buildWall, WALL, wallHeight } from './wall';
-import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
-import { DirtMask, type SprayStamp } from './dirt/mask';
+import { backdropTexture, contactShadowTexture, loadTexture, softDotTexture } from './textures';
+import { buildWall, WALL, wallFrameAt, wallHeight } from './wall';
+import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, lightLamp, TABLE } from './props';
+import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
+import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
+import { finaleOff, GLOW_LOOK, patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
+import { ATLAS, atlasUv } from './dirt/atlas';
+import { FRAME, WALL_GAP, behindProp, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
+import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
-import { muteWhenAway, WaterSound } from './audio';
-import { Hud } from './hud';
-import { CleanMeter } from './progress';
+import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
+import { Hud, ICON, ICONS, iconUv } from './hud';
+import { dirtShare } from './progress';
+import { PARTS, blockArea, blockParts } from './level1/parts';
+import { PartTracker, type PartEvent } from './parts';
+import { levelBase, Score } from './score';
+import { GlowSwitch } from './glow';
+import { Finale, WashHistory } from './finale';
+import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
+import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { ResolutionGovernor } from './perf';
 
-// Look test for level 1: the grimy brick wall on its turntable, mid-wash. Not the game yet.
+// Level 1: the grimy garden wall on its turntable, with a mural under the grime.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
 const params = new URLSearchParams(location.search);
 const sizeParam = params.get('size')?.match(/^(\d+)x(\d+)$/);
@@ -51,10 +63,10 @@ scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.32;
 
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
-const look = new THREE.Vector3(0, 0.36, -0.02);
+const look = new THREE.Vector3(0, 0.5, -0.02);
 const camAzim = THREE.MathUtils.degToRad(4);
 // Swipe to turn, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-const controls = new TurntableControls(renderer.domElement, { dist: 3.6, elev: THREE.MathUtils.degToRad(13) });
+const controls = new TurntableControls(renderer.domElement, { dist: 4.1, elev: THREE.MathUtils.degToRad(13) });
 function placeCamera(): void {
   const { dist, elev } = controls;
   camera.position.set(
@@ -108,21 +120,76 @@ const turntable = buildTurntable([
   { x: 0.6, z: frontZ + 0.16, r: 0.07 },
 ]);
 scene.add(turntable);
-// The dirt on the wall's front face lives on the GPU and starts fully grimy.
-const mask = new DirtMask(renderer);
-mask.reset();
+// Everything on the table washes: the wall, its pillars, the bench and the lamp. Their dirt lives on the GPU in one
+// atlas, and starts fully grimy.
 const time = { value: 0 };
-const wall = buildWall({ mural: muralTexture(), moss: mossMaskTexture(), mask: mask.uniform, time });
-wall.position.set(0, TABLE.H, wallZ);
-wall.add(buildMoss(), buildIvy());
-turntable.add(wall);
 const bench = buildBench();
 bench.position.set(-0.33, TABLE.H, frontZ + 0.13);
 bench.rotation.y = 0.04;
-turntable.add(bench);
 const lamp = buildLamp();
 lamp.position.set(-0.6, TABLE.H, frontZ + 0.07);
-turntable.add(lamp);
+const frames = levelFrames(bench, lamp);
+const atlas = new SurfaceAtlas(frames);
+const maskUniform: { value: THREE.Texture | null } = { value: null };
+const dirtLayers = {
+  mud: loadTexture('mud.webp', { tile: true }),
+  grime: loadTexture('grime.webp', { tile: true }),
+  moss: loadTexture('moss.webp', { tile: true }),
+};
+// Near the end the leftover dirt glows, so the last bits are easy to find (glow.ts).
+let glow = new GlowSwitch();
+const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers, glow: { value: 0 }, replay: { value: null }, finale: finaleOff() };
+const wall = buildWall({ mural: loadTexture('mural.webp'), dirt });
+wall.position.set(0, TABLE.H, wallZ);
+const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
+for (const [root, frame] of [[bench, FRAME.bench], [lamp, FRAME.lamp]] as const) {
+  for (const m of washable(root)) patchDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { frame });
+}
+const wallMeshes = washable(wall);
+const moss = buildMoss();
+const mossUv = moss.anchors.flatMap((a) => atlasUv(frames, atlas.patches, wallFrameAt(a.point), a.point, a.normal).toArray());
+moss.mesh.geometry.setAttribute('aMossUv', new THREE.InstancedBufferAttribute(Float32Array.from(mossUv), 2));
+patchMossTufts(moss.mesh, dirt);
+wall.add(moss.mesh, buildIvy());
+turntable.add(wall, bench, lamp);
+// The face right behind the bench is out of the stream's reach: it doesn't count, and comes clean with its parts.
+turntable.updateMatrixWorld(true);
+const benchBox = new THREE.Box3().setFromObject(bench).applyMatrix4(turntable.matrixWorld.clone().invert());
+const occluders = frameOccluders(wallZ, [behindProp(benchBox, frontZ)]);
+const sources: FrameSource[] = frames.map((frame) => ({
+  frame,
+  root: frame.id === FRAME.bench ? bench : frame.id === FRAME.lamp ? lamp : wall,
+  meshes: frame.id === FRAME.bench ? washable(bench) : frame.id === FRAME.lamp ? washable(lamp) : wallMeshes,
+  occluders: occluders[frame.id],
+  // The bench's and the lamp's backs face the wall from a few centimeters: out of reach, so they don't count.
+  wallBehind: frame.id === FRAME.bench || frame.id === FRAME.lamp ? { z: frontZ, gap: WALL_GAP } : undefined,
+}));
+atlas.render(renderer, sources);
+const mask = new DirtMask(renderer, atlas, maskUniform, dirt.replay);
+mask.reset();
+// The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
+const blockPart = blockParts(frames, atlas.patches);
+mask.setParts(blockPart);
+let parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
+/** The atlas block of each sparkle spot (for the scripted checks). */
+const spotBlocks: number[][] = PARTS.map(() => []);
+atlas
+  .blockMeans(renderer)
+  .then(({ points, normals }) => {
+    blockPart.forEach((part, b) => {
+      // Only blocks the part's surface mostly covers.
+      if (part < 0 || points[b * 4 + 3] < 96) return;
+      const at = (a: Float32Array) => new THREE.Vector3(a[b * 4], a[b * 4 + 1], a[b * 4 + 2]);
+      sparkleSpots[part].push({ point: at(points), normal: at(normals).normalize() });
+      spotBlocks[part].push(b);
+    });
+  })
+  .catch(() => {});
+const iconSheet = new THREE.TextureLoader().load(ICONS.url);
+iconSheet.colorSpace = THREE.SRGBColorSpace;
+const sparkles = new Sparkles(iconSheet, new THREE.Vector4(...iconUv(ICON.sparkle)));
+turntable.add(sparkles.points);
 turntable.add(
   buildGrass([
     [-0.63, frontZ + 0.03], [-0.55, frontZ + 0.1], [-0.18, frontZ + 0.02], [0.05, frontZ + 0.03], [0.7, frontZ + 0.04],
@@ -133,7 +200,7 @@ turntable.add(
   ]),
 );
 // What the stream can hit, as boxes in turntable space (measured while the table is unturned).
-const proxies = [...wallProxies(wallZ), ...propProxies([bench, lamp])];
+const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench), ...propProxies([lamp], FRAME.lamp)];
 
 // Post: ambient occlusion, tilt-shift depth of field, bloom, filmic tone, vignette, anti-aliasing.
 const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
@@ -195,6 +262,7 @@ const pointer = new THREE.Vector2();
 let hasPointer = false;
 let scripted = false;
 const hud = new Hud('Garden wall');
+hud.setParts(PARTS);
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -203,15 +271,26 @@ function setPointer(e: PointerEvent): void {
 }
 canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
-const sound = new WaterSound();
+// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it.
+const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low');
 muteWhenAway(sound, window, document);
-window.addEventListener('pointerdown', () => sound.unlock());
-window.addEventListener('keydown', () => sound.unlock());
+// The water dips under each chime and the final chord, so they ring out over it.
+const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));
+window.addEventListener('pointerdown', (e) => {
+  sound.unlock();
+  // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
+  if (e.button === 0 && e.target instanceof Element && e.target.closest('.ui')) input.uiPress();
+});
+window.addEventListener('keydown', (e) => {
+  sound.unlock();
+  // M: the water's sound off or on (the chimes stay), by the key's place so it works on any keyboard layout.
+  if (e.code === 'KeyM' && !e.repeat) sound.toggleMute();
+});
 // Tap timing uses the events' own timestamps. With another mouse button held, a left press or release arrives
 // as a move (or as the other button's pointerup), so the hold follows e.buttons.
 canvas.addEventListener('pointerdown', (e) => {
   setPointer(e);
-  if (e.button !== 0) return;
+  if (e.button !== 0 || finale.active) return;
   capture(canvas, e.pointerId);
   input.pointerDown(e.timeStamp);
 });
@@ -225,10 +304,26 @@ window.addEventListener('blur', () => input.cancel());
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Space') return;
   e.preventDefault();
-  if (!e.repeat) input.keyDown();
+  if (!e.repeat && !finale.active) input.keyDown();
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') input.keyUp();
+});
+
+/** The nozzle in use; the stream and the bar follow it. */
+let tool: Nozzle = NOZZLES.fan25;
+function pickNozzle(n: Nozzle): void {
+  tool = n;
+  hud.setNozzle(n.id);
+  stream.setNozzle(n);
+}
+hud.onNozzle = pickNozzle;
+window.addEventListener('keydown', (e) => {
+  if (finale.active) return;
+  const n = nozzleForKey(e.key);
+  if (n && !e.repeat) pickNozzle(n);
+  // By the key's place, not its letter, so it works on any keyboard layout.
+  if (e.code === 'KeyG' && !e.repeat) glow.toggle(percent);
 });
 
 const raycaster = new THREE.Raycaster();
@@ -248,6 +343,7 @@ function aimNow(): Hit {
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
 const stream = new Stream();
+pickNozzle(tool);
 scene.add(stream.mesh);
 const splash = new Splash(softDotTexture());
 scene.add(splash.group);
@@ -256,10 +352,11 @@ const nozzle = new THREE.Vector3();
 const target = new THREE.Vector3();
 const hitNormal = new THREE.Vector3();
 const incoming = new THREE.Vector3();
+const flight = new THREE.Vector3();
 
-/** Moves the stream and the splashes, and returns this frame's stamp on the wall (or null). */
+/** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
-  const on = (input.active || scripted) && hasPointer;
+  const on = (input.active || scripted) && hasPointer && !finale.active;
   splash.setPointScale(mistScale);
   if (!on && !stream.visible) {
     tracker.reset();
@@ -277,47 +374,223 @@ function spray(dt: number): SprayStamp | null {
     hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
   }
   stream.update(dt, nozzle, target, on, open);
-  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target) });
   const landing = stream.connected && !open;
-  splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming) } : null);
-  if (landing && hit.kind === 'wall') return tracker.next(hit.face, dt);
+  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
+  const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
+  splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming), reach } : null);
+  if (landing && hit.kind === 'wash') {
+    // The way the water flies, in turntable space: from the nozzle to where it lands.
+    flight.copy(nozzle).applyMatrix4(toTable).negate().add(hit.point).normalize();
+    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, tool);
+    if (stamp) peekDirt(stamp, hit.normal);
+    return stamp;
+  }
+  splash.setDirt(null);
+  sound.setDirt(0);
   tracker.reset();
   return null;
 }
 
-// How clean the wall is: measured on the GPU a few times a second, against the dirt it started with.
-// A failed readback is skipped; the next one tries again.
-const meter = new CleanMeter();
-let percent = 0;
-let measureClock = 0;
-function readPercent(): void {
+/**
+ * Reads back what dirt shows just ahead of the spot, where it cuts in (under it when held still), so bits of that dirt
+ * fly off with the splash: from the first touch, the player sees what is coming off.
+ */
+const ahead = new THREE.Vector3();
+const showing = (m: number[], l: number) => Math.min(1, Math.max(0, (m[l] - LOW[l]) / (0.8 - LOW[l])));
+function peekDirt(stamp: SprayStamp, normal: THREE.Vector3): void {
+  ahead.copy(stamp.b).sub(stamp.a).clampLength(0, 0.03).add(stamp.b);
+  let uv: THREE.Vector2;
+  try {
+    uv = atlasUv(frames, atlas.patches, stamp.frame, ahead, normal);
+  } catch {
+    return;
+  }
   mask
-    .measure()
-    .then((d) => {
-      const p = meter.read(d);
-      if (p === null) return;
-      percent = p;
-      hud.setPercent(percent);
+    .peek(uv)
+    ?.then((m) => {
+      const dirt: [number, number, number] = [showing(m, 0), showing(m, 1), showing(m, 2)];
+      splash.setDirt(dirt);
+      // The crackle sounds only while there is dirt to come off.
+      sound.setDirt(Math.max(...dirt));
     })
     .catch(() => {});
 }
-readPercent();
+
+// How clean each part is: measured on the GPU a few times a second, against the dirt it started with. A part that
+// is all but clean snaps clean, chimes one step up the scale and sparkles; the percent shows 100 only once all are.
+let percent = 0;
+let measureClock = 0;
+// Points for the dirt that came off between readings, times the combo, and a bonus for each part done.
+let score = new Score();
+let lastReading = -1;
+// The end of the level: the wash replayed from the dirt it started with, then before and after, then the card.
+const finale = new Finale();
+let history = new WashHistory();
+let stars = 1;
+/** The before/after split, 0–1 across the view; the lamp, 0–1 lit. */
+let compareX = 0.5;
+let lampLit = 0;
+let cardShown = false;
+function finishPart(e: PartEvent, i: number): void {
+  const delay = i * CHIME.gap;
+  mask.snap(e.part);
+  hud.tickPart(e.part);
+  chimes.play(e.order, delay);
+  const spots = sparkleSpots[e.part];
+  sparkles.burst(spots, sparkleCount(spots.length), delay);
+  score.partDone();
+}
+function readPercent(): void {
+  mask
+    .measure()
+    .then((stats) => {
+      const events = parts.read(stats);
+      if (lastReading >= 0) score.add(parts.removed * 1e4, time.value - lastReading);
+      lastReading = time.value;
+      events.forEach(finishPart);
+      percent = parts.percent;
+      history.record(mask.washTime, parts.allDone ? 100 : percent);
+      hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
+      if (parts.allDone && finale.start()) beginFinale();
+    })
+    .catch(() => {});
+}
 function measure(dt: number): void {
+  if (finale.active) return;
   measureClock += dt;
   if (measureClock < 0.25) return;
   measureClock = 0;
   readPercent();
 }
 
+/** Everything is clean: the spray stops, the stars are counted, and the finale runs (updateFinale). */
+function beginFinale(): void {
+  input.cancel();
+  scripted = false;
+  hud.setPlaying(false);
+  stars = score.stars(levelBase(parts.startAmount * 1e4, PARTS.length));
+  // As the lamp comes on, after the last part's chime has rung.
+  chimes.chord(0.9);
+  // The level is done: no half-washed state to come back to.
+  void saver.stop().then(() => store.clear(SAVE_KEY));
+}
+
+// Close the tab and come back: the dirt, the points and the parts done are saved 2 s after the spray stops and when
+// the page is hidden, and put back before the first frame. A save from another atlas layout is dropped.
+const SAVE_KEY = 'level1';
+const layout = layoutKey(atlas.patches.map((p) => [p.frame, p.axis, p.rect]), ATLAS.W, ATLAS.H);
+const store = new SaveStore(idbStore(), ATLAS.W * ATLAS.H * 4);
+const saver = new SaveScheduler(async () => {
+  if (finale.active) return;
+  const { data, washTime } = await mask.exportState();
+  await store.save(SAVE_KEY, { layout, mask: data, washTime, score: score.state, done: parts.doneParts, history: history.samples });
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saver.hidden();
+});
+
+/** Puts a saved level back; gives up (and starts fresh) if it takes longer than `patience` ms. */
+async function restoreLevel(patience = 3000): Promise<void> {
+  const deadline = performance.now() + patience;
+  const saved = await store.load(SAVE_KEY, layout);
+  if (!saved || performance.now() > deadline) return;
+  // The tracker's first reading is the dirt as it started, so progress counts from there.
+  const start = await mask.measure();
+  if (performance.now() > deadline) return;
+  parts.read(start);
+  parts.restore(saved.done);
+  mask.importState(saved.mask, saved.washTime);
+  score.restore(saved.score);
+  history = WashHistory.from(saved.history);
+  for (const p of saved.done) hud.tickPart(p);
+}
+
+const ease = (t: number) => t * t * (3 - 2 * t);
+const drawSize = new THREE.Vector2();
+/** Each frame of the finale: the lamp comes on, the surfaces replay the wash, then before and after, then the card. */
+function updateFinale(dt: number): void {
+  finale.update(dt);
+  const f = dirt.finale;
+  const share = finale.replay;
+  f.replay.value = share === null ? -1 : share >= 1 ? 1e9 : history.timeAt(share);
+  // Freshly washed texels stay wet for a moment of the replay.
+  f.wetFor.value = Math.max(0.25, 0.04 * history.timeAt(1));
+  f.compare.value = finale.phase === 'compare' ? compareX * renderer.getDrawingBufferSize(drawSize).x : -1;
+  if (!finale.active) return;
+  lampLit = Math.min(1, lampLit + dt);
+  lightLamp(lamp, ease(lampLit));
+  if (finale.phase === 'compare') hud.showCompare(compareX);
+  if (finale.showCard && !cardShown) {
+    cardShown = true;
+    hud.showCard({ stars, points: score.points });
+  }
+}
+hud.onCompare = (x) => {
+  compareX = x;
+};
+
+/** "Wash again": fresh dirt, a fresh score, the lamp off. */
+hud.onAgain = () => {
+  mask.reset();
+  parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+  score = new Score();
+  glow = new GlowSwitch();
+  history = new WashHistory();
+  finale.reset();
+  lastReading = -1;
+  percent = 0;
+  compareX = 0.5;
+  lampLit = 0;
+  cardShown = false;
+  lightLamp(lamp, 0);
+  hud.setParts(PARTS);
+  hud.setPercent(0);
+  hud.showCompare(null);
+  hud.showCard(null);
+  hud.setPlaying(true);
+  saver.resume();
+  readPercent();
+};
+
+/** "Save photo": the view as it is (with the before/after line, if it shows) as a PNG. */
+hud.onPhoto = () => {
+  composer.render(0);
+  const src = renderer.domElement;
+  const c = document.createElement('canvas');
+  c.width = src.width;
+  c.height = src.height;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.drawImage(src, 0, 0);
+  hud.drawCompareInto(ctx, c.height / src.getBoundingClientRect().height);
+  c.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'garden-wall.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, 'image/png');
+};
+
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
   controls.update(dt);
-  turntable.rotation.y = controls.spin;
+  turntable.rotation.y = controls.spin + finale.spin;
   time.value += dt;
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
-  mask.update(dt, spray(dt));
+  const stamp = spray(dt);
+  mask.update(dt, stamp);
+  saver.update(dt, stamp !== null);
+  sparkles.setScale(mistScale);
+  sparkles.update(dt);
   hud.setSpraying(input.active || scripted);
+  hud.setScore(score.points, score.combo, score.comboFill, dt);
+  if (glow.update(percent, dt) && !parts.allDone) hud.showHint('The last bits of dirt glow now · G turns the glow off');
+  // Nothing glows in the finale: the dirt it replays is the dirt as it started.
+  dirt.glow.value = finale.active ? 0 : glow.value;
+  updateFinale(dt);
   measure(dt);
   if (draw) composer.render(dt);
 }
@@ -325,7 +598,7 @@ function tick(dt: number, draw = true): void {
 // Keep ~60 fps: if frames run slow, render fewer pixels (the HTML layer stays sharp). Fixed-size shots don't adapt.
 const governor = new ResolutionGovernor(renderer.getPixelRatio());
 let last = performance.now();
-let frames = 0;
+let framesDrawn = 0;
 function frame(now: number): void {
   const interval = now - last;
   const dt = Math.min(0.05, interval / 1000);
@@ -338,10 +611,17 @@ function frame(now: number): void {
     }
   }
   tick(dt);
-  if (++frames === 45) (window as unknown as { __ready: boolean }).__ready = true;
+  if (++framesDrawn === 45) (window as unknown as { __ready: boolean }).__ready = true;
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+// The first frame waits for a saved level to come back.
+void Promise.race([restoreLevel(), new Promise((r) => setTimeout(r, 3000))])
+  .catch(() => {})
+  .finally(() => {
+    readPercent();
+    last = performance.now();
+    requestAnimationFrame(frame);
+  });
 
 // Dev helpers exist only on the dev server (npm run dev), never in a build.
 if (import.meta.env.DEV) {
@@ -369,23 +649,45 @@ if (import.meta.env.DEV) {
     return res.text();
   };
 
-  // Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner) and spray.
+  // Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner), or at any
+  // point on the table, and spray.
+  const frontUv = (x: number, y: number) => atlasUv(frames, atlas.patches, FRAME.wall, new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2), new THREE.Vector3(0, 0, 1));
+  const aimAtWorld = (p: THREE.Vector3): void => {
+    p.project(camera);
+    pointer.set(p.x, p.y);
+    hasPointer = true;
+  };
   Object.assign(window, {
     __game: {
       aimAtFace(x: number, y: number): void {
-        const p = new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld).project(camera);
-        pointer.set(p.x, p.y);
-        hasPointer = true;
+        aimAtWorld(new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld));
       },
+      /** Aims at a point in turntable space. */
+      aimAt(x: number, y: number, z: number): void {
+        turntable.updateMatrixWorld();
+        aimAtWorld(new THREE.Vector3(x, y, z).applyMatrix4(turntable.matrixWorld));
+      },
+      /** The dirt mask at a point of a frame, in its root's space, on the face its normal points to. */
+      maskAt(frame: number, p: [number, number, number], n: [number, number, number]): number[] {
+        return mask.sample(atlasUv(frames, atlas.patches, frame, new THREE.Vector3(...p), new THREE.Vector3(...n)));
+      },
+      frames,
       setSpray(on: boolean): void {
         scripted = on;
+      },
+      setNozzle(id: Nozzle['id']): void {
+        pickNozzle(NOZZLES[id]);
       },
       /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
       step(n = 1, dt = 1 / 60): void {
         for (let i = 0; i < n; i++) tick(dt, i === n - 1);
       },
-      grimeAt: (x: number, y: number) => mask.sample(x, y)[1],
-      wetAt: (x: number, y: number) => mask.sample(x, y)[3],
+      grimeAt: (x: number, y: number) => mask.sample(frontUv(x, y))[1],
+      /** The dirt the splash throws off right now, and how many bits are flying. */
+      get splashDirt(): { levels: number[]; flying: number } {
+        return splash.dirtState;
+      },
+      wetAt: (x: number, y: number) => mask.sample(frontUv(x, y))[3],
       /** Renders n frames back to back and waits for the GPU: milliseconds per frame, free of rAF throttling. */
       bench(n = 30): number {
         const gl = renderer.getContext();
@@ -400,6 +702,10 @@ if (import.meta.env.DEV) {
       get view(): { dist: number; elev: number; spin: number } {
         return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
       },
+      /** Turns, tilts or zooms the view at once. */
+      setView(v: { dist?: number; elev?: number; spin?: number }): void {
+        Object.assign(controls, v);
+      },
       get audio(): { context: string; target: number } {
         return sound.state;
       },
@@ -413,7 +719,87 @@ if (import.meta.env.DEV) {
       get percent(): number {
         return percent;
       },
-      measure: () => mask.measure(),
+      measure: () => mask.measure().then(dirtShare),
+      /** Each part: how much of its starting dirt is gone (0–1), and whether it's done. */
+      get parts(): { name: string; progress: number; done: boolean }[] {
+        return PARTS.map((p) => ({ name: p.name, progress: parts.progress(p.id), done: parts.done(p.id) }));
+      },
+      /** The points, the combo, the level's base (all its dirt at ×1) and the stars the points would earn now. */
+      get score(): { points: number; combo: number; fill: number; base: number; stars: number } {
+        const base = levelBase(parts.startAmount * 1e4, PARTS.length);
+        return { points: score.points, combo: score.combo, fill: score.comboFill, base, stars: score.stars(base) };
+      },
+      get glow(): { on: boolean; value: number } {
+        return { on: glow.on(percent), value: glow.value };
+      },
+      get finale(): { phase: string; timelapse: number; replay: number; compare: number; stars: number; washTime: number } {
+        return {
+          phase: finale.phase,
+          timelapse: finale.timelapse,
+          replay: dirt.finale.replay.value,
+          compare: dirt.finale.compare.value,
+          stars,
+          washTime: mask.washTime,
+        };
+      },
+      /** The replay attachment at a point of the wall's face: [clean time, start mud, grime, moss]. */
+      replayAt: (x: number, y: number) => mask.sampleReplay(frontUv(x, y)),
+      /** Drags the before/after line to x (0–1), as the player would. */
+      compareAt(x: number): void {
+        compareX = x;
+      },
+      /** The end card's buttons. */
+      washAgain: () => hud.onAgain?.(),
+      /** Saves the level now, as a pause in the spray would. */
+      saveNow: () => {
+        saver.update(0, true);
+        saver.hidden();
+      },
+      /** The saved level, in short; and a way to forget it. */
+      saved: async () => {
+        const s = await store.load(SAVE_KEY, layout);
+        return s && { washTime: s.washTime, points: Math.floor(s.score.total), done: s.done, readings: s.history.length };
+      },
+      clearSave: () => store.clear(SAVE_KEY),
+      glowLook: GLOW_LOOK,
+      /** Washes a part clean at once, as if the player had; the next reading ticks it off. */
+      snap: (part: number) => mask.snap(part),
+      /** Takes a reading now and acts on it, like the frame loop does. */
+      readParts: readPercent,
+      chime: (order: number) => chimes.play(order),
+      chord: () => chimes.chord(),
+      /** Renders the sound offline: its peaks in dBFS. */
+      audioPeaks: (kind: WaterKind = 'low') => offlinePeaks(kind),
+      toggleWater: () => sound.toggleMute(),
+      sparkle: (part: number) => sparkles.burst(sparkleSpots[part], sparkleCount(sparkleSpots[part].length)),
+      sparkleSpots: () => sparkleSpots.map((s) => s.length),
+      /**
+       * A part's spots that still show dirt (over 2% of their block), in turntable space (for aimAt), how squarely each
+       * faces the camera now (1 head-on, below 0 away), and the share of its block that shows dirt.
+       */
+      async dirtySpots(part: number): Promise<{ p: number[]; n: number[]; facing: number; dirty: number }[]> {
+        const stats = await mask.measure();
+        turntable.updateMatrixWorld();
+        const toCam = new THREE.Vector3();
+        return sparkleSpots[part].flatMap(({ point, normal }, i) => {
+          const b = spotBlocks[part][i];
+          if (!(stats[b * 4] > 0.02 * stats[b * 4 + 1])) return [];
+          toCam.copy(camera.position).sub(point.clone().applyMatrix4(turntable.matrixWorld)).normalize();
+          const facing = normal.clone().transformDirection(turntable.matrixWorld).dot(toCam);
+          return [{ p: point.toArray(), n: normal.toArray(), facing, dirty: stats[b * 4] / stats[b * 4 + 1] }];
+        });
+      },
+      /** Per patch of the atlas: its frame and face, the texels that count, and how many of them show dirt. */
+      async patchStats(): Promise<{ frame: string; axis: number; counted: number; dirty: number }[]> {
+        const stats = await mask.measure();
+        const out = atlas.patches.map((p) => ({ frame: frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
+        atlas.blockPatch.forEach((pi, b) => {
+          if (pi < 0) return;
+          out[pi].dirty += stats[b * 4];
+          out[pi].counted += stats[b * 4 + 1];
+        });
+        return out;
+      },
       get spraying(): boolean {
         return input.active || scripted;
       },

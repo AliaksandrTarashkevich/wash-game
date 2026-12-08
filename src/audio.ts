@@ -1,145 +1,527 @@
-/** Loudest the spray gets (linear gain on the master); keeps peaks under −6 dBFS. */
-const MAX_GAIN = 0.6;
+import { mulberry32 } from './rand';
 
-/** Two channels of looped pink noise (Paul Kellet's filter): mostly shared, so the jet sits in the middle, a little apart for width. */
-function pinkNoise(ctx: BaseAudioContext, seconds: number): AudioBuffer {
-  const len = Math.floor(ctx.sampleRate * seconds);
-  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
-    const out = buf.getChannelData(ch);
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    let peak = 0;
-    for (let i = 0; i < len; i++) {
-      const w = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + w * 0.0555179;
-      b1 = 0.99332 * b1 + w * 0.0750759;
-      b2 = 0.969 * b2 + w * 0.153852;
-      b3 = 0.8665 * b3 + w * 0.3104856;
-      b4 = 0.55 * b4 + w * 0.5329522;
-      b5 = -0.7616 * b5 - w * 0.016898;
-      out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
-      b6 = w * 0.115926;
-      peak = Math.max(peak, Math.abs(out[i]));
-    }
-    // Normalize, and fade the loop's ends into each other so it never clicks.
-    const fade = Math.floor(ctx.sampleRate * 0.05);
-    for (let i = 0; i < len; i++) out[i] /= peak;
-    if (ch === 1) {
-      const left = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) out[i] = 0.75 * left[i] + 0.25 * out[i];
-    }
-    for (let i = 0; i < fade; i++) {
-      const k = i / fade;
-      out[len - fade + i] = out[len - fade + i] * (1 - k) + out[i] * k;
-    }
-  }
-  return buf;
+/**
+ * The water's sound, all synthesized: no recordings. m1's bright hiss ran the whole time the spray was on, and after a
+ * while it grated, so the stream is now a soft, low wash, quieter than the hiss was. A dry crackle joins it only while
+ * dirt is actually coming off, so clean brick sounds calm, and a few drops fall after a longer spray. It swells and
+ * fades slowly enough that a click doesn't pop. Two kinds of wash to compare: `?water=low` (the default) and
+ * `?water=patter`, the same wash with soft drops drumming in it. Linear gains at their loudest; time constants in
+ * seconds (setTargetAtTime gets about 95% of the way in three).
+ */
+export const WATER = {
+  /** The wash up close. */
+  wash: 0.2,
+  /** Its slow surges: [Hz, depth]. */
+  surge: [
+    [0.37, 0.1],
+    [0.61, 0.06],
+  ] as [number, number][],
+  /** Swell when the spray starts (about 0.3 s) and fade when it stops (about 0.55 s). */
+  attack: 0.1,
+  release: 0.18,
+  /** The wash's band, Hz: nothing under `low`, gently rolled off from `top`. */
+  low: 140,
+  top: 900,
+  /** A low-pass after it: open up close, dulling to `far` at a distance; the 0° jet opens it `jet` times wider. */
+  near: 2400,
+  far: 600,
+  jet: 1.4,
+  /** The crackle at its loudest, when the spot cuts into thick dirt, and how quickly it follows the dirt. */
+  grit: 0.18,
+  gritFollow: 0.06,
+  /** The soft drops of `?water=patter`: so many a second, this loud. */
+  patter: { rate: 40, gain: 0.06 },
+  /** Drops after a spray of at least `after` seconds: how many, spread over how long, from `delay` after it stops. */
+  drips: { after: 0.6, count: 6, seconds: 4, delay: 0.45, gain: 0.15 },
+  /** Under a chime or the final chord the water dips to this share for about half a second. */
+  duck: 0.12,
+};
+
+export type WaterKind = 'low' | 'patter';
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+/** The largest absolute sample. */
+export function peak(x: Float32Array): number {
+  let p = 0;
+  for (let i = 0; i < x.length; i++) p = Math.max(p, Math.abs(x[i]));
+  return p;
 }
 
-function biquad(ctx: BaseAudioContext, type: BiquadFilterType, freq: number, q: number, gain = 0): BiquadFilterNode {
-  const f = ctx.createBiquadFilter();
-  f.type = type;
-  f.frequency.value = freq;
-  f.Q.value = q;
-  f.gain.value = gain;
-  return f;
+/** A second-order low- or high-pass (the RBJ cookbook's, Butterworth by default), run over `x` in place. */
+function filter(x: Float32Array, sampleRate: number, type: 'lowpass' | 'highpass', freq: number, q = Math.SQRT1_2): void {
+  const w = (2 * Math.PI * freq) / sampleRate;
+  const cos = Math.cos(w);
+  const alpha = Math.sin(w) / (2 * q);
+  const b1 = type === 'lowpass' ? 1 - cos : -(1 + cos);
+  const b0 = type === 'lowpass' ? b1 / 2 : -b1 / 2;
+  const a0 = 1 + alpha;
+  const a1 = -2 * cos;
+  const a2 = 1 - alpha;
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const x0 = x[i];
+    const y0 = (b0 * x0 + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2) / a0;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+    x[i] = y0;
+  }
 }
 
 /**
- * The spray's sound graph: a hiss (the jet) and a wobbling body (water hitting the wall), into one master gain.
- * Built on any audio context, so the same graph can be rendered offline to check its levels.
+ * The last `len` samples of `x` (after the filters have settled), with its end faded into its start so it loops
+ * without a seam (equal power: the two ends are unrelated noise), normalized to peak 1.
  */
-export function buildSprayGraph(ctx: BaseAudioContext) {
+function loopable(x: Float32Array<ArrayBuffer>, len: number, sampleRate: number): Float32Array<ArrayBuffer> {
+  const fade = Math.floor(sampleRate * 0.05);
+  const start = x.length - len - fade;
+  const out = x.slice(start, start + len);
+  // The start fades in over what followed the end, so playing on from the end into the start joins seamlessly.
+  for (let i = 0; i < fade; i++) {
+    const k = (i + 0.5) / fade;
+    out[i] = out[i] * Math.sin((k * Math.PI) / 2) + x[start + len + i] * Math.cos((k * Math.PI) / 2);
+  }
+  const p = peak(out);
+  for (let i = 0; i < len; i++) out[i] /= p;
+  return out;
+}
+
+/** Pink noise (Paul Kellet's filter). */
+function pink(n: number, rand: () => number): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(n);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  for (let i = 0; i < n; i++) {
+    const w = rand() * 2 - 1;
+    b0 = 0.99886 * b0 + w * 0.0555179;
+    b1 = 0.99332 * b1 + w * 0.0750759;
+    b2 = 0.969 * b2 + w * 0.153852;
+    b3 = 0.8665 * b3 + w * 0.3104856;
+    b4 = 0.55 * b4 + w * 0.5329522;
+    b5 = -0.7616 * b5 - w * 0.016898;
+    out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+    b6 = w * 0.115926;
+  }
+  return out;
+}
+
+const SETTLE = 0.3;
+
+/** The wash: pink noise between WATER.low and WATER.top, rolled off steeply above, `len` samples that loop. */
+export function washBuffer(len: number, sampleRate: number, seed: number): Float32Array<ArrayBuffer> {
+  const fade = Math.floor(sampleRate * 0.05);
+  const x = pink(len + fade + Math.floor(sampleRate * SETTLE), mulberry32(seed));
+  filter(x, sampleRate, 'highpass', WATER.low);
+  filter(x, sampleRate, 'lowpass', WATER.top);
+  filter(x, sampleRate, 'lowpass', WATER.top);
+  return loopable(x, len, sampleRate);
+}
+
+/** Dry crackle: grains a millisecond or two long at random moments, 500 a second of uneven strength, between 0.8 and 3.5 kHz. */
+export function crackleBuffer(len: number, sampleRate: number, seed: number): Float32Array<ArrayBuffer> {
+  const rand = mulberry32(seed);
+  const fade = Math.floor(sampleRate * 0.05);
+  const x = new Float32Array(len + fade + Math.floor(sampleRate * SETTLE));
+  const rate = 500;
+  for (let t = 0; ; ) {
+    t += -Math.log(1 - rand()) / rate;
+    const i0 = Math.floor(t * sampleRate);
+    if (i0 >= x.length) break;
+    // Not too uneven: a few loud grains over a faint rest would set the peak and leave the crackle hard to hear.
+    const amp = 0.15 + 0.85 * Math.pow(rand(), 1.2);
+    const decay = sampleRate * (0.0004 + 0.0012 * rand());
+    for (let k = 0; k < decay * 5 && i0 + k < x.length; k++) x[i0 + k] += amp * (rand() * 2 - 1) * Math.exp(-k / decay);
+  }
+  filter(x, sampleRate, 'highpass', 800);
+  filter(x, sampleRate, 'lowpass', 3500);
+  return loopable(x, len, sampleRate);
+}
+
+/** One drop: a sine rising about half again in pitch as it fades, the "plip" of a drop landing in water. */
+function addDrop(x: Float32Array, at: number, sampleRate: number, freq: number, amp: number): void {
+  const n = Math.floor(sampleRate * 0.08);
+  let phase = 0;
+  for (let k = 0; k < n && at + k < x.length; k++) {
+    const t = k / sampleRate;
+    phase += (2 * Math.PI * freq * (1 + 0.5 * (1 - Math.exp(-t / 0.012)))) / sampleRate;
+    x[at + k] += amp * Math.sin(phase) * Math.exp(-t / 0.018) * Math.min(1, t / 0.002);
+  }
+}
+
+/** Soft drops drumming, WATER.patter.rate a second, low (300–800 Hz) and rolled off above 1.4 kHz. */
+export function patterBuffer(len: number, sampleRate: number, seed: number): Float32Array<ArrayBuffer> {
+  const rand = mulberry32(seed);
+  const fade = Math.floor(sampleRate * 0.05);
+  const x = new Float32Array(len + fade + Math.floor(sampleRate * SETTLE));
+  for (let t = 0; ; ) {
+    t += -Math.log(1 - rand()) / WATER.patter.rate;
+    const at = Math.floor(t * sampleRate);
+    if (at >= x.length) break;
+    addDrop(x, at, sampleRate, 300 + 500 * rand(), 0.3 + 0.7 * rand());
+  }
+  filter(x, sampleRate, 'lowpass', 1400);
+  return loopable(x, len, sampleRate);
+}
+
+/** When the drops after a spray fall, in seconds: `count` of them within `seconds`, thinning out. */
+export function dripTimes(count: number, seconds: number, rand: () => number): number[] {
+  const times: number[] = [];
+  for (let i = 0; i < count; i++) {
+    // Evenly spread on a square-root clock, so they come quick at first and then slow down, jittered.
+    const u = (i + 0.3 + 0.4 * rand()) / count;
+    times.push(seconds * u * u);
+  }
+  return times;
+}
+
+function bufferOf(ctx: BaseAudioContext, channels: Float32Array<ArrayBuffer>[]): AudioBuffer {
+  const buf = ctx.createBuffer(channels.length, channels[0].length, ctx.sampleRate);
+  channels.forEach((c, i) => buf.copyToChannel(c, i));
+  return buf;
+}
+
+function looping(ctx: BaseAudioContext, buffer: AudioBuffer): AudioBufferSourceNode {
   const src = ctx.createBufferSource();
-  src.buffer = pinkNoise(ctx, 3);
+  src.buffer = buffer;
   src.loop = true;
+  return src;
+}
 
-  const hissLow = biquad(ctx, 'lowpass', 6500, 0.5);
-  const hissGain = ctx.createGain();
-  hissGain.gain.value = 0.55;
-  src.connect(biquad(ctx, 'highpass', 900, 0.7)).connect(biquad(ctx, 'peaking', 3200, 0.9, 3)).connect(hissLow).connect(hissGain);
+function gain(ctx: BaseAudioContext, value: number): GainNode {
+  const g = ctx.createGain();
+  g.gain.value = value;
+  return g;
+}
 
-  // Water hitting the wall: a band of noise whose level wobbles at two unrelated rates, so it splashes rather than drones.
-  const bodyGain = ctx.createGain();
-  bodyGain.gain.value = 0.5;
-  src.connect(biquad(ctx, 'bandpass', 520, 0.8)).connect(bodyGain);
-  const lfos = [
-    [5.3, 0.18],
-    [8.9, 0.12],
-  ].map(([freq, depth]) => {
+/**
+ * The water's sound graph: the wash (and the patter) and the crackle under one swell-and-fade gain, then the drops,
+ * then a dip for chimes and the M switch. Built on any audio context, so it can be rendered offline to check its peaks.
+ */
+export function buildWater(ctx: BaseAudioContext, kind: WaterKind, out: AudioNode) {
+  const len = (s: number) => Math.floor(ctx.sampleRate * s);
+  // Mostly the same noise in both ears, a little apart for width.
+  const left = washBuffer(len(4), ctx.sampleRate, 11);
+  const other = washBuffer(len(4), ctx.sampleRate, 12);
+  const right = left.map((v, i) => 0.75 * v + 0.25 * other[i]);
+  const wash = looping(ctx, bufferOf(ctx, [left, right]));
+  const dull = ctx.createBiquadFilter();
+  dull.type = 'lowpass';
+  dull.frequency.value = WATER.near;
+  dull.Q.value = -3; // dB: no resonant bump
+  const surge = gain(ctx, 1);
+  wash.connect(dull).connect(surge);
+  const lfos = WATER.surge.map(([freq, depth]) => {
     const osc = ctx.createOscillator();
     osc.frequency.value = freq;
-    const amount = ctx.createGain();
-    amount.gain.value = depth;
-    osc.connect(amount).connect(bodyGain.gain);
+    osc.connect(gain(ctx, depth)).connect(surge.gain);
     return osc;
   });
+  const stream = gain(ctx, 0);
+  surge.connect(stream);
 
-  const master = ctx.createGain();
-  master.gain.value = 0;
-  hissGain.connect(master);
-  bodyGain.connect(master);
-  master.connect(ctx.destination);
+  const sources = [wash];
+  if (kind === 'patter') {
+    const patter = looping(ctx, bufferOf(ctx, [patterBuffer(len(3), ctx.sampleRate, 21)]));
+    patter.connect(gain(ctx, WATER.patter.gain / WATER.wash)).connect(stream);
+    sources.push(patter);
+  }
+  const crackle = looping(ctx, bufferOf(ctx, [crackleBuffer(len(2.5), ctx.sampleRate, 31)]));
+  const grit = gain(ctx, 0);
+  crackle.connect(grit).connect(stream);
+  sources.push(crackle);
+
+  const drops = gain(ctx, 1);
+  const duck = gain(ctx, 1);
+  const mute = gain(ctx, 1);
+  stream.connect(duck);
+  drops.connect(duck);
+  duck.connect(mute).connect(out);
 
   return {
-    master,
-    hissLow,
+    stream,
+    dull,
+    grit,
+    drops,
+    duck,
+    mute,
     start(when = 0): void {
-      src.start(when);
-      for (const o of lfos) o.start(when);
+      sources.forEach((s) => s.start(when));
+      lfos.forEach((o) => o.start(when));
     },
   };
 }
 
 /**
- * The pressure washer's sound, synthesized: no recordings. It starts on the first click or key
- * (browsers only allow sound after a gesture), swells in 60 ms when the spray starts and fades in
- * 180 ms when it stops. Farther hits sound duller and quieter.
+ * The pressure washer's sound. It starts on the first click or key (browsers only allow sound after a gesture).
+ * Farther hits sound duller and quieter.
  */
 export class WaterSound {
-  private ctx: AudioContext | null = null;
-  private graph: ReturnType<typeof buildSprayGraph> | null = null;
+  private ctx: BaseAudioContext | null = null;
+  private graph: ReturnType<typeof buildWater> | null = null;
   private target = -1;
-  private cutoff = -1;
+  private top = -1;
+  private dirt = -1;
+  private wasOn = false;
+  private sprayed = 0;
+  private clock = -1;
+  private rand = mulberry32(41);
+  muted = false;
+
+  constructor(readonly kind: WaterKind = 'low') {}
 
   /** Call from a user gesture: creates the audio context the first time, resumes it after that. */
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx instanceof AudioContext && this.ctx.state === 'suspended') void this.ctx.resume();
       return;
     }
-    this.ctx = new AudioContext();
-    this.graph = buildSprayGraph(this.ctx);
+    this.attach(new AudioContext());
+  }
+
+  /** Builds the sound on `ctx` (an offline context for checks) and starts it. */
+  attach(ctx: BaseAudioContext): void {
+    this.ctx = ctx;
+    this.graph = buildWater(ctx, this.kind, ctx.destination);
     this.graph.start();
   }
 
-  /** `distance`: meters from the camera to where the water lands. */
-  update(s: { on: boolean; distance: number }): void {
+  /**
+   * `distance`: meters from the camera to where the water lands; `narrow`: the 0° jet, which sounds a little higher;
+   * `landing`: the water hits the diorama (only a spray that landed leaves drops).
+   */
+  update(s: { on: boolean; distance: number; narrow?: boolean; landing?: boolean }): void {
     if (!this.ctx || !this.graph) return;
     const t = this.ctx.currentTime;
-    const far = Math.min(1, Math.max(0, (s.distance - 2.5) / 4.5));
-    const target = s.on ? MAX_GAIN * (1 - 0.4 * far) : 0;
-    if (Math.abs(target - this.target) > 0.005) {
-      // setTargetAtTime reaches ~95% after three time constants: 60 ms up, 180 ms down.
-      this.graph.master.gain.setTargetAtTime(target, t, s.on ? 0.02 : 0.06);
+    const dt = this.clock < 0 ? 0 : Math.min(0.1, t - this.clock);
+    this.clock = t;
+    const far = clamp01((s.distance - 2.5) / 4.5);
+    const target = s.on ? WATER.wash * (1 - 0.45 * far) : 0;
+    if (Math.abs(target - this.target) > 0.002) {
+      this.graph.stream.gain.setTargetAtTime(target, t, s.on ? WATER.attack : WATER.release);
       this.target = target;
     }
-    const cutoff = 6500 - 3000 * far;
-    if (Math.abs(cutoff - this.cutoff) > 50) {
-      this.graph.hissLow.frequency.setTargetAtTime(cutoff, t, 0.05);
-      this.cutoff = cutoff;
+    const top = (WATER.near + (WATER.far - WATER.near) * far) * (s.narrow ? WATER.jet : 1);
+    if (Math.abs(top - this.top) > 20) {
+      this.graph.dull.frequency.setTargetAtTime(top, t, 0.08);
+      this.top = top;
+    }
+    if (s.on && s.landing) this.sprayed += dt;
+    if (this.wasOn && !s.on) {
+      if (this.sprayed >= WATER.drips.after) this.drops(t + WATER.drips.delay);
+      this.sprayed = 0;
+    }
+    if (!s.on) this.setDirt(0);
+    this.wasOn = s.on;
+  }
+
+  /** How much dirt shows where the spot cuts in, 0–1: the crackle follows it. */
+  setDirt(level: number): void {
+    if (!this.ctx || !this.graph) return;
+    // A reading that comes back after the spray stopped is stale.
+    const d = this.wasOn ? clamp01(level) : 0;
+    if (Math.abs(d - this.dirt) < 0.02) return;
+    this.graph.grit.gain.setTargetAtTime((WATER.grit / WATER.wash) * d, this.ctx.currentTime, WATER.gritFollow);
+    this.dirt = d;
+  }
+
+  /** M: the water on or off (chimes keep playing). Returns whether it is now muted. */
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    if (this.ctx && this.graph) this.graph.mute.gain.setTargetAtTime(this.muted ? 0 : 1, this.ctx.currentTime, 0.05);
+    return this.muted;
+  }
+
+  /** Dips the water at `when` (audio time) for about half a second, so a chime rings out over it. */
+  duck(when: number): void {
+    if (!this.graph) return;
+    const g = this.graph.duck.gain;
+    g.setTargetAtTime(WATER.duck, when, 0.006);
+    g.setTargetAtTime(1, when + 0.35, 0.2);
+  }
+
+  /** The drops after a spray, from `when` (audio time). */
+  drops(when: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.graph) return;
+    for (const dt of dripTimes(WATER.drips.count, WATER.drips.seconds, this.rand)) {
+      const t0 = when + dt;
+      const f = 700 + 800 * this.rand();
+      const osc = ctx.createOscillator();
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.setTargetAtTime(f * 1.5, t0, 0.012);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0, t0);
+      env.gain.linearRampToValueAtTime(WATER.drips.gain * (0.5 + 0.5 * this.rand()), t0 + 0.002);
+      env.gain.setTargetAtTime(0, t0 + 0.002, 0.018);
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = this.rand() - 0.5;
+      osc.connect(env).connect(pan).connect(this.graph.drops);
+      osc.start(t0);
+      osc.stop(t0 + 0.15);
     }
   }
 
+  /** The audio context, once a gesture has unlocked the sound. */
+  get context(): BaseAudioContext | null {
+    return this.ctx;
+  }
+
   /** For dev checks. */
-  get state(): { context: string; target: number } {
-    return { context: this.ctx ? this.ctx.state : 'none', target: Math.max(0, this.target) };
+  get state(): { context: string; kind: WaterKind; target: number; dirt: number; muted: boolean } {
+    const context = this.ctx ? (this.ctx instanceof AudioContext ? this.ctx.state : 'offline') : 'none';
+    return { context, kind: this.kind, target: Math.max(0, this.target), dirt: Math.max(0, this.dirt), muted: this.muted };
   }
 }
 
 /**
+ * A clean part's chime: a small bell (partials: ratio to the note, level, seconds to fade to 1/e), on the pentatonic
+ * scale from C5, one step higher for every part finished, so a level plays a little tune. Partials above `top` Hz are
+ * left out, so the high notes stay sweet.
+ */
+export const CHIME = {
+  root: 523.25,
+  scale: [0, 2, 4, 7, 9],
+  partials: [
+    [1, 1, 0.9],
+    [2, 0.38, 0.55],
+    [3, 0.16, 0.35],
+    [4.16, 0.08, 0.25],
+    [5.43, 0.04, 0.18],
+  ] as [number, number, number][],
+  // Two chimes in a row peaked at −5.8 dBFS with 0.24.
+  gain: 0.22,
+  top: 9000,
+  /** Seconds between chimes when parts finish together. */
+  gap: 0.22,
+};
+
+/**
+ * The end of the level: a warm C major chord on the chimes' bells (semitones from C5), rolled upward, with softer
+ * partials and long tails, over a low C that swells in.
+ */
+export const CHORD = {
+  notes: [0, 4, 7, 12],
+  roll: 0.07,
+  gain: 0.08,
+  partials: [
+    [1, 1, 1.8],
+    [2, 0.25, 1.0],
+    [3, 0.08, 0.6],
+  ] as [number, number, number][],
+  low: { gain: 0.06, attack: 0.25, fade: 1.6 },
+};
+
+/** The note of the `order`-th part finished, in Hz. */
+export function chimeFrequency(order: number): number {
+  const steps = CHIME.scale.length;
+  const semis = CHIME.scale[order % steps] + 12 * Math.floor(order / steps);
+  return CHIME.root * Math.pow(2, semis / 12);
+}
+
+/** A bell: its partials, each rising in 4 ms and fading to 1/e in its own time, from `t0`. */
+function bell(ctx: BaseAudioContext, out: AudioNode, f: number, t0: number, level: number, partials: [number, number, number][]): void {
+  for (const [ratio, g, fade] of partials) {
+    if (f * ratio > CHIME.top) continue;
+    const osc = ctx.createOscillator();
+    osc.frequency.value = f * ratio;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t0);
+    env.gain.linearRampToValueAtTime(g * level, t0 + 0.004);
+    env.gain.setTargetAtTime(0, t0 + 0.004, fade);
+    osc.connect(env).connect(out);
+    osc.start(t0);
+    osc.stop(t0 + 0.004 + fade * 7);
+  }
+}
+
+/**
+ * Plays the chimes and the final chord, synthesized: no recordings. Silent until the sound has been unlocked by a
+ * gesture. `onPlay` hears when each one sounds (audio time), so the water can make room for it.
+ */
+export class ChimeBank {
+  private out: GainNode | null = null;
+
+  constructor(
+    private readonly context: () => BaseAudioContext | null,
+    private readonly onPlay?: (when: number) => void,
+  ) {}
+
+  private output(ctx: BaseAudioContext): GainNode {
+    if (!this.out) {
+      this.out = ctx.createGain();
+      this.out.connect(ctx.destination);
+    }
+    return this.out;
+  }
+
+  /** The chime of the `order`-th part finished, `delay` seconds from now. */
+  play(order: number, delay = 0): void {
+    const ctx = this.context();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + 0.01 + delay;
+    this.onPlay?.(t0);
+    // Higher notes a little softer, so the tune doesn't turn shrill as it climbs.
+    bell(ctx, this.output(ctx), chimeFrequency(order), t0, CHIME.gain / (1 + 0.05 * order), CHIME.partials);
+  }
+
+  /** The final chord, `delay` seconds from now. */
+  chord(delay = 0): void {
+    const ctx = this.context();
+    if (!ctx) return;
+    const out = this.output(ctx);
+    const t0 = ctx.currentTime + 0.01 + delay;
+    this.onPlay?.(t0);
+    CHORD.notes.forEach((semis, i) => bell(ctx, out, CHIME.root * Math.pow(2, semis / 12), t0 + i * CHORD.roll, CHORD.gain, CHORD.partials));
+    const low = ctx.createOscillator();
+    low.frequency.value = CHIME.root / 2;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t0);
+    env.gain.linearRampToValueAtTime(CHORD.low.gain, t0 + CHORD.low.attack);
+    env.gain.setTargetAtTime(0, t0 + CHORD.low.attack, CHORD.low.fade);
+    low.connect(env).connect(out);
+    low.start(t0);
+    low.stop(t0 + CHORD.low.attack + CHORD.low.fade * 7);
+  }
+}
+
+/**
+ * Renders the sound offline and measures its peaks in dBFS: the water up close with the crackle at full, the same
+ * with two chimes over it, a spray's drops, and the final chord. Browser only (dev checks).
+ */
+export async function offlinePeaks(kind: WaterKind): Promise<Record<string, number>> {
+  const db = (x: number) => Math.round(200 * Math.log10(Math.max(x, 1e-9))) / 10;
+  const render = async (seconds: number, play: (sound: WaterSound, chimes: ChimeBank) => void) => {
+    const ctx = new OfflineAudioContext(2, Math.floor(48000 * seconds), 48000);
+    const sound = new WaterSound(kind);
+    sound.attach(ctx);
+    const chimes = new ChimeBank(() => ctx, (at) => sound.duck(at));
+    play(sound, chimes);
+    const buf = await ctx.startRendering();
+    return db(Math.max(peak(buf.getChannelData(0)), peak(buf.getChannelData(1))));
+  };
+  return {
+    water: await render(4, (s) => {
+      s.update({ on: true, distance: 1, landing: true });
+      s.setDirt(1);
+    }),
+    waterWithChimes: await render(4, (s, c) => {
+      s.update({ on: true, distance: 1, landing: true });
+      s.setDirt(1);
+      c.play(0, 1.5);
+      c.play(1, 1.5 + CHIME.gap);
+    }),
+    drops: await render(5, (s) => s.drops(0.2)),
+    chord: await render(5, (_, c) => c.chord(0.2)),
+  };
+}
+
+/**
  * Fades the spray out the moment the window loses focus or the tab is hidden. The frame loop that normally
- * stops the sound doesn't run in a background tab, so without this the hiss would go on there.
+ * stops the sound doesn't run in a background tab, so without this the water would go on there.
  */
 export function muteWhenAway(
   sound: { update(s: { on: boolean; distance: number }): void },

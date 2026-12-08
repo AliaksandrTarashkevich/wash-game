@@ -35,129 +35,21 @@ export function backdropTexture(): THREE.Texture {
   return colorTexture(c);
 }
 
-/** The painting hidden under the grime: a smiling sun over green hills. */
-export function muralTexture(): THREE.Texture {
-  const W = 1024;
-  const H = 560;
-  const { c, ctx } = makeCanvas(W, H);
-  const rnd = mulberry32(7);
+const loader = new THREE.TextureLoader();
 
-  const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#79bfee');
-  sky.addColorStop(0.6, '#b6dff6');
-  sky.addColorStop(1, '#d9effa');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, W, H);
-
-  const cloud = (x: number, y: number, s: number) => {
-    ctx.fillStyle = '#ffffff';
-    const puffs: Array<[number, number, number]> = [[0, 0, 1], [0.9, -0.3, 0.85], [1.75, 0, 0.9], [0.85, 0.25, 0.75]];
-    for (const [dx, dy, r] of puffs) {
-      ctx.beginPath();
-      ctx.arc(x + dx * s, y + dy * s, r * s, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  };
-  cloud(110, 165, 34);
-  cloud(790, 130, 30);
-  cloud(905, 270, 22);
-
-  const sx = W * 0.5;
-  const sy = H * 0.38;
-  const R = 92;
-  ctx.fillStyle = '#ffc534';
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    const len = i % 2 ? 58 : 96;
-    const w = 0.085;
-    ctx.beginPath();
-    ctx.moveTo(sx + Math.cos(a - w) * (R + 10), sy + Math.sin(a - w) * (R + 10));
-    ctx.lineTo(sx + Math.cos(a) * (R + len), sy + Math.sin(a) * (R + len));
-    ctx.lineTo(sx + Math.cos(a + w) * (R + 10), sy + Math.sin(a + w) * (R + 10));
-    ctx.closePath();
-    ctx.fill();
+/**
+ * One of the game's image files from public/textures/. Color art is sRGB; tiles repeat.
+ * The texture is returned at once and fills in when the file arrives.
+ */
+export function loadTexture(name: string, opts: { tile?: boolean; color?: boolean } = {}): THREE.Texture {
+  const t = loader.load(`${import.meta.env.BASE_URL}textures/${name}`);
+  t.colorSpace = opts.color === false ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  if (opts.tile) {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
   }
-  const disc = ctx.createRadialGradient(sx - 22, sy - 26, 8, sx, sy, R);
-  disc.addColorStop(0, '#ffe98a');
-  disc.addColorStop(1, '#ffc22a');
-  ctx.fillStyle = disc;
-  ctx.beginPath();
-  ctx.arc(sx, sy, R, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#ee9d1e';
-  ctx.lineWidth = 5;
-  ctx.stroke();
-
-  ctx.strokeStyle = '#6e4319';
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(sx - 32, sy - 6, 14, Math.PI * 1.1, Math.PI * 1.9);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(sx + 32, sy - 6, 14, Math.PI * 1.1, Math.PI * 1.9);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(sx, sy + 12, 34, Math.PI * 0.15, Math.PI * 0.85);
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255, 118, 104, 0.55)';
-  for (const dx of [-56, 56]) {
-    ctx.beginPath();
-    ctx.arc(sx + dx, sy + 22, 15, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const hill = (color: string, y0: number, amp: number, phase: number) => {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(0, H);
-    for (let x = 0; x <= W; x += 8) ctx.lineTo(x, y0 - amp * Math.sin((x / W) * Math.PI * 1.6 + phase));
-    ctx.lineTo(W, H);
-    ctx.closePath();
-    ctx.fill();
-  };
-  hill('#a2d466', H * 0.7, 46, 0.3);
-  hill('#7cc04a', H * 0.79, 38, 2.2);
-  hill('#5ea53a', H * 0.89, 26, 4.0);
-
-  // Brush grain: thousands of short translucent strokes.
-  for (let i = 0; i < 9000; i++) {
-    const x = rnd() * W;
-    const y = rnd() * H;
-    const l = 4 + rnd() * 14;
-    const a = (rnd() - 0.5) * 0.6;
-    ctx.strokeStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.045)';
-    ctx.lineWidth = 1 + rnd() * 2;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
-    ctx.stroke();
-  }
-  return colorTexture(c);
-}
-
-/** Moss mask for the wall's front face: thick along the top and the base, patches elsewhere. */
-export function mossMaskTexture(): THREE.Texture {
-  const W = 1024;
-  const H = 512;
-  const { c, ctx } = makeCanvas(W, H);
-  const rnd = mulberry32(23);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, W, H);
-  const blob = (x: number, y: number, r: number, a: number) => {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, `rgba(255,255,255,${a})`);
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  };
-  for (let i = 0; i < 160; i++) blob(rnd() * W, rnd() * H * 0.16, 20 + rnd() * 50, 0.5 + rnd() * 0.5);
-  for (let i = 0; i < 40; i++) blob(rnd() * W, H * (0.16 + rnd() * 0.25), 8 + rnd() * 26, 0.25 + rnd() * 0.35);
-  for (let i = 0; i < 120; i++) blob(rnd() * W, H * (0.84 + rnd() * 0.16), 18 + rnd() * 45, 0.5 + rnd() * 0.5);
-  for (let i = 0; i < 25; i++) blob(rnd() * W * 0.22, rnd() * H, 12 + rnd() * 30, 0.3 + rnd() * 0.35);
-  return dataTexture(c);
+  return t;
 }
 
 /** Wet patch on the turntable top: white = wet. UVs follow THREE.CircleGeometry. */
