@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Nozzle } from '../spray/nozzles';
 
 const SEG = 128;
 
@@ -31,6 +32,7 @@ uniform float uHead;
 uniform float uTail;
 uniform float uTime;
 uniform float uOpen;
+uniform float uBright;
 varying float vT;
 varying float vSide;
 void main() {
@@ -43,7 +45,7 @@ void main() {
   float open = mix(1.0, 1.0 - smoothstep(0.45, 1.0, vT), uOpen);
   float a = clamp(core * 0.6 + line * 0.4, 0.0, 1.0) * ends * open;
   vec3 col = mix(vec3(0.72, 0.86, 1.0), vec3(1.0), line) * streak * (1.0 + 0.6 * line);
-  gl_FragColor = vec4(col * 1.6, a);
+  gl_FragColor = vec4(col * 1.6 * uBright, a);
 }
 `;
 
@@ -91,6 +93,7 @@ export class Stream {
         uTail: { value: 0 },
         uTime: { value: 0 },
         uOpen: { value: 0 },
+        uBright: { value: 1 },
       },
       transparent: true,
       depthWrite: false,
@@ -99,6 +102,14 @@ export class Stream {
     this.mesh = new THREE.Mesh(geo, this.mat);
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
+  }
+
+  /** The nozzle shapes the stream: the 0° jet is a thin, bright line; the fan a wider ribbon. */
+  setNozzle(n: Nozzle): void {
+    const u = this.mat.uniforms;
+    u.uW0.value = n.width[0];
+    u.uW1.value = n.width[1];
+    u.uBright.value = n.stretch > 1 ? 1 : 1.25;
   }
 
   /** `open`: the stream hits nothing and fades out toward its far end. */

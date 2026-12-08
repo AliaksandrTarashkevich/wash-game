@@ -24,6 +24,7 @@ import { patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/materia
 import { atlasUv } from './dirt/atlas';
 import { FRAME, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
+import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
@@ -234,7 +235,11 @@ canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
 const sound = new WaterSound();
 muteWhenAway(sound, window, document);
-window.addEventListener('pointerdown', () => sound.unlock());
+window.addEventListener('pointerdown', (e) => {
+  sound.unlock();
+  // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
+  if (e.button === 0 && e.target instanceof Element && e.target.closest('.ui')) input.uiPress();
+});
 window.addEventListener('keydown', () => sound.unlock());
 // Tap timing uses the events' own timestamps. With another mouse button held, a left press or release arrives
 // as a move (or as the other button's pointerup), so the hold follows e.buttons.
@@ -260,6 +265,19 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') input.keyUp();
 });
 
+/** The nozzle in use; the stream and the bar follow it. */
+let tool: Nozzle = NOZZLES.fan25;
+function pickNozzle(n: Nozzle): void {
+  tool = n;
+  hud.setNozzle(n.id);
+  stream.setNozzle(n);
+}
+hud.onNozzle = pickNozzle;
+window.addEventListener('keydown', (e) => {
+  const n = nozzleForKey(e.key);
+  if (n && !e.repeat) pickNozzle(n);
+});
+
 const raycaster = new THREE.Raycaster();
 const toTable = new THREE.Matrix4();
 const tracker = new StrokeTracker();
@@ -277,6 +295,7 @@ function aimNow(): Hit {
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
 const stream = new Stream();
+pickNozzle(tool);
 scene.add(stream.mesh);
 const splash = new Splash(softDotTexture());
 scene.add(splash.group);
@@ -307,13 +326,13 @@ function spray(dt: number): SprayStamp | null {
     hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
   }
   stream.update(dt, nozzle, target, on, open);
-  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target) });
+  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.stretch === 1 });
   const landing = stream.connected && !open;
   splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming) } : null);
   if (landing && hit.kind === 'wash') {
     // The way the water flies, in turntable space: from the nozzle to where it lands.
     flight.copy(nozzle).applyMatrix4(toTable).negate().add(hit.point).normalize();
-    return tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, dt);
+    return tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, dt, tool);
   }
   tracker.reset();
   return null;
@@ -428,6 +447,9 @@ if (import.meta.env.DEV) {
       frames,
       setSpray(on: boolean): void {
         scripted = on;
+      },
+      setNozzle(id: Nozzle['id']): void {
+        pickNozzle(NOZZLES[id]);
       },
       /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
       step(n = 1, dt = 1 / 60): void {

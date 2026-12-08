@@ -36,7 +36,7 @@ export class StrokeTracker {
     this.last = b.clone();
     this.lastFrame = landing.frame;
     const dose = (SPRAY.rate * dt) / (1 + len / nozzle.radius);
-    return { a, b, dir: landing.dir.clone(), frame: landing.frame, dose, radius: nozzle.radius, power: nozzle.power, wet: true };
+    return { a, b, dir: landing.dir.clone(), frame: landing.frame, dose, radius: nozzle.radius, stretch: nozzle.stretch, power: nozzle.power, wet: true };
   }
 
   reset(): void {

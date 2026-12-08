@@ -19,8 +19,9 @@ export interface SprayStamp {
   /** The frame the spot is on. */
   frame: number;
   dose: number;
-  /** The nozzle's spot radius in meters, and how much harder than the fan it hits. */
+  /** The nozzle's spot: radius in meters, `stretch` times wider across the stream; and how much harder than the fan it hits. */
   radius: number;
+  stretch: number;
   power: number;
   wet: boolean;
 }
@@ -102,6 +103,14 @@ export const SETTLE = WET.dryTime + RUNOFF.max / RUNOFF.drain + 1;
 
 const OFF = new THREE.Vector3(100, 100, 100);
 const DOWN = new THREE.Vector3(0, -1, 0);
+const UP = new THREE.Vector3(0, 1, 0);
+const X = new THREE.Vector3(1, 0, 0);
+
+/** Level and square to the stream: the direction a fan nozzle spreads its spot along. */
+function acrossStream(dir: THREE.Vector3): THREE.Vector3 {
+  const a = new THREE.Vector3().crossVectors(dir, UP);
+  return a.lengthSq() < 1e-6 ? X.clone() : a.normalize();
+}
 
 /** The spray pass's inputs for one frame. Shared with the CPU twin of the pass that the tests run. */
 export function sprayInputs(dt: number, stamp: SprayStamp | null) {
@@ -112,6 +121,8 @@ export function sprayInputs(dt: number, stamp: SprayStamp | null) {
     dir: stamp ? stamp.dir : DOWN,
     dose: stamp ? stamp.dose : 0,
     radius: stamp ? stamp.radius : 1,
+    stretch: stamp ? stamp.stretch : 1,
+    across: acrossStream(stamp ? stamp.dir : DOWN),
     power: stamp ? stamp.power : 0,
     wetOn: stamp?.wet ? 1 : 0,
     dry: dt / WET.dryTime,
@@ -146,6 +157,8 @@ uniform vec3 uDir;
 uniform float uRadius;
 uniform float uDose;
 uniform float uPower;
+uniform vec3 uAcross;
+uniform float uStretch;
 const vec3 W_GIVE = ${vec3(GIVE)};
 const vec3 W_RINSE = ${vec3(RINSE)};
 uniform float uWetRadius;
@@ -160,10 +173,15 @@ uniform float uWetMax;
 ${glsl}
 ${TEXEL_GLSL}
 ${NOISE_GLSL}
-float segDist(vec3 p, vec3 a, vec3 b) {
+// From p to the swept segment: d is the offset, round; spot is the same distance with the part across the stream
+// shrunk by the nozzle's stretch, so a fan's spot reaches stretch times farther sideways.
+void segOffset(vec3 p, vec3 a, vec3 b, out float d, out float spot) {
   vec3 ab = b - a;
   float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
-  return length(p - a - ab * t);
+  vec3 o = p - a - ab * t;
+  float side = dot(o, uAcross);
+  d = length(o);
+  spot = sqrt(max(d * d - side * side * (1.0 - 1.0 / (uStretch * uStretch)), 0.0));
 }
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
@@ -174,8 +192,10 @@ void main() {
   int pi = w_blockPatch(t);
   vec4 S = uPS[pi];
   float cosIn = dot(nrm.xyz, -uDir);
-  float d = segDist(P, uA, uB);
-  float k = (1.0 - smoothstep(0.2, 1.0, d / uRadius)) * smoothstep(0.0, 0.35, cosIn);
+  float d;
+  float spot;
+  segOffset(P, uA, uB, d, spot);
+  float k = (1.0 - smoothstep(0.2, 1.0, spot / uRadius)) * smoothstep(0.0, 0.35, cosIn);
   m.rgb = max(m.rgb - uDose * uPower * k * W_GIVE, 0.0);
   // Water arriving from the texel above (side faces only), along a few lanes.
   vec2 up = (vec2(t) + 0.5 + vec2(0.0, uDrip / S.z)) / W_ATLAS;
@@ -299,6 +319,8 @@ export class DirtMask {
         uRadius: { value: 1 },
         uDose: { value: 0 },
         uPower: { value: 0 },
+        uAcross: { value: new THREE.Vector3(1, 0, 0) },
+        uStretch: { value: 1 },
         uWetRadius: { value: WET.radius },
         uWetOn: { value: 0 },
         uDry: { value: 0 },
@@ -352,7 +374,7 @@ export class DirtMask {
   reset(): void {
     this.draw(this.initMat, this.targets[this.current]);
     this.wetLeft = 0;
-    this.update(0, { a: OFF.clone(), b: OFF.clone(), dir: DOWN.clone(), frame: 0, dose: 0, radius: 1, power: 0, wet: false });
+    this.update(0, { a: OFF.clone(), b: OFF.clone(), dir: DOWN.clone(), frame: 0, dose: 0, radius: 1, stretch: 1, power: 0, wet: false });
   }
 
   /** One frame: spraying (if there is a stamp), running water and drying. */
@@ -371,6 +393,8 @@ export class DirtMask {
     u.uDose.value = s.dose;
     u.uRadius.value = s.radius;
     u.uPower.value = s.power;
+    u.uAcross.value.copy(s.across);
+    u.uStretch.value = s.stretch;
     u.uWetOn.value = s.wetOn;
     u.uDry.value = s.dry;
     u.uDrip.value = s.drip;

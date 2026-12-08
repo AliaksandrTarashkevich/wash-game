@@ -28,6 +28,23 @@
   }
   .reticle.on { opacity: 1; }
   .reticle.on.spraying { width: 12px; height: 12px; margin: -6px 0 0 -6px; opacity: 0.7; }
+  .nozzles {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 8px; padding: 8px;
+    border-radius: 24px; background: rgba(255, 248, 238, 0.92); box-shadow: 0 6px 18px rgba(120, 60, 30, 0.18);
+    user-select: none;
+  }
+  .nozzles button {
+    position: relative; width: 76px; height: 76px; padding: 6px 0 7px; border: 0; border-radius: 18px; cursor: pointer;
+    background: transparent; color: var(--ink); font: 700 13px var(--round); display: flex; flex-direction: column;
+    align-items: center; justify-content: space-between; transition: background 0.15s, transform 0.1s;
+  }
+  .nozzles button:hover { background: rgba(217, 236, 248, 0.55); }
+  .nozzles button:active { transform: scale(0.96); }
+  .nozzles button.on { background: #d9ecf8; }
+  .nozzles .icon { width: 48px; height: 48px; background-repeat: no-repeat; }
+  .nozzles kbd {
+    position: absolute; top: 5px; right: 7px; font: 600 10px var(--round); opacity: 0.5;
+  }
   #hint {
     position: fixed; left: 18px; bottom: 14px; font: 13px/1.4 var(--round); color: var(--ink);
     opacity: 0.7; user-select: none; pointer-events: none;
@@ -35,7 +52,7 @@
 </style>
 </head>
 <body>
-<div id="hint">click to spray, click again to stop · hold the click or Space to spray while held · two fingers: swipe to turn, pinch to zoom</div>
+<div id="hint">click to spray, click again to stop · hold the click or Space to spray while held · 1 / 2: nozzle · two fingers: swipe to turn, pinch to zoom</div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

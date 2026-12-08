@@ -140,13 +140,25 @@ function startMoss(h: number, up: number, below: number, corner: number, px: num
   return m;
 }
 
-/** Distance from a point of the face plane (z = 0) to a 3D segment. */
-function segDist(px: number, py: number, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+type V3 = { x: number; y: number; z: number };
+let offD = 0;
+let offSpot = 0;
+/**
+ * From a point of the face plane (z = 0) to a 3D segment, into offD (round) and offSpot (the part across the stream
+ * shrunk by the stretch). GLSL: segOffset.
+ */
+function segOffset(px: number, py: number, a: V3, b: V3, across: V3, stretch: number): void {
   const abx = b.x - a.x;
   const aby = b.y - a.y;
   const abz = b.z - a.z;
   const t = clamp01(((px - a.x) * abx + (py - a.y) * aby + -a.z * abz) / Math.max(abx * abx + aby * aby + abz * abz, 1e-10));
-  return Math.hypot(px - a.x - abx * t, py - a.y - aby * t, -a.z - abz * t);
+  const ox = px - a.x - abx * t;
+  const oy = py - a.y - aby * t;
+  const oz = -a.z - abz * t;
+  const side = ox * across.x + oy * across.y + oz * across.z;
+  const d2 = ox * ox + oy * oy + oz * oz;
+  offD = Math.sqrt(d2);
+  offSpot = Math.sqrt(Math.max(d2 - side * side * (1 - 1 / (stretch * stretch)), 0));
 }
 
 /**
@@ -241,7 +253,7 @@ export class CpuMask {
     const df = drip - d0;
     const { cols, rows, dirt, wet, nextDirt } = this;
     const hit = [0, 1, 2].map((l) => s.dose * s.power * GIVE[l]);
-    const reach = Math.max(wetRadius, s.radius);
+    const reach = Math.max(wetRadius, s.radius * s.stretch);
     for (let j = 0; j < rows; j++) {
       const y = this.y(j);
       const r0 = Math.min(rows - 1, j + d0) * cols;
@@ -249,8 +261,9 @@ export class CpuMask {
       const near = stamp !== null && Math.abs(y - (s.a.y + s.b.y) / 2) < Math.abs(s.a.y - s.b.y) / 2 + reach;
       for (let i = 0; i < cols; i++) {
         const k = j * cols + i;
-        const d = near ? segDist(this.xs[i], y, s.a, s.b) : 1e9;
-        const spot = (1 - smoothstep(0.2, 1, d / s.radius)) * face;
+        if (near) segOffset(this.xs[i], y, s.a, s.b, s.across, s.stretch);
+        const d = near ? offD : 1e9;
+        const spot = near ? (1 - smoothstep(0.2, 1, offSpot / s.radius)) * face : 0;
         const above = wet[r0 + i] * (1 - df) + wet[r1 + i] * df;
         const carried = above * s.dripKeep * this.lane[i];
         const running = Math.max(carried - 1, 0) * s.rinse;

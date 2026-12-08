@@ -11,8 +11,12 @@ export class SprayInput {
   private held = false;
   private downAt = 0;
   private space = false;
+  /** The left button went down on the UI: it isn't a spray press, wherever it moves before it comes up. */
+  private onUi = false;
 
   pointerDown(ms: number): void {
+    // A press on the game itself: a UI press whose release never reached us is over.
+    this.onUi = false;
     this.latchedAtDown = this.latched;
     this.held = true;
     this.downAt = ms;
@@ -30,8 +34,17 @@ export class SprayInput {
    */
   syncButtons(buttons: number, ms: number): void {
     const left = (buttons & 1) !== 0;
+    if (this.onUi) {
+      if (!left) this.onUi = false;
+      return;
+    }
     if (left && !this.held) this.pointerDown(ms);
     else if (!left) this.pointerUp(ms);
+  }
+
+  /** A press that began on the HUD (the nozzle bar): ignored until the button comes up. */
+  uiPress(): void {
+    this.onUi = true;
   }
 
   keyDown(): void {
@@ -45,6 +58,7 @@ export class SprayInput {
   /** The window lost focus or the pointer was taken away: stop everything. */
   cancel(): void {
     this.held = false;
+    this.onUi = false;
     this.space = false;
     this.latched = false;
   }

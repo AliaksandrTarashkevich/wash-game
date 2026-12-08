@@ -72,11 +72,11 @@
 **Interfaces:**
 - Produces: `WALL.rows = 17`, `WALL.pillarExtraRows = 2`, `export const COURSES: number[]` (18 course bounds in face meters, bottom 0, top `wallHeight()`), `export const MURAL = { px: 1280 / 1536 / 1000 /* m per px */, top: 11, bottom: 1017 }`, `export function frontBricks(): { x0: number; x1: number; row: number }[]`; `loadTexture(name): THREE.Texture` for the WebP art.
 
-- [ ] **Step 1:** `bricks.py`: rows from a vertical line detector (second difference, period ≈ 59.5 px, each bound refined ±7 px); per row, joints by dynamic programming over the horizontal line response with brick lengths 90–215 px (false peaks inside the balloon, sun rays and bicycle lose to the length prior). Output `{ W: 1536, H: 1024, bounds: number[18], rows: { joints: number[] }[17] }`.
-- [ ] **Step 2: Failing tests** `wall.test.ts`: bounds strictly increasing, `COURSES[0] === 0`, `COURSES[17] ≈ wallHeight()`; every front brick lies inside the face and is 0.07–0.19 m long; joints of neighbouring rows never coincide within 1 cm (bricks stay staggered).
-- [ ] **Step 3:** Implement; the back face and pillars use the same course bounds (pillar courses above the wall at the mean height). Mural in face space: x = px · MURAL.px, y = (1017 − py) · MURAL.px; the header row stays brick. Copy the art with `cwebp -q 88`.
-- [ ] **Step 4:** Camera reframed so the taller diorama fits (look target and distance); m1 tests pass with the new `FACE`.
-- [ ] **Step 5:** Browser: dirty wall at start, a sweep reveals the new mural with bricks lined up; save `m2/01-mural-wall.png`. Commit `A taller wall, laid brick by brick to match the new mural`.
+- [x] **Step 1:** `bricks.py`: rows from a vertical line detector (second difference, period ≈ 59.5 px, each bound refined ±7 px); per row, joints by dynamic programming over the horizontal line response with brick lengths 90–215 px (false peaks inside the balloon, sun rays and bicycle lose to the length prior). Output `{ W: 1536, H: 1024, bounds: number[18], rows: { joints: number[] }[17] }`.
+- [x] **Step 2: Failing tests** `wall.test.ts`: bounds strictly increasing, `COURSES[0] === 0`, `COURSES[17] ≈ wallHeight()`; every front brick lies inside the face and is 0.07–0.19 m long; joints of neighbouring rows never coincide within 1 cm (bricks stay staggered).
+- [x] **Step 3:** Implement; the back face and pillars use the same course bounds (pillar courses above the wall at the mean height). Mural in face space: x = px · MURAL.px, y = (1017 − py) · MURAL.px; the header row stays brick. Copy the art with `cwebp -q 88`.
+- [x] **Step 4:** Camera reframed so the taller diorama fits (look target and distance); m1 tests pass with the new `FACE`.
+- [x] **Step 5:** Browser: dirty wall at start, a sweep reveals the new mural with bricks lined up; save `m2/01-mural-wall.png`. Commit `A taller wall, laid brick by brick to match the new mural`.
 
 ### Task 2: Everything on the turntable can be washed
 
@@ -90,11 +90,11 @@
   - `Hit` gains `frame: number` (−1 for the table, the ground, nothing).
   - GLSL `ATLAS_GLSL`: `vec2 atlasUv(int frame, vec3 local, vec3 flatNormal)`, patch table as uniform arrays.
   - `patchDirtMaterial(mat, opts: { frame: number | 'byX'; uniforms: DirtUniforms })`.
-- [ ] **Step 1: Failing tests** (`atlas.test.ts`): patches don't overlap and are block-aligned; `layoutAtlas` fits all five frames; `atlasUv` of the centre of the wall's front lands inside the front patch; a point on the left pillar's front maps to the pillar's +z patch; **`excludes texels inside another solid`**: the CPU occluder rule marks a point on the left pillar's inner side at mid-height inside the wall as hidden and the same side above the wall as visible. `stamp.test.ts`: `breaks the stroke when the frame changes`; existing sweep and drip tests run on the 3D CPU twin.
-- [ ] **Step 2:** Surface atlas: per patch, an orthographic camera along the patch axis renders the frame's meshes into the patch rect (MRT: position + part, normal + patch), depth test keeps the outermost surface; texels inside an occluder box or facing down at the table become unused (part −1); three dilation passes fill the gutters.
-- [ ] **Step 3:** Spray pass on the atlas: per texel, distance from its position to the segment a–b, weighted by `smoothstep(0.0, 0.5, dot(n, −dir))`; wetness and runoff as m1, drips only on side patches and only from a texel above in the same patch.
-- [ ] **Step 4:** Surface shader: frame from a uniform (or from x for the wall group's meshes), flat normal from derivatives, patch from the dominant axis, atlas uv; bench and lamp meshes get their transforms baked so object space is frame space.
-- [ ] **Step 5:** `npm test` passes; browser: the back, pillars, caps, bench and lamp wash; save `m2/02-everything-washes.png`. Commit `Everything on the turntable can be washed: pillars, the back of the wall, the bench, the lamp`.
+- [x] **Step 1: Failing tests** (`atlas.test.ts`): patches don't overlap and are block-aligned; `layoutAtlas` fits all five frames; `atlasUv` of the centre of the wall's front lands inside the front patch; a point on the left pillar's front maps to the pillar's +z patch; **`excludes texels inside another solid`**: the CPU occluder rule marks a point on the left pillar's inner side at mid-height inside the wall as hidden and the same side above the wall as visible. `stamp.test.ts`: `breaks the stroke when the frame changes`; existing sweep and drip tests run on the 3D CPU twin.
+- [x] **Step 2:** Surface atlas: per patch, an orthographic camera along the patch axis renders the frame's meshes into the patch rect (MRT: position + part, normal + patch), depth test keeps the outermost surface; texels inside an occluder box or facing down at the table become unused (part −1); three dilation passes fill the gutters.
+- [x] **Step 3:** Spray pass on the atlas: per texel, distance from its position to the segment a–b, weighted by `smoothstep(0.0, 0.5, dot(n, −dir))`; wetness and runoff as m1, drips only on side patches and only from a texel above in the same patch.
+- [x] **Step 4:** Surface shader: frame from a uniform (or from x for the wall group's meshes), flat normal from derivatives, patch from the dominant axis, atlas uv; bench and lamp meshes get their transforms baked so object space is frame space.
+- [x] **Step 5:** `npm test` passes; browser: the back, pillars, caps, bench and lamp wash; save `m2/02-everything-washes.png`. Commit `Everything on the turntable can be washed: pillars, the back of the wall, the bench, the lamp`.
 
 ### Task 3: Three kinds of dirt
 
@@ -116,9 +116,11 @@
 
 **Interfaces:** Produces `export interface Nozzle { id: 'jet0' | 'fan25'; key: string; radius: number; stretch: number; power: number; width: [number, number] }`, `export const NOZZLES: Nozzle[]` (0° jet: radius 0.018 m, power 2.6, round; 25° fan: radius 0.045 m, stretch 1.5 (horizontal ellipse), power 1); `Hud.setNozzle(id)`; `SprayInput.pointerDown` ignores presses whose target is inside the HUD.
 
-- [ ] **Step 1: Failing tests:** 0° clears a 1 cm moss spot at least twice as fast as 25°; 25° clears more grime area per second than 0°; **`presses that start on the UI do not spray`**.
-- [ ] **Step 2:** Implement; keys 1 and 2, and clicks on the nozzle bar (bottom centre, icons from the sheet at 64 px); the stream is thinner and brighter for 0°; the spray loop's pitch rises for 0°.
-- [ ] **Step 3:** Browser check, save `m2/04-nozzles.png`. Commit `Two nozzles: a narrow 0° jet and the 25° fan`.
+*As built (2026-12-08):* `NOZZLES` is a record (`NOZZLES.jet0`, `NOZZLES.fan25`) with `label` and `icon` too, plus `NOZZLE_BAR: Nozzle[]` and `nozzleForKey(key)`. The fan stretches across the stream (`across = normalize(cross(dir, up))`, `SprayStamp.stretch`); the wet film stays round. A window `pointerdown` on any `.ui` element calls `SprayInput.uiPress()`; the press is ignored until the left button comes up, and a press on the game clears it. Icons are keyed off the sheet's green by `tools/icons.py` into 128 px cells and shown at 48 px; the bar is drawn into screenshots too.
+
+- [x] **Step 1: Failing tests:** 0° clears a 1 cm moss spot at least twice as fast as 25°; 25° clears more grime area per second than 0°; **`presses that start on the UI do not spray`**.
+- [x] **Step 2:** Implement; keys 1 and 2, and clicks on the nozzle bar (bottom centre, icons from the sheet at 64 px); the stream is thinner and brighter for 0°; the spray loop's pitch rises for 0°.
+- [x] **Step 3:** Browser check, save `m2/04-nozzles.png`. Commit `Two nozzles: a narrow 0° jet and the 25° fan`.
 
 ### Task 5: Every part chimes and sparkles
 

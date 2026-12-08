@@ -82,6 +82,7 @@ export function buildSprayGraph(ctx: BaseAudioContext) {
   master.connect(ctx.destination);
 
   return {
+    src,
     master,
     hissLow,
     start(when = 0): void {
@@ -101,6 +102,7 @@ export class WaterSound {
   private graph: ReturnType<typeof buildSprayGraph> | null = null;
   private target = -1;
   private cutoff = -1;
+  private rate = -1;
 
   /** Call from a user gesture: creates the audio context the first time, resumes it after that. */
   unlock(): void {
@@ -113,8 +115,8 @@ export class WaterSound {
     this.graph.start();
   }
 
-  /** `distance`: meters from the camera to where the water lands. */
-  update(s: { on: boolean; distance: number }): void {
+  /** `distance`: meters from the camera to where the water lands; `narrow`: the 0° jet, which sings higher. */
+  update(s: { on: boolean; distance: number; narrow?: boolean }): void {
     if (!this.ctx || !this.graph) return;
     const t = this.ctx.currentTime;
     const far = Math.min(1, Math.max(0, (s.distance - 2.5) / 4.5));
@@ -123,6 +125,11 @@ export class WaterSound {
       // setTargetAtTime reaches ~95% after three time constants: 60 ms up, 180 ms down.
       this.graph.master.gain.setTargetAtTime(target, t, s.on ? 0.02 : 0.06);
       this.target = target;
+    }
+    const rate = s.narrow ? 1.35 : 1;
+    if (rate !== this.rate) {
+      this.graph.src.playbackRate.setTargetAtTime(rate, t, 0.04);
+      this.rate = rate;
     }
     const cutoff = 6500 - 3000 * far;
     if (Math.abs(cutoff - this.cutoff) > 50) {
