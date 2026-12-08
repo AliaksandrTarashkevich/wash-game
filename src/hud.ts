@@ -31,7 +31,13 @@ function iconStyle(icon: number, s: number = ICONS.shown): string {
 const HINT_MS = 6000;
 
 /** The end card and the before/after handle, in CSS px, for drawInto. Keep in step with index.html. */
-const END = { w: 320, h: 188, bottom: 16, star: 52, starGap: 6, labelTop: 112 };
+const END = { w: 440, h: 188, bottom: 16, star: 52, starGap: 6, labelTop: 112 };
+/** The end card's buttons, left to right: label and color. Keep in step with index.html. */
+const END_BUTTONS = [
+  ['Wash again', '#d9ecf8'],
+  ['Save photo', '#f6e3cc'],
+  ['Put on shelf', '#dcefd2'],
+] as const;
 
 /** Points as the score card shows them. */
 const formatPoints = (p: number) => Math.round(p).toLocaleString('en-US');
@@ -50,6 +56,8 @@ export class Hud {
   /** The end card's buttons. */
   onAgain: (() => void) | null = null;
   onPhoto: (() => void) | null = null;
+  /** The end card's third button: the clean diorama goes back to the shelf. */
+  onShelf: (() => void) | null = null;
   private readonly card: HTMLDivElement;
   private readonly bar: HTMLDivElement;
   private readonly list: HTMLUListElement;
@@ -142,9 +150,10 @@ export class Hud {
     this.end.innerHTML = `
       <div class="stars"><span class="star"></span><span class="star"></span><span class="star"></span></div>
       <div class="pts"></div>
-      <div class="buttons"><button type="button" class="again">Wash again</button><button type="button" class="photo">Save photo</button></div>`;
+      <div class="buttons"><button type="button" class="again">Wash again</button><button type="button" class="photo">Save photo</button><button type="button" class="shelf">Put on shelf</button></div>`;
     (this.end.querySelector('.again') as HTMLButtonElement).addEventListener('click', () => this.onAgain?.());
     (this.end.querySelector('.photo') as HTMLButtonElement).addEventListener('click', () => this.onPhoto?.());
+    (this.end.querySelector('.shelf') as HTMLButtonElement).addEventListener('click', () => this.onShelf?.());
     this.icons.src = ICONS.url;
     document.body.append(this.card, this.list, this.score, this.bar, this.hint, this.compare, this.end, this.reticle);
   }
@@ -381,11 +390,12 @@ export class Hud {
     ctx.textBaseline = 'middle';
     ctx.font = `bold ${22 * s}px ${FONT}`;
     ctx.fillText(`${formatPoints(this.endCard.points)} points`, x + w / 2, y + 92 * s);
-    const bw = 136 * s;
+    const bw = 128 * s;
+    const gap = 10 * s;
     const bh = 44 * s;
     const by = y + h - 18 * s - bh;
-    [['Wash again', '#d9ecf8'], ['Save photo', '#f6e3cc']].forEach(([text, bg], i) => {
-      const bx = x + w / 2 + (i === 0 ? -bw - 6 * s : 6 * s);
+    END_BUTTONS.forEach(([text, bg], i) => {
+      const bx = x + w / 2 - (END_BUTTONS.length * bw + (END_BUTTONS.length - 1) * gap) / 2 + i * (bw + gap);
       ctx.fillStyle = bg;
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, 16 * s);

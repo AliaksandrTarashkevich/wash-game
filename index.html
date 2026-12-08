@@ -107,7 +107,7 @@
   .compare .before { right: 36px; }
   .compare .after { left: 36px; }
   .end {
-    position: fixed; left: 50%; bottom: 16px; width: 320px; height: 188px; box-sizing: border-box; margin-left: -160px;
+    position: fixed; left: 50%; bottom: 16px; width: 440px; height: 188px; box-sizing: border-box; margin-left: -220px;
     padding: 14px 18px 18px; display: none; flex-direction: column; align-items: center; justify-content: space-between;
     border-radius: 24px; background: rgba(255, 248, 238, 0.95); box-shadow: 0 6px 18px rgba(120, 60, 30, 0.18);
     color: var(--ink); font-family: var(--round); user-select: none;
@@ -117,12 +117,13 @@
   .end .star { width: 52px; height: 52px; background-repeat: no-repeat; }
   .end .star.got { animation: star-pop 0.4s ease-out backwards; }
   .end .pts { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .end .buttons { display: flex; gap: 12px; }
+  .end .buttons { display: flex; gap: 10px; }
   .end button {
-    width: 136px; height: 44px; border: 0; border-radius: 16px; cursor: pointer; color: var(--ink);
+    width: 128px; height: 44px; border: 0; border-radius: 16px; cursor: pointer; color: var(--ink);
     font: 700 15px var(--round); background: #f6e3cc; transition: transform 0.1s, filter 0.15s;
   }
   .end button.again { background: #d9ecf8; }
+  .end button.shelf { background: #dcefd2; }
   .end button:hover { filter: brightness(1.04); }
   .end button:active { transform: scale(0.96); }
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
