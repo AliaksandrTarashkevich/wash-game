@@ -399,7 +399,7 @@ function spray(dt: number): SprayStamp | null {
   const open = hit.kind === 'none';
   target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
   if (!open) hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
-  stream.update(dt, nozzle, target, on, open);
+  stream.update(dt, nozzle, target, on, open, hit.sheet);
   const landing = stream.connected && !open;
   sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
   // Only the part of the strip that meets something splashes.
