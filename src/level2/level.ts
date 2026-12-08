@@ -1,0 +1,116 @@
+import * as THREE from 'three';
+import { geometryArea, maskSide, orbitEyes, uvCover, washParts } from '../dirt/meshAtlas';
+import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
+import type { Diorama, Level, LevelKit } from '../levels/level';
+import { buildSoilBase } from '../look/base-soil';
+import { TABLE } from '../props';
+import { MeshHit } from '../spray/meshHit';
+import { PART_ORDER, PIG_PAINT, pigStart } from './look';
+import { loadPig, PIG } from './pig';
+
+/** Level 2: a pig caked in mud on the turntable. */
+export const muddyPig: Level = {
+  id: 'pig',
+  title: 'Muddy pig',
+  saveKey: 'pig',
+  photo: 'muddy-pig.png',
+  build,
+};
+
+const deg = THREE.MathUtils.degToRad;
+
+async function build(kit: LevelKit): Promise<Diorama> {
+  // The pig stands in a muddy patch of lawn, on the same round piece of garden the wall stands on (src/look/). No
+  // wall here, so no lawn is kept clear for one.
+  const spot = { x: 0, z: 0.05 };
+  const base = buildSoilBase(
+    [
+      { x: 0.05, z: 0.12, r: 0.42 },
+      { x: -0.38, z: 0.4, r: 0.12 },
+      { x: 0.45, z: -0.32, r: 0.1 },
+    ],
+    -5,
+    new THREE.Vector2(spot.x, spot.z),
+  );
+  const lift = -base.bottom;
+  const root = new THREE.Group();
+  root.add(base.group);
+
+  // It stands three quarters on to the camera, as in the concept.
+  const pig = await loadPig();
+  const holder = new THREE.Group();
+  holder.position.set(spot.x, TABLE.H, spot.z);
+  holder.rotation.y = PIG.turn;
+  holder.add(pig);
+  root.add(holder);
+  root.updateMatrixWorld(true);
+
+  // Its seven parts, the face first. Each part's dirt mask is sized by its area: 2 mm a texel before the atlas
+  // scales them to fit.
+  const fromRoot = root.matrixWorld.clone().invert();
+  const toRoot = (m: THREE.Mesh) => fromRoot.clone().multiply(m.matrixWorld);
+  const parts = washParts(pig, (ms) =>
+    maskSide(
+      ms.reduce((s, m) => s + geometryArea(m.geometry, toRoot(m)), 0),
+      ms.reduce((s, m) => s + uvCover(m.geometry), 0) / ms.length,
+      PIG.texel,
+    ),
+  ).sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key));
+  const meshes = parts.flatMap((p) => p.meshes);
+  const hits = new MeshHit(
+    meshes.map((m) => ({ mesh: m, key: m.userData.washPart as string })),
+    root,
+  );
+
+  // The water comes from the nozzle by the camera: from anywhere round the turning table, 2.4 to 6.2 m away, from
+  // level to 32° up. What it can't reach from there (the underside) gets no dirt and doesn't count.
+  const reachLook = new THREE.Vector3(spot.x, TABLE.H + 0.42, spot.z);
+  const body = new THREE.Box3().setFromObject(pig).getBoundingSphere(new THREE.Sphere());
+  const eyes = orbitEyes(reachLook, [2.6, 4.5], [deg(2), deg(12), deg(22), deg(32)], 16).map((point) => ({ point, toward: body }));
+  const place = { origin: [spot.x, TABLE.H, spot.z] as const, turn: PIG.turn };
+  const dirt = kit.meshDirt({
+    parts,
+    space: root,
+    start: pigStart({ ...place, order: parts.map((p) => p.key) }),
+    reach: { eyes, occluders: meshes },
+    hits,
+  });
+  parts.forEach((p, i) => {
+    for (const m of p.meshes) {
+      attachDirt(m, root);
+      patchMeshDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { part: i, paint: PIG_PAINT });
+    }
+  });
+
+  /** A point given in the pig's own frame (x to its left, y up from its hooves, z ahead), in turntable space. */
+  const fromPig = (x: number, y: number, z: number) =>
+    new THREE.Vector3(x, y, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), PIG.turn).add(new THREE.Vector3(spot.x, TABLE.H, spot.z));
+
+  return {
+    root,
+    footing: { bottom: base.bottom, floorR: 20 },
+    // No boxes: the pig is round, its own shapes catch the water (hit).
+    proxies: [],
+    parts: parts.map((p, i) => ({ id: i, name: p.label })),
+    hit(ray) {
+      const h = hits.raycast(ray);
+      if (!h) return null;
+      // One frame for the whole pig: a stroke runs on across its parts' seams.
+      return { kind: 'wash', point: h.point, normal: h.front ? h.normal : h.normal.clone().negate(), frame: 0 };
+    },
+    // The camera looks at the pig and follows the lifted diorama a third of the way, so the base shows whole.
+    view: { look: new THREE.Vector3(spot.x, 0.42 + lift / 3, spot.z), dist: 4.4, elev: deg(14), azim: 0 },
+    focus: new THREE.Vector3(spot.x, lift + TABLE.H + 0.45, spot.z),
+    dev({ aimAtWorld, mask, uv }) {
+      return {
+        /** Aims at a point given in the pig's own frame: x to its left, y up from its hooves, z ahead. */
+        aimAtPig(x: number, y: number, z: number): void {
+          root.updateMatrixWorld(true);
+          aimAtWorld(root.localToWorld(fromPig(x, y, z)));
+        },
+        /** The mask [mud, grime, moss, wet] at the pig's surface nearest a point of its own frame. */
+        dirtAtPig: (x: number, y: number, z: number) => mask.sample(uv(0, fromPig(x, y, z), new THREE.Vector3())),
+      };
+    },
+  };
+}
