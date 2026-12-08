@@ -1,10 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
-  BloomEffect,
   BrightnessContrastEffect,
   HueSaturationEffect,
-  DepthOfFieldEffect,
   EffectComposer,
   EffectPass,
   RenderPass,
@@ -39,7 +37,9 @@ import { GlowSwitch } from './glow';
 import { Finale, WashHistory } from './finale';
 import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
-import { ResolutionGovernor } from './perf';
+import { qualityLadder, QualityGovernor, type Quality } from './perf';
+import { EdgeBlur } from './edgeBlur';
+import { SwitchableBloom } from './bloom';
 
 // Level 1: the grimy garden wall on its turntable, with a mural under the grime.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -202,7 +202,8 @@ turntable.add(
 // What the stream can hit, as boxes in turntable space (measured while the table is unturned).
 const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench), ...propProxies([lamp], FRAME.lamp)];
 
-// Post: ambient occlusion, tilt-shift depth of field, bloom, filmic tone, vignette, anti-aliasing.
+// Post: ambient occlusion, tilt-shift on the table's near edge, bloom, filmic tone, vignette, anti-aliasing.
+// When frames run slow, the quality governor below turns the costly ones down before it touches the resolution.
 const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
 composer.addPass(new RenderPass(scene, camera));
 const ao = new N8AOPostPass(scene, camera, SHOT_W, SHOT_H);
@@ -215,13 +216,15 @@ ao.setQualityMode('High');
 // Half resolution: the same picture (0.08% of pixels differ visibly at 1536×1024) at less than half the cost.
 ao.configuration.halfRes = true;
 composer.addPass(ao);
-const dof = new DepthOfFieldEffect(camera, { focusDistance: controls.dist, focusRange: 0.5, bokehScale: 4.5, resolutionScale: 0.75 });
-dof.target = new THREE.Vector3(0, TABLE.H + wallHeight() * 0.5, frontZ);
-composer.addPass(new EffectPass(camera, dof));
+// Everything on the table stays sharp; only its near edge goes soft, as in the concepts. It shares the grade's
+// pass, which saves a full-screen copy.
+const edgeBlur = new EdgeBlur(camera, new THREE.Vector3(0, TABLE.H + wallHeight() * 0.5, frontZ));
+const bloom = new SwitchableBloom({ luminanceThreshold: 0.78, luminanceSmoothing: 0.2, intensity: 0.55, mipmapBlur: true, radius: 0.7 });
 composer.addPass(
   new EffectPass(
     camera,
-    new BloomEffect({ luminanceThreshold: 0.78, luminanceSmoothing: 0.2, intensity: 0.55, mipmapBlur: true, radius: 0.7 }),
+    edgeBlur,
+    bloom,
     new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
     new HueSaturationEffect({ saturation: 0.1 }),
     new BrightnessContrastEffect({ contrast: 0.06 }),
@@ -249,7 +252,9 @@ function resize(): void {
   composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  mistScale = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  const bufferHeight = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+  mistScale = bufferHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  edgeBlur.setHeight(bufferHeight);
 }
 window.addEventListener('resize', resize);
 resize();
@@ -595,20 +600,37 @@ function tick(dt: number, draw = true): void {
   if (draw) composer.render(dt);
 }
 
-// Keep ~60 fps: if frames run slow, render fewer pixels (the HTML layer stays sharp). Fixed-size shots don't adapt.
-const governor = new ResolutionGovernor(renderer.getPixelRatio());
+// Keep ~60 fps by walking down a quality ladder: the effects go first, the resolution last (see perf.ts). The HTML
+// layer stays sharp either way. Fixed-size shots stay at full quality.
+const ladder = qualityLadder(renderer.getPixelRatio(), window.devicePixelRatio);
+const governor = new QualityGovernor(ladder);
+let aoMode = 'High';
+/** Puts a rung of the ladder on screen. */
+function applyQuality(q: Quality): void {
+  ao.enabled = q.ao !== 'off';
+  const mode = q.ao === 'medium' ? 'Medium' : 'High';
+  if (q.ao !== 'off' && mode !== aoMode) {
+    ao.setQualityMode(mode);
+    aoMode = mode;
+  }
+  edgeBlur.active = q.edgeBlur;
+  bloom.active = q.bloom;
+  if (!fixedSize && q.ratio !== renderer.getPixelRatio()) {
+    renderer.setPixelRatio(q.ratio);
+    resize();
+  }
+}
+/** A rung held from the console (dev helper); null lets the governor choose. */
+let heldLevel: number | null = null;
 let last = performance.now();
 let framesDrawn = 0;
 function frame(now: number): void {
   const interval = now - last;
   const dt = Math.min(0.05, interval / 1000);
   last = now;
-  if (!fixedSize) {
-    const ratio = governor.frame(interval);
-    if (ratio !== null) {
-      renderer.setPixelRatio(ratio);
-      resize();
-    }
+  if (!fixedSize && heldLevel === null) {
+    const q = governor.frame(interval);
+    if (q) applyQuality(q);
   }
   tick(dt);
   if (++framesDrawn === 45) (window as unknown as { __ready: boolean }).__ready = true;
@@ -715,6 +737,16 @@ if (import.meta.env.DEV) {
       },
       get pixelRatio(): number {
         return renderer.getPixelRatio();
+      },
+      /** The rung of the quality ladder on screen, and the whole ladder. */
+      get quality(): { level: number; held: boolean; ladder: Quality[] } & Quality {
+        const level = heldLevel ?? governor.level;
+        return { level, held: heldLevel !== null, ladder: ladder.levels, ...ladder.levels[level] };
+      },
+      /** Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. */
+      setQuality(level: number | null): void {
+        heldLevel = level === null ? null : THREE.MathUtils.clamp(Math.round(level), 0, ladder.levels.length - 1);
+        applyQuality(ladder.levels[heldLevel ?? governor.level]);
       },
       get percent(): number {
         return percent;
