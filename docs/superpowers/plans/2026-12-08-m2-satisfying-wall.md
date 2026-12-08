@@ -203,6 +203,12 @@ As built: `LevelState` is `{ layout, mask, washTime, score: { total, level }, do
 
 *As built (2026-12-08):* the grime was a dark, even chocolate film; on the concept it's a dusty grey-brown one with the brick showing through. Now, in broad patches (noise at about 33 cm), 6–38% of the brick's own color shows through it, the mortar keeps only 4% and stays dark, and lighter patches of dust grey it. Tried and dropped: the brick through everywhere at 42%, which made the dirty wall look clean. Moss is yellower (`× (0.82, 0.86, 0.62)`). The ivy over the front is down to two short strands by the left pillar, so the balloon shows whole. The table, background, tilt-shift and bloom stay with `fix/sharp` and `spike/base-bg`. The shot is `m2/12-look-compare.png`, since 11 is the restore shot.
 
+### After Alex played it (2026-12-08)
+
+Alex played the build at 14859f5. The dirt took too long to come off, and the spray's constant hiss got tiring. Both are fixed before the merge.
+
+*Faster dirt:* the fan's strip is twice as tall, 30 cm (`FEEL.strip`; the stream's sheet follows it), grime comes off in one pass instead of 1.5, moss in two instead of three, mud stays at 0.8. A sweep now counts as a whole pass up to 4 m/s, about 2000 px a second on screen, where m2 had cut it down from 1.9 m/s and counted nothing past 3.75; a frantic wave past 8 m/s still takes nothing (`PASS.fast` follows `FEEL.swipe`). All five are knobs in the address, read once at load by `src/feel.ts` (`?strip=0.3&mud=0.8&grime=1&moss=2&swipe=4` are the defaults; out-of-range values are clamped), so Alex can compare by hand. Held still, the fan takes moss off in about half a second. With grime easier, the runoff rinses it a little faster too (`RINSE` is per pass). Shot: `m2/15-strip-30cm.png`.
+
 ### Task 12: Check, footage, merge, tag, log
 
 - [x] **Step 1:** `npm run typecheck`, `npm test`, `npm run build` pass. Scripted full wash: 100%, 13 chimes, finale; reload mid-wash restores. Tune star thresholds and level length (5–8 minutes by hand).

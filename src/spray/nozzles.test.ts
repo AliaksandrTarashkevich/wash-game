@@ -45,12 +45,12 @@ describe('nozzles', () => {
     expect(nozzleForKey('3')).toBeNull();
   });
 
-  it('the 25° fan sprays an upright strip about three brick courses tall and 1.5 cm wide', () => {
+  it('the 25° fan sprays an upright strip about six brick courses tall and 1.5 cm wide', () => {
     const { w, h } = footprint(NOZZLES.fan25);
     expect(w).toBeGreaterThanOrEqual(0.0125);
     expect(w).toBeLessThanOrEqual(0.0175);
-    expect(h / courseHeight()).toBeGreaterThan(2.5);
-    expect(h / courseHeight()).toBeLessThan(3.5);
+    expect(h / courseHeight()).toBeGreaterThan(5.5);
+    expect(h / courseHeight()).toBeLessThan(6.5);
   });
 
   it('the 0° jet sprays a round spot about 2 cm across', () => {

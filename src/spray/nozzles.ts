@@ -1,6 +1,9 @@
+import { FEEL } from '../feel';
+
 /**
- * The nozzles. The 25° fan sprays an upright strip, so a sweep sideways scrapes an even track: the tool for big areas.
- * The 0° jet is a narrow round spot that hits hard: the tool for stubborn spots and moss.
+ * The nozzles. The 25° fan sprays an upright strip (FEEL.strip tall, 30 cm unless the address says otherwise), so a
+ * sweep sideways scrapes an even track: the tool for big areas. The 0° jet is a narrow round spot that hits hard: the
+ * tool for stubborn spots and moss.
  */
 export interface Nozzle {
   id: 'jet0' | 'fan25';
@@ -22,7 +25,7 @@ export interface Nozzle {
 
 export const NOZZLES = {
   jet0: { id: 'jet0', key: '1', label: '0°', icon: 6, spot: { w: 0.02, h: 0.02, round: true }, power: 2.6, width: [0.004, 0.0055] },
-  fan25: { id: 'fan25', key: '2', label: '25°', icon: 7, spot: { w: 0.015, h: 0.15, round: false }, power: 1, width: [0.003, 0.075] },
+  fan25: { id: 'fan25', key: '2', label: '25°', icon: 7, spot: { w: 0.015, h: FEEL.strip, round: false }, power: 1, width: [0.003, FEEL.strip / 2] },
 } satisfies Record<string, Nozzle>;
 
 /** The nozzle bar, left to right. */

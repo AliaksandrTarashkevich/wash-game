@@ -16,6 +16,8 @@ const STRIP = { x0: 0.35, x1: 0.95, texel: 0.0025, seed: patchSeed(front.index) 
 const INTO = new THREE.Vector3(0, 0, -1);
 const FAN = NOZZLES.fan25;
 const JET = NOZZLES.jet0;
+/** Half the fan's strip: 15 cm. */
+const H = FAN.spot.h / 2;
 /** A normal pass: 1 m/s, about 500 px a second on screen at the starting view. */
 const NORMAL = 1;
 
@@ -108,11 +110,11 @@ describe('the spot sweeping over a texel', () => {
 
   it('counts one whole pass for every texel it crosses, at any speed it counts at and any frame rate', () => {
     for (const step of [1 / 30, 1 / 60, 1 / 144]) {
-      for (const speed of [0.05, 0.4, 1.5]) {
+      for (const speed of [0.05, 0.4, 1.5, 3.5]) {
         expect(across(0.001, 0, speed, step).pass).toBeCloseTo(1, 6);
         // Right by the strip's end it is still a whole pass, so the track's edge is crisp; just past it, nothing.
-        expect(across(0.001, 0.0745, speed, step).pass).toBeCloseTo(1, 6);
-        expect(across(0.001, 0.0755, speed, step).pass).toBe(0);
+        expect(across(0.001, H - 0.0005, speed, step).pass).toBeCloseTo(1, 6);
+        expect(across(0.001, H + 0.0005, speed, step).pass).toBe(0);
       }
     }
   });
@@ -131,7 +133,7 @@ describe('the spot sweeping over a texel', () => {
     const inside = [0];
     expect(spotWork(0, 0.05, 0, 0, half(FAN), false, dt, inside)).toBe(0);
     expect(inside[0]).toBe(dt);
-    spotWork(0, 0.08, 0, 0, half(FAN), false, dt, inside);
+    spotWork(0, H + 0.005, 0, 0, half(FAN), false, dt, inside);
     expect(inside[0]).toBe(0);
   });
 
@@ -164,28 +166,22 @@ describe("the stream on a brick's rounded edges", () => {
 });
 
 describe('a layer per pass (CPU twin)', () => {
-  it('one pass of the fan takes the mud off along an even track 15 cm tall, with crisp edges', () => {
+  it('one pass of the fan takes the mud off along an even track 30 cm tall, with crisp edges', () => {
     const mask = spray(covered({ mud: 0.95 }), passes(1, 0.45, NORMAL));
-    expect(share(mask, 'mud', 0.38, 0.52)).toBe(0);
-    expect(share(mask, 'mud', 0.53, 0.56)).toBe(1);
-    expect(share(mask, 'mud', 0.34, 0.37)).toBe(1);
+    expect(share(mask, 'mud', 0.45 - H + 0.01, 0.45 + H - 0.01)).toBe(0);
+    expect(share(mask, 'mud', 0.45 + H + 0.01, 0.45 + H + 0.03)).toBe(1);
+    expect(share(mask, 'mud', 0.45 - H - 0.03, 0.45 - H - 0.01)).toBe(1);
   });
 
-  it('grime takes a second pass: one leaves flakes, two take it all', () => {
-    const once = share(spray(covered({ grime: 0.95 }), passes(1, 0.45, NORMAL)), 'grime', 0.38, 0.52);
-    expect(once).toBeGreaterThan(0.05);
-    expect(once).toBeLessThan(0.5);
-    expect(share(spray(covered({ grime: 0.95 }), passes(2, 0.45, NORMAL)), 'grime', 0.38, 0.52)).toBe(0);
+  it('one pass takes the grime off, a brisk one too', () => {
+    expect(share(spray(covered({ grime: 0.95 }), passes(1, 0.45, NORMAL)), 'grime', 0.38, 0.52)).toBe(0);
+    // About 1500 px a second on screen: m2 at first counted that as a sixth of a pass.
+    expect(share(spray(covered({ grime: 0.95 }), passes(1, 0.45, 3)), 'grime', 0.38, 0.52)).toBe(0);
   });
 
-  it('one slow, careful pass takes the grime off in one go', () => {
-    expect(share(spray(covered({ grime: 0.95 }), passes(1, 0.45, 0.08)), 'grime', 0.38, 0.52)).toBeLessThan(0.02);
-  });
-
-  it('moss takes three passes', () => {
-    expect(share(spray(covered({ moss: 0.95 }), passes(1, 0.45, NORMAL)), 'moss', 0.38, 0.52)).toBeGreaterThan(0.6);
-    expect(share(spray(covered({ moss: 0.95 }), passes(2, 0.45, NORMAL)), 'moss', 0.38, 0.52)).toBeGreaterThan(0.05);
-    expect(share(spray(covered({ moss: 0.95 }), passes(3, 0.45, NORMAL)), 'moss', 0.38, 0.52)).toBe(0);
+  it('moss takes two passes', () => {
+    expect(share(spray(covered({ moss: 0.95 }), passes(1, 0.45, NORMAL)), 'moss', 0.38, 0.52)).toBeGreaterThan(0.3);
+    expect(share(spray(covered({ moss: 0.95 }), passes(2, 0.45, NORMAL)), 'moss', 0.38, 0.52)).toBe(0);
   });
 
   /** Holds a nozzle still on a strip covered in one layer: seconds until the middle of its spot shows none of it. */
@@ -202,10 +198,10 @@ describe('a layer per pass (CPU twin)', () => {
     return Infinity;
   }
 
-  it('moss comes off in about a second held still, and the 0° jet takes it off at least twice as fast', () => {
+  it('moss comes off in about half a second held still, and the 0° jet takes it off at least twice as fast', () => {
     const fan = clearTime(FAN, 'moss');
-    expect(fan).toBeGreaterThan(0.7);
-    expect(fan).toBeLessThan(1.3);
+    expect(fan).toBeGreaterThan(0.35);
+    expect(fan).toBeLessThan(0.75);
     expect(clearTime(JET, 'moss')).toBeLessThan(fan / 2);
   });
 
@@ -222,9 +218,12 @@ describe('a layer per pass (CPU twin)', () => {
     expect(share(spray(covered({ mud: 0.95, grime: 0.95 }), passes(3, 0.45, NORMAL)), 'grime', 0.38, 0.52)).toBe(0);
   });
 
-  it('a flick too quick to count leaves the dirt on, and a quick swipe takes only some', () => {
-    expect(share(spray(covered({ mud: 0.95 }), passes(1, 0.45, 8)), 'mud', 0.38, 0.52)).toBe(1);
-    const quick = share(spray(covered({ mud: 0.95 }), passes(1, 0.45, 2.5)), 'mud', 0.38, 0.52);
+  it('a flick too quick to count leaves the dirt on, and a very quick swipe takes only some', () => {
+    // At exactly `speed`, a point per frame (passes() rounds the speed to fit its points).
+    const rightAt = (speed: number): Path => Array.from({ length: 8 }, (_, k) => [0.42 + k * speed * dt, 0.45]);
+    // Twice FEEL.swipe and faster counts for nothing; halfway between that and FEEL.swipe, for half a pass.
+    expect(share(spray(covered({ mud: 0.95 }), rightAt((FAN.spot.w / PASS.fast[0]) * 1.1)), 'mud', 0.38, 0.52)).toBe(1);
+    const quick = share(spray(covered({ mud: 0.95 }), rightAt(FAN.spot.w / ((PASS.fast[0] + PASS.fast[1]) / 2))), 'mud', 0.38, 0.52);
     expect(quick).toBeGreaterThan(0.05);
     expect(quick).toBeLessThan(0.9);
   });
@@ -232,8 +231,8 @@ describe('a layer per pass (CPU twin)', () => {
   it('wets the whole strip from the very first frame, and only a narrow band around it', () => {
     const mask = spray(new CpuMask(STRIP), [[0.65, 0.45]]);
     expect(mask.wetAt(0.65, 0.45)).toBeGreaterThanOrEqual(1);
-    expect(mask.wetAt(0.65, 0.45 + 0.07)).toBeGreaterThanOrEqual(1);
-    expect(mask.wetAt(0.65, 0.45 - 0.07)).toBeGreaterThanOrEqual(1);
+    expect(mask.wetAt(0.65, 0.45 + H - 0.005)).toBeGreaterThanOrEqual(1);
+    expect(mask.wetAt(0.65, 0.45 - H + 0.005)).toBeGreaterThanOrEqual(1);
     expect(mask.wetAt(0.65 + 0.05, 0.45)).toBe(0);
   });
 
@@ -245,11 +244,12 @@ describe('a layer per pass (CPU twin)', () => {
 
 // These run seconds of spraying on a CPU mask; on a busy machine they need more than the default 5 s.
 describe('dirt mask (CPU twin of the GPU passes)', { timeout: 30_000 }, () => {
-  it('a quick wave over the wall cleans less than steady passes in the same time', () => {
+  it('a frantic wave over the wall cleans less than steady passes in the same time', () => {
     const steady = rest(spray(new CpuMask(STRIP), serpentine(0.5, 4)), 10).cleanCount();
-    const quick = rest(spray(new CpuMask(STRIP), serpentine(4, 4)), 10).cleanCount();
+    const quick = rest(spray(new CpuMask(STRIP), serpentine(9, 4)), 10).cleanCount();
     expect(steady).toBeGreaterThan(0);
-    expect(quick).toBeLessThan(steady * 0.3);
+    // The spot itself takes nothing at that speed; what comes clean is the runoff's trails down the wet wall.
+    expect(quick).toBeLessThan(steady * 0.5);
   });
 
   it('running water cuts thin clean trails below a slowly washed stripe', () => {

@@ -5,6 +5,8 @@ import { TABLE } from '../props';
 import { ATLAS } from './atlas';
 import { NOISE_GLSL, SPREAD, SPREAD_GLSL, START_GLSL } from './glsl';
 import type { SurfaceAtlas } from './surfaces';
+import { FEEL } from '../feel';
+import { NOZZLES } from '../spray/nozzles';
 
 /** The wall's front face in meters: the front patch of the wall frame spans it. */
 export const FACE = { W: WALL.W, H: wallHeight() };
@@ -32,20 +34,23 @@ export interface SprayStamp {
 /**
  * How the spray works dirt off, counted in passes. Each time the spot sweeps right across a texel is one pass, however
  * fast, unless the spot crosses it in under fast[1] seconds: then the pass counts for less, and under fast[0] for
- * nothing. Holding the spot on a texel is worth `hold` passes a second. The nozzle's power multiplies both. A texel
- * more than `depth` meters in front of or behind the spot, along the stream, is out of its reach.
+ * nothing. For the fan's strip that is a sweep faster than FEEL.swipe m/s (4 unless the address says otherwise, about
+ * 2000 px a second on screen), and twice that. Holding the spot on a texel is worth `hold` passes a second. The
+ * nozzle's power multiplies both. A texel more than `depth` meters in front of or behind the spot, along the stream,
+ * is out of its reach.
  */
-export const PASS = { hold: 3, fast: [0.004, 0.008] as const, depth: 0.06 };
+const FAN_W = NOZZLES.fan25.spot.w;
+export const PASS = { hold: 3, fast: [FAN_W / (2 * FEEL.swipe), FAN_W / FEEL.swipe] as const, depth: 0.06 };
 
 /**
  * The three kinds of dirt, in the mask's R, G and B. They lie moss on top, then mud, then grime, and come off in that
- * order, a layer at a time. passes: passes of the fan it takes to clear a full layer; rinse: whether running water
- * takes it off too. Mud comes off in one pass, grime in one or two, moss in three.
+ * order, a layer at a time. passes: passes of the fan it takes to clear a full layer (FEEL); rinse: whether running
+ * water takes it off too. Unless the address says otherwise, mud and grime each come off in one pass, moss in two.
  */
 export const LAYERS = {
-  mud: { passes: 0.8, rinse: 1 },
-  grime: { passes: 1.5, rinse: 1 },
-  moss: { passes: 3, rinse: 0 },
+  mud: { passes: FEEL.mud, rinse: 1 },
+  grime: { passes: FEEL.grime, rinse: 1 },
+  moss: { passes: FEEL.moss, rinse: 0 },
 };
 const ORDER = [LAYERS.mud, LAYERS.grime, LAYERS.moss];
 const SPREADS = [SPREAD.mud, SPREAD.grime, SPREAD.moss];
