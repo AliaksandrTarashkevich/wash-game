@@ -61,7 +61,8 @@ export interface Diorama {
   partAt?: PartAt;
   /**
    * The level's own shapes, for what boxes can't describe (the pig's round body): where a ray in turntable space meets
-   * them first, or null. Tried along with the boxes; the nearer wins. A hit on a mesh part has the part's index as frame.
+   * them first, or null. Tried along with the boxes; the nearer wins. Its frame joins strokes: give one connected
+   * model one frame (the pig: 0), so a stroke runs on across its parts' seams.
    */
   hit?(ray: THREE.Ray): Hit | null;
   /**

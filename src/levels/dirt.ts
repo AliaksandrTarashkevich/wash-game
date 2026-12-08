@@ -63,7 +63,9 @@ export function readyMeshDirt(renderer: THREE.WebGLRenderer, atlas: MeshAtlas, s
     blockPart: atlas.blockPart,
     blockArea: atlas.blockArea,
     layout: meshLayoutKey(atlas),
-    uvAt: (part, p) => uv(part, p),
+    // A mesh level's stroke runs on across its parts' seams (its hits share one frame): the texel is on whichever
+    // part is nearest.
+    uvAt: (_frame, p) => uv(null, p),
   };
 }
 
@@ -75,12 +77,16 @@ export function meshLayoutKey(atlas: MeshAtlas): string {
 /** Points farther than this from a part's surface have no texel of it. */
 const NEAR = 0.05;
 
-/** The atlas uv at a point of a part, in the hit test's space: the part's nearest surface, through its own unwrap. */
-export function meshUvAt(atlas: MeshAtlas, hits: MeshHit): (part: number, p: THREE.Vector3) => THREE.Vector2 {
+/**
+ * The atlas uv at a point, in the hit test's space: the nearest surface of the part (of any washable part if null),
+ * through its own unwrap.
+ */
+export function meshUvAt(atlas: MeshAtlas, hits: MeshHit): (part: number | null, p: THREE.Vector3) => THREE.Vector2 {
   const partOf = hits.sources.map((s) => (s.key === null ? -1 : atlas.partIndex(s.key)));
   return (part, p) => {
-    const h = hits.nearest(p, NEAR, (source) => partOf[source] === part);
-    if (!h) throw new Error(`no surface of part ${atlas.parts[part]?.key ?? part} near (${p.toArray().map((x) => x.toFixed(3))})`);
+    const h = hits.nearest(p, NEAR, (source) => (part === null ? partOf[source] >= 0 : partOf[source] === part));
+    const name = part === null ? 'any part' : `part ${atlas.parts[part]?.key ?? part}`;
+    if (!h) throw new Error(`no surface of ${name} near (${p.toArray().map((x) => x.toFixed(3))})`);
     const g = hits.sources[h.source].mesh.geometry;
     const uv1 = g.getAttribute('uv1');
     const index = g.index;
@@ -92,7 +98,7 @@ export function meshUvAt(atlas: MeshAtlas, hits: MeshHit): (part: number, p: THR
       u += uv1.getX(i) * w;
       v += uv1.getY(i) * w;
     }
-    const t = atlas.uv[part];
+    const t = atlas.uv[partOf[h.source]];
     return new THREE.Vector2(u * t.z + t.x, v * t.w + t.y);
   };
 }

@@ -43,6 +43,15 @@ describe('meshUvAt', () => {
     expect(uv.y).toBeCloseTo(0.75 * t.w + t.y, 6);
   });
 
+  it('finds the texel on whichever part is nearest when none is named: one stroke runs on across part seams', () => {
+    const { atlas, hits } = scene();
+    const t = atlas.uv[1];
+    // Part b stands 1 cm in front of part a: a point on b's face is on b.
+    const uv = meshUvAt(atlas, hits)(null, new THREE.Vector3(0.25, 0.25, 0.01));
+    expect(uv.x).toBeCloseTo(0.75 * t.z + t.x, 6);
+    expect(uv.y).toBeCloseTo(0.75 * t.w + t.y, 6);
+  });
+
   it('has no texel for a point far from the part', () => {
     const { atlas, hits } = scene();
     expect(() => meshUvAt(atlas, hits)(0, new THREE.Vector3(0, 0, 0.5))).toThrow(/part a/);
