@@ -12,6 +12,11 @@ export interface FrameSource {
   meshes: THREE.Mesh[];
   /** Other solids, in turntable space: surface points inside them are hidden and don't count. */
   occluders: THREE.Box3[];
+  /**
+   * For a prop in front of the wall: the wall's face (its z in turntable space) and how close to it a side of the prop
+   * that faces it is out of the stream's reach. Such sides don't count (twin: facesWall in level1/frames.ts).
+   */
+  wallBehind?: { z: number; gap: number };
 }
 
 const MAX_OCC = 2;
@@ -45,6 +50,7 @@ uniform mat4 uRootToTable;
 uniform vec3 uOccMin[${MAX_OCC}];
 uniform vec3 uOccMax[${MAX_OCC}];
 uniform int uOccCount;
+uniform vec3 uWallBehind;
 varying vec3 vLocal;
 varying vec3 vNormalL;
 ${atlasGlsl(frames, patches)}
@@ -61,6 +67,8 @@ void main() {
   for (int i = 0; i < ${MAX_OCC}; i++) {
     if (i < uOccCount && all(greaterThan(P, uOccMin[i])) && all(lessThan(P, uOccMax[i]))) hid = true;
   }
+  // A prop's side that faces the wall from up close: no stream gets in there.
+  if (uWallBehind.x > 0.5 && N.z < -0.5 && P.z < uWallBehind.y + uWallBehind.z) hid = true;
   float counts = (pi == uPatch && inside && !hid) ? 1.0 : 0.5;
   oPos = vec4(P, 1.0);
   oNormal = vec4(N, counts);
@@ -259,6 +267,7 @@ export class SurfaceAtlas {
         uOccMin: { value: Array.from({ length: MAX_OCC }, () => new THREE.Vector3()) },
         uOccMax: { value: Array.from({ length: MAX_OCC }, () => new THREE.Vector3()) },
         uOccCount: { value: 0 },
+        uWallBehind: { value: new THREE.Vector3() },
       },
     });
     const prevTarget = renderer.getRenderTarget();
@@ -289,6 +298,7 @@ export class SurfaceAtlas {
       u.uFrame.value = f.id;
       u.uRootToTable.value.copy(src.root.matrix);
       u.uOccCount.value = src.occluders.length;
+      u.uWallBehind.value.set(src.wallBehind ? 1 : 0, src.wallBehind?.z ?? 0, src.wallBehind?.gap ?? 0);
       src.occluders.forEach((b, i) => {
         u.uOccMin.value[i].copy(b.min);
         u.uOccMax.value[i].copy(b.max);

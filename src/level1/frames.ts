@@ -71,11 +71,27 @@ export function levelFrames(bench: THREE.Object3D, lamp: THREE.Object3D): Frame[
 /** How far inside a solid a surface point must sit to count as hidden; surfaces touching it count too. */
 const HIDE_MARGIN = 0.003;
 
+/** How much of the face behind a prop the stream still reaches: past each end at a turn, and over the top from above. */
+export const BEHIND = { side: 0.02, top: 0.01 };
+
+/**
+ * The strip of the wall's face right behind a prop that stands close in front of it (the bench), in turntable space:
+ * no stream gets there past the prop. It keeps its dirt but doesn't count toward the parts, and comes clean when they
+ * snap, so nobody has to aim between the slats. `prop`: the prop's box; `frontZ`: the face's plane.
+ */
+export function behindProp(prop: THREE.Box3, frontZ: number): THREE.Box3 {
+  return new THREE.Box3(
+    v(prop.min.x + BEHIND.side, prop.min.y - 0.01, frontZ - 0.01),
+    v(prop.max.x - BEHIND.side, prop.max.y - BEHIND.top, frontZ + 0.01),
+  );
+}
+
 /**
  * Solids that hide parts of each frame, in turntable space: where a pillar meets the wall, the pillar's inner side
- * is inside the wall. Grown by HIDE_MARGIN, so faces that touch them count as hidden.
+ * is inside the wall. Grown by HIDE_MARGIN, so faces that touch them count as hidden. `behind`: what hides parts of
+ * the wall's own face (behindProp).
  */
-export function frameOccluders(wallZ: number): THREE.Box3[][] {
+export function frameOccluders(wallZ: number, behind: THREE.Box3[] = []): THREE.Box3[][] {
   const { W, T } = WALL;
   const H = wallHeight();
   const y0 = TABLE.H;
@@ -85,7 +101,18 @@ export function frameOccluders(wallZ: number): THREE.Box3[][] {
     v(W / 2, y0 + H + HEADER.y + HEADER.h / 2, wallZ + T / 2 + HEADER.overhang),
   );
   const wallSolids = [body, header].map((b) => b.clone().expandByScalar(HIDE_MARGIN));
-  return [[], wallSolids, wallSolids, [], []];
+  return [behind, wallSolids, wallSolids, [], []];
+}
+
+/** How close to the wall's face a side of the bench or the lamp that faces it is out of the stream's reach. */
+export const WALL_GAP = 0.1;
+
+/**
+ * Whether a surface point of a prop, with its normal (both in turntable space), faces the wall's face at `wall.z` from
+ * closer than `wall.gap`: the stream can't get in there, so it doesn't count. GLSL twin in surfaces.ts.
+ */
+export function facesWall(p: THREE.Vector3, n: THREE.Vector3, wall: { z: number; gap: number }): boolean {
+  return n.z < -0.5 && p.z < wall.z + wall.gap;
 }
 
 /** Whether a point is inside any of the boxes. GLSL twin in surfaces.ts. */

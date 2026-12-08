@@ -22,7 +22,7 @@ import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
 import { finaleOff, GLOW_LOOK, patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
 import { ATLAS, atlasUv } from './dirt/atlas';
-import { FRAME, frameOccluders, levelFrames } from './level1/frames';
+import { FRAME, WALL_GAP, behindProp, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
@@ -152,12 +152,17 @@ moss.mesh.geometry.setAttribute('aMossUv', new THREE.InstancedBufferAttribute(Fl
 patchMossTufts(moss.mesh, dirt);
 wall.add(moss.mesh, buildIvy());
 turntable.add(wall, bench, lamp);
-const occluders = frameOccluders(wallZ);
+// The face right behind the bench is out of the stream's reach: it doesn't count, and comes clean with its parts.
+turntable.updateMatrixWorld(true);
+const benchBox = new THREE.Box3().setFromObject(bench).applyMatrix4(turntable.matrixWorld.clone().invert());
+const occluders = frameOccluders(wallZ, [behindProp(benchBox, frontZ)]);
 const sources: FrameSource[] = frames.map((frame) => ({
   frame,
   root: frame.id === FRAME.bench ? bench : frame.id === FRAME.lamp ? lamp : wall,
   meshes: frame.id === FRAME.bench ? washable(bench) : frame.id === FRAME.lamp ? washable(lamp) : wallMeshes,
   occluders: occluders[frame.id],
+  // The bench's and the lamp's backs face the wall from a few centimeters: out of reach, so they don't count.
+  wallBehind: frame.id === FRAME.bench || frame.id === FRAME.lamp ? { z: frontZ, gap: WALL_GAP } : undefined,
 }));
 atlas.render(renderer, sources);
 const mask = new DirtMask(renderer, atlas, maskUniform, dirt.replay);
@@ -167,6 +172,8 @@ const blockPart = blockParts(frames, atlas.patches);
 mask.setParts(blockPart);
 let parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
 const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
+/** The atlas block of each sparkle spot (for the scripted checks). */
+const spotBlocks: number[][] = PARTS.map(() => []);
 atlas
   .blockMeans(renderer)
   .then(({ points, normals }) => {
@@ -175,6 +182,7 @@ atlas
       if (part < 0 || points[b * 4 + 3] < 96) return;
       const at = (a: Float32Array) => new THREE.Vector3(a[b * 4], a[b * 4 + 1], a[b * 4 + 2]);
       sparkleSpots[part].push({ point: at(points), normal: at(normals).normalize() });
+      spotBlocks[part].push(b);
     });
   })
   .catch(() => {});
@@ -702,8 +710,10 @@ if (import.meta.env.DEV) {
       get parts(): { name: string; progress: number; done: boolean }[] {
         return PARTS.map((p) => ({ name: p.name, progress: parts.progress(p.id), done: parts.done(p.id) }));
       },
-      get score(): { points: number; combo: number; fill: number } {
-        return { points: score.points, combo: score.combo, fill: score.comboFill };
+      /** The points, the combo, the level's base (all its dirt at ×1) and the stars the points would earn now. */
+      get score(): { points: number; combo: number; fill: number; base: number; stars: number } {
+        const base = levelBase(parts.startAmount * 1e4, PARTS.length);
+        return { points: score.points, combo: score.combo, fill: score.comboFill, base, stars: score.stars(base) };
       },
       get glow(): { on: boolean; value: number } {
         return { on: glow.on(percent), value: glow.value };
@@ -745,6 +755,22 @@ if (import.meta.env.DEV) {
       chime: (order: number) => chimes.play(order),
       sparkle: (part: number) => sparkles.burst(sparkleSpots[part], sparkleCount(sparkleSpots[part].length)),
       sparkleSpots: () => sparkleSpots.map((s) => s.length),
+      /**
+       * A part's spots that still show dirt (over 2% of their block), in turntable space (for aimAt), how squarely each
+       * faces the camera now (1 head-on, below 0 away), and the share of its block that shows dirt.
+       */
+      async dirtySpots(part: number): Promise<{ p: number[]; n: number[]; facing: number; dirty: number }[]> {
+        const stats = await mask.measure();
+        turntable.updateMatrixWorld();
+        const toCam = new THREE.Vector3();
+        return sparkleSpots[part].flatMap(({ point, normal }, i) => {
+          const b = spotBlocks[part][i];
+          if (!(stats[b * 4] > 0.02 * stats[b * 4 + 1])) return [];
+          toCam.copy(camera.position).sub(point.clone().applyMatrix4(turntable.matrixWorld)).normalize();
+          const facing = normal.clone().transformDirection(turntable.matrixWorld).dot(toCam);
+          return [{ p: point.toArray(), n: normal.toArray(), facing, dirty: stats[b * 4] / stats[b * 4 + 1] }];
+        });
+      },
       /** Per patch of the atlas: its frame and face, the texels that count, and how many of them show dirt. */
       async patchStats(): Promise<{ frame: string; axis: number; counted: number; dirty: number }[]> {
         const stats = await mask.measure();
