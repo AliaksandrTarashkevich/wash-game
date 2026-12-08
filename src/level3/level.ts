@@ -4,6 +4,7 @@ import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
 import type { Diorama, Level, LevelKit } from '../levels/level';
 import { COTTAGE, loadCottage } from './cottage';
 import { cameraEyes, walkSpots, waterEyes } from './reach';
+import { partTexels, type PartTexels } from './texels';
 import { CottageWalk, WALK_VIEW } from './walk';
 
 /** Level 3: a cottage in its garden, walked as the tiny cleaner; its lantern lights up when it is clean. */
@@ -120,6 +121,8 @@ async function build(kit: LevelKit): Promise<Diorama> {
       lantern.set(0);
     },
     dev({ mask, uv }) {
+      // Where each part's texels lie on its surface, found once, on first use.
+      const texels: PartTexels[] = [];
       return {
         walk,
         eyes: { water: water.length, views: views.length },
@@ -138,6 +141,21 @@ async function build(kit: LevelKit): Promise<Diorama> {
           walk.cam.yaw = yaw;
           walk.cam.pitch = pitch;
           walk.cam.dist = dist;
+        },
+        /** Points of the part's surface whose texel still shows dirt, and their normals: every such texel, thinned to about `max`. */
+        async dirtyPoints(part: number, max = 600): Promise<{ p: number[]; n: number[] }[]> {
+          const t = (texels[part] ??= partTexels(parts[part].meshes, root, look.atlas.uv[part], mask.width, mask.height));
+          // The whole mask in one read (as a save packs it), not a GPU stall per point.
+          const { data } = await mask.exportState();
+          const dirty: number[] = [];
+          for (let k = 0; k < t.index.length; k++) {
+            const i = t.index[k] * 4;
+            if (Math.max(data[i], data[i + 1], data[i + 2]) > 0.05 * 255) dirty.push(k);
+          }
+          const every = Math.max(1, Math.ceil(dirty.length / max));
+          return dirty
+            .filter((_, j) => j % every === 0)
+            .map((k) => ({ p: Array.from(t.points.subarray(3 * k, 3 * k + 3)), n: Array.from(t.normals.subarray(3 * k, 3 * k + 3)) }));
         },
         /** The dirt [mud, grime, moss, wet] at a point of a part. */
         dirtAt: (part: number, x: number, y: number, z: number) => mask.sample(uv(part, new THREE.Vector3(x, y, z), new THREE.Vector3())),
