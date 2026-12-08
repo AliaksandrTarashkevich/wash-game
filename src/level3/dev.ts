@@ -17,6 +17,14 @@ import { Walker } from './walker';
 import { FollowCam, walkDir } from './followCam';
 import { WalkControls } from './walkControls';
 import { Gait } from './gait';
+import { buildLance, WALK_NOZZLES } from './lance';
+import { bendStream, lobTo, type Lob } from './lob';
+import { Stream } from '../water/stream';
+import { MiniSplash } from './miniSplash';
+import { softDotTexture } from '../textures';
+import { SprayInput } from '../spray/input';
+import { capture } from '../controls';
+import type { Nozzle } from '../spray/nozzles';
 
 // A page to try walking the cottage before it becomes level 3: /cottage.html. ?size=WxH renders a fixed size.
 const deg = THREE.MathUtils.degToRad;
@@ -96,6 +104,8 @@ composer.addPass(
 );
 composer.addPass(new EffectPass(camera, new SMAAEffect()));
 
+/** Pixels per metre at 1 m from the camera: sizes the mist. */
+let mistScale = 512;
 function resize(): void {
   const w = fixed?.w ?? window.innerWidth;
   const h = fixed?.h ?? window.innerHeight;
@@ -103,6 +113,7 @@ function resize(): void {
   composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  mistScale = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
 }
 resize();
 window.addEventListener('resize', resize);
@@ -114,6 +125,12 @@ const figure = new THREE.Group();
 figure.rotation.order = 'YXZ';
 figure.add(c.cleaner);
 scene.add(figure);
+// The lance in his right hand (he faces +z, so his right is -x), at the height of his hands.
+const lance = buildLance();
+lance.group.position.set(-0.024, 0.047, 0.012);
+figure.add(lance.group);
+/** The way he faces: where he walks, or where his water goes while he sprays. */
+let faceYaw = COTTAGE.startYaw;
 
 const walker = new Walker({ hits: c.hits, solid: c.solid, edge: COTTAGE.edge }, COTTAGE.start);
 walker.heading = COTTAGE.startYaw;
@@ -131,13 +148,78 @@ ring.visible = false;
 scene.add(ring);
 const pointer = new THREE.Vector2(0, 0);
 let pointerIn = false;
-renderer.domElement.addEventListener('pointermove', (e) => {
-  const r = renderer.domElement.getBoundingClientRect();
+const canvas = renderer.domElement;
+function setPointer(e: PointerEvent): void {
+  const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   pointerIn = true;
+}
+// Spray as on the turntable: a click toggles it, a held press or held Space sprays while held.
+const input = new SprayInput();
+let scripted = false;
+canvas.addEventListener('pointerdown', (e) => {
+  setPointer(e);
+  if (e.button !== 0) return;
+  capture(canvas, e.pointerId);
+  input.pointerDown(e.timeStamp);
 });
-renderer.domElement.addEventListener('pointerleave', () => (pointerIn = false));
+canvas.addEventListener('pointermove', (e) => {
+  setPointer(e);
+  input.syncButtons(e.buttons, e.timeStamp);
+});
+canvas.addEventListener('pointerup', (e) => input.syncButtons(e.buttons, e.timeStamp));
+canvas.addEventListener('pointercancel', () => input.cancel());
+canvas.addEventListener('pointerleave', () => (pointerIn = false));
+window.addEventListener('blur', () => input.cancel());
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!e.repeat) input.keyDown();
+  }
+  if (e.key === '1') pick(WALK_NOZZLES.jet0);
+  if (e.key === '2') pick(WALK_NOZZLES.fan25);
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') input.keyUp();
+});
 const raycaster = new THREE.Raycaster();
+
+const stream = new Stream();
+scene.add(stream.mesh);
+// The wall's splash, a third the size: drops and mist to match a cleaner a hand tall.
+const splash = new MiniSplash(softDotTexture(), 0.3, COTTAGE.tableY);
+scene.add(splash.group);
+let tool: Nozzle = WALK_NOZZLES.fan25;
+function pick(n: Nozzle): void {
+  tool = n;
+  stream.setNozzle(n);
+}
+pick(tool);
+const nozzle = new THREE.Vector3();
+const flyOff = new THREE.Vector3();
+const incoming = new THREE.Vector3();
+let lob: Lob | null = null;
+
+/** The stream from his lance to the spot under the cursor, lobbed when it has to; splashes where it lands. */
+function spray(dt: number): void {
+  const on = (input.active && pointerIn) || scripted;
+  splash.setPointScale(mistScale);
+  if (!on && !stream.visible) {
+    lob = null;
+    splash.update(dt, null);
+    return;
+  }
+  const aim = aimAt(pointer);
+  lance.tip.getWorldPosition(nozzle);
+  lob = aim ? lobTo(c.hits, nozzle, aim) : null;
+  const open = !lob?.hit;
+  const target = lob ? lob.p2 : flyOff.copy(raycaster.ray.direction).multiplyScalar(2).add(raycaster.ray.origin);
+  stream.update(dt, nozzle, target, on, open);
+  if (lob) bendStream(stream, lob.p1);
+  const landing = stream.connected && !open;
+  const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
+  splash.update(dt, landing && lob?.hit ? { point: lob.p2, normal: lob.hit.normal, incoming: stream.incoming(incoming), reach } : null);
+}
 
 function aimAt(ndc: THREE.Vector2) {
   raycaster.setFromCamera(ndc, camera);
@@ -157,10 +239,19 @@ function updateAim(): void {
   tip.textContent = hit.key ? (c.parts.get(hit.key)?.label ?? hit.key) : modelName(c.meshes[hit.source]);
 }
 
-function pose(): void {
+function pose(dt: number): void {
   const p = gait.pose();
+  // While he sprays he faces his water, so he can walk sideways along a wall washing it.
+  let want = faceYaw;
+  if (lob) want = Math.atan2(lob.p1.x - walker.pos.x, lob.p1.z - walker.pos.z);
+  else if (walker.vel.lengthSq() > 1e-4) want = walker.heading;
+  faceYaw += Math.atan2(Math.sin(want - faceYaw), Math.cos(want - faceYaw)) * (1 - Math.exp(-12 * dt));
   figure.position.set(walker.pos.x, walker.pos.y + p.lift, walker.pos.z);
-  figure.rotation.set(p.lean, walker.heading, p.roll);
+  figure.rotation.set(p.lean, faceYaw, p.roll);
+  figure.updateMatrixWorld(true);
+  // The lance points along the water's first stretch.
+  if (lob) lance.group.lookAt(lob.p1);
+  else lance.group.rotation.set(0.5, 0, 0);
   // With the camera pressed into his back, he would fill the screen from inside: hide him instead.
   figure.visible = !cam.tooClose;
 }
@@ -176,7 +267,9 @@ function step(dt: number, fwd = controls.fwd, side = controls.side): void {
   cam.update(dt, walker.pos, c.hits, c.solid);
   camera.position.copy(cam.position);
   camera.lookAt(cam.target);
-  pose();
+  camera.updateMatrixWorld();
+  pose(dt);
+  spray(dt);
 }
 
 let last = performance.now();
@@ -218,5 +311,11 @@ Object.assign(window, {
       return hit && { key: hit.key, name: modelName(c.meshes[hit.source]), point: hit.point.toArray(), distance: hit.distance };
     },
     shot,
+    /** Spray at normalised screen coordinates without the mouse (null stops). */
+    spray(x: number | null, y = 0) {
+      scripted = x !== null;
+      if (x !== null) pointer.set(x, y);
+      return lob && { lift: lob.lift, key: lob.hit?.key ?? null, p2: lob.p2.toArray() };
+    },
   },
 });
