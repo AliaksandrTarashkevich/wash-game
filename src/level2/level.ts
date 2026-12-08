@@ -5,10 +5,13 @@ import type { Diorama, Level, LevelKit } from '../levels/level';
 import { buildSoilBase } from '../look/base-soil';
 import { TABLE } from '../props';
 import { MeshHit } from '../spray/meshHit';
+import { softDotTexture } from '../textures';
 import { PART_ORDER, PIG_PAINT, pigStart } from './look';
-import { loadPig, PIG } from './pig';
+import { OinkVoice } from './oink';
+import { Droplets, flingDrops, loadPig, PIG } from './pig';
+import { REACTION, shakeRoll, shakeSink, stillMoving, tailSwing } from './reaction';
 
-/** Level 2: a pig caked in mud on the turntable. */
+/** Level 2: a pig caked in mud on the turntable. Washed clean, it shakes the water off, wiggles its tail and oinks. */
 export const muddyPig: Level = {
   id: 'pig',
   title: 'Muddy pig',
@@ -36,13 +39,14 @@ async function build(kit: LevelKit): Promise<Diorama> {
   const root = new THREE.Group();
   root.add(base.group);
 
-  // It stands three quarters on to the camera, as in the concept.
+  // It shakes about its long axis, low down so its hooves hardly slide: a pivot carries it.
   const pig = await loadPig();
-  const holder = new THREE.Group();
-  holder.position.set(spot.x, TABLE.H, spot.z);
-  holder.rotation.y = PIG.turn;
-  holder.add(pig);
-  root.add(holder);
+  const shaker = new THREE.Group();
+  shaker.position.set(spot.x, TABLE.H + REACTION.pivot, spot.z);
+  shaker.rotation.y = PIG.turn;
+  pig.position.y = -REACTION.pivot;
+  shaker.add(pig);
+  root.add(shaker);
   root.updateMatrixWorld(true);
 
   // Its seven parts, the face first. Each part's dirt mask is sized by its area: 2 mm a texel before the atlas
@@ -82,6 +86,21 @@ async function build(kit: LevelKit): Promise<Diorama> {
     }
   });
 
+  // The reaction: the tail wiggles about its root, the drops fly off the back and flanks, two oinks.
+  const tail = meshes.find((m) => m.userData.washPart === 'tail');
+  const tailRest = tail ? tail.rotation.clone() : new THREE.Euler();
+  const ahead = new THREE.Vector3(Math.sin(PIG.turn), 0, Math.cos(PIG.turn));
+  const drops = new Droplets(flingDrops(meshes, { point: shaker.position.clone(), dir: ahead }, TABLE.H + 0.3), softDotTexture());
+  root.add(drops.points);
+  const voice = new OinkVoice(() => kit.audio());
+  let oinked = false;
+  const rest = () => {
+    shaker.rotation.z = 0;
+    shaker.position.y = TABLE.H + REACTION.pivot;
+    tail?.rotation.copy(tailRest);
+    drops.hide();
+  };
+
   /** A point given in the pig's own frame (x to its left, y up from its hooves, z ahead), in turntable space. */
   const fromPig = (x: number, y: number, z: number) =>
     new THREE.Vector3(x, y, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), PIG.turn).add(new THREE.Vector3(spot.x, TABLE.H, spot.z));
@@ -101,6 +120,23 @@ async function build(kit: LevelKit): Promise<Diorama> {
     // The camera looks at the pig and follows the lifted diorama a third of the way, so the base shows whole.
     view: { look: new THREE.Vector3(spot.x, 0.42 + lift / 3, spot.z), dist: 4.4, elev: deg(14), azim: 0 },
     focus: new THREE.Vector3(spot.x, lift + TABLE.H + 0.45, spot.z),
+    react(t) {
+      shaker.rotation.z = shakeRoll(t);
+      shaker.position.y = TABLE.H + REACTION.pivot - shakeSink(t);
+      if (tail) tail.rotation.z = tailRest.z + tailSwing(t);
+      const flying = drops.show(t);
+      if (!oinked) {
+        oinked = true;
+        REACTION.oinks.forEach((at, i) => voice.play(at - t, i === 0 ? 1 : 1.12));
+      }
+      const moving = stillMoving(t) || flying;
+      if (!moving) rest();
+      return moving;
+    },
+    reset() {
+      rest();
+      oinked = false;
+    },
     dev({ aimAtWorld, mask, uv }) {
       return {
         /** Aims at a point given in the pig's own frame: x to its left, y up from its hooves, z ahead. */
