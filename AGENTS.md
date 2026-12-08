@@ -17,6 +17,7 @@ A personal browser 3D toy: pressure-wash dirty objects clean, as satisfying as p
 
 - Commit at every visible step, with a short message a viewer would understand.
 - Tag milestones `mN-short-name`.
+- After a milestone merges into `main` and is tagged, push `main` and the tag to `origin` right away (Alex, 2026-12-08). Never push work-in-progress branches; never force-push.
 - After a milestone, add an event to the build log: expectation, what happened, commit or tag, footage path, Alex's own words if any.
 - Screenshots and screen recordings go to `../../media/007-wash-game/`, never into Git.
 
