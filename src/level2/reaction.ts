@@ -21,6 +21,8 @@ export const REACTION = {
   drops: { count: 220, over: 0.9, life: 0.7 },
   /** The two oinks, seconds from the start, after the shake. */
   oinks: [1.7, 1.98],
+  /** How high each oink sings: the second, happier one a little higher. */
+  oinkPitch: [1, 1.12],
   /** When it is all over. */
   end: 2.6,
 };
@@ -77,4 +79,12 @@ export function droplet(d: Drop, t: number): { position: [number, number, number
 /** Whether the reaction still moves, so the game doesn't fall asleep on it. */
 export function stillMoving(t: number): boolean {
   return t < REACTION.end;
+}
+
+/**
+ * The oinks still ahead `t` seconds into the reaction: how long until each, and how high it sings. One already due is
+ * skipped, not played late, so a pig posed at its end (the shelf's react(60) for a level finished before) stays quiet.
+ */
+export function oinksAhead(t: number): { delay: number; pitch: number }[] {
+  return REACTION.oinks.flatMap((at, i) => (at >= t ? [{ delay: at - t, pitch: REACTION.oinkPitch[i] }] : []));
 }

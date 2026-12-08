@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { droplet, REACTION, shakeRoll, stillMoving, tailSwing } from './reaction';
+import { droplet, oinksAhead, REACTION, shakeRoll, stillMoving, tailSwing } from './reaction';
 
 const R = REACTION;
 const samples = (from: number, to: number, f: (t: number) => number, step = 0.002) => {
@@ -69,5 +69,23 @@ describe('stillMoving', () => {
     expect(stillMoving(0)).toBe(true);
     expect(stillMoving(R.end - 0.01)).toBe(true);
     expect(stillMoving(R.end)).toBe(false);
+  });
+});
+
+describe('the oinks', () => {
+  it('are both still ahead when the reaction starts, the second a little higher', () => {
+    const t = 1 / 60;
+    const due = oinksAhead(t);
+    expect(due.map((o) => o.delay)).toEqual([R.oinks[0] - t, R.oinks[1] - t]);
+    expect(due[1].pitch).toBeGreaterThan(due[0].pitch);
+  });
+
+  it('skips an oink whose moment has passed', () => {
+    const t = (R.oinks[0] + R.oinks[1]) / 2;
+    expect(oinksAhead(t)).toEqual([{ delay: R.oinks[1] - t, pitch: R.oinkPitch[1] }]);
+  });
+
+  it('stays quiet for a pig posed at its end, as the shelf poses a level finished on an earlier visit', () => {
+    expect(oinksAhead(60)).toEqual([]);
   });
 });

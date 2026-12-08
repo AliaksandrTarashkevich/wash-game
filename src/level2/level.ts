@@ -8,7 +8,7 @@ import { MeshHit } from '../spray/meshHit';
 import { PART_ORDER, PIG_PAINT, pigStart } from './look';
 import { OinkVoice } from './oink';
 import { Droplets, flingDrops, loadPig, PIG } from './pig';
-import { REACTION, shakeRoll, shakeSink, stillMoving, tailSwing } from './reaction';
+import { oinksAhead, REACTION, shakeRoll, shakeSink, stillMoving, tailSwing } from './reaction';
 
 /** Level 2: a pig caked in mud on the turntable. Washed clean, it shakes the water off, wiggles its tail and oinks. */
 export const muddyPig: Level = {
@@ -126,7 +126,7 @@ async function build(kit: LevelKit): Promise<Diorama> {
       const flying = drops.show(t);
       if (!oinked) {
         oinked = true;
-        REACTION.oinks.forEach((at, i) => voice.play(at - t, i === 0 ? 1 : 1.12));
+        for (const o of oinksAhead(t)) voice.play(o.delay, o.pitch);
       }
       const moving = stillMoving(t) || flying;
       if (!moving) rest();
