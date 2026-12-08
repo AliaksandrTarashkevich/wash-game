@@ -3,8 +3,8 @@ import { washParts } from '../dirt/meshAtlas';
 import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
 import type { Diorama, Level, LevelKit } from '../levels/level';
 import { COTTAGE, loadCottage } from './cottage';
-import { walkEyes } from './reach';
-import { CottageWalk } from './walk';
+import { cameraEyes, walkSpots, waterEyes } from './reach';
+import { CottageWalk, WALK_VIEW } from './walk';
 
 /** Level 3: a cottage in its garden, walked as the tiny cleaner; its lantern lights up when it is clean. */
 export const cottage: Level = {
@@ -39,20 +39,46 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
 }
 `;
 
-/** Where the water can come from: the ground he can walk to, on a grid, at lance height and raised for a lob. */
-const EYES = { step: 0.05, every: 4, lance: 0.05, lob: 0.5, room: 0.02 };
+/** The ground he can walk to, on a grid (meters): where the water and the camera can come from. */
+const SPOTS = { step: 0.05, every: 4, room: 0.02 };
+/** The heights over his feet the water leaves from: the lance, and where a lobbed arc comes down from. */
+const WATER = [0.05, 0.5];
+/**
+ * How squarely the water must meet a texel for it to count (the wash's own facing, 1 head-on): a third of full speed,
+ * about 83° off square. What the stream only grazes (the shutters' inner faces, in the wedge against the wall) would
+ * wash several times slower than the rest, a sliver to hunt for: it starts clean instead.
+ */
+const SQUARE = 0.3;
+/**
+ * The follow camera's views the bake looks from: turns around him, and [pitch, distance] across what the player can
+ * set, from under his chest looking up at the eaves to high over him looking down on the roofs. A narrower view than
+ * the player's own: he aims inside the frame, not at its very edge.
+ */
+const VIEWS = {
+  yaws: 8,
+  views: [[deg(-25), 0.5], [deg(8), 1.6], [deg(15), 0.6], [deg(35), 1.6], [deg(60), 1.2]] as [number, number][],
+  fov: WALK_VIEW.fov * 0.9,
+};
 
 async function build(kit: LevelKit): Promise<Diorama> {
   const c = await loadCottage();
   const root = c.root;
   const parts = washParts(root, (meshes) => (meshes[0].userData.washMask as number | undefined) ?? 256);
-  const eyes = walkEyes(c.hits, c.solid, { start: COTTAGE.start, ground: COTTAGE.tableY, edge: COTTAGE.edge, ...EYES });
+  const spotsEvery = (every: number) => walkSpots(c.hits, c.solid, { start: COTTAGE.start, ground: COTTAGE.tableY, edge: COTTAGE.edge, ...SPOTS, every });
+  const spots = spotsEvery(SPOTS.every);
+  // The water goes through what is soft (grass, flowers, leaves), so only the solid stands in its way.
+  const occluders = c.meshes.filter((_, i) => c.solid(i));
+  const water = waterEyes(spots, WATER);
+  const views = cameraEyes(c.hits, c.solid, spots, { ...VIEWS, floor: COTTAGE.tableY });
   const look = kit.meshDirt({
     parts,
     space: root,
     start: START,
-    // The water goes through what is soft (grass, flowers, leaves), so only the solid stands in its way.
-    reach: { eyes, occluders: c.meshes.filter((_, i) => c.solid(i)) },
+    // Dirt counts where the water can reach it and some view of his shows it, to aim at.
+    reach: [
+      { eyes: water, occluders, counts: SQUARE },
+      { eyes: views, occluders },
+    ],
     hits: c.hits,
   });
   parts.forEach((part, i) => {
@@ -96,9 +122,11 @@ async function build(kit: LevelKit): Promise<Diorama> {
     dev({ mask, uv }) {
       return {
         walk,
-        eyes: eyes.length,
-        /** The spots of ground he can walk to, as the reach bake used them: [x, ground y, z]. */
-        stands: () => eyes.slice(0, eyes.length / 2).map((e) => [e.point.x, e.point.y - EYES.lance, e.point.z]),
+        eyes: { water: water.length, views: views.length },
+        /** The spots of ground he can walk to, every `every` steps of the walking grid (the reach bake's by default): [x, ground y, z]. */
+        stands(every = SPOTS.every): number[][] {
+          return (every === SPOTS.every ? spots : spotsEvery(every)).map((p) => p.toArray());
+        },
         /** Stands him at (x, z) facing yaw (0 looks toward +z), the camera behind him. */
         place: (x: number, z: number, yaw: number) => walk.place(x, z, yaw),
         /** Holds the stick at (fwd, side) as the keys would, or lets go (null). */
