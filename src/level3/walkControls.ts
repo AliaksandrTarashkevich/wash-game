@@ -48,31 +48,36 @@ export class WalkControls {
   private gestureScale: number | null = null;
   private wheelScroll = false;
   private scrollAt = -Infinity;
+  /** Ends every listener at once (dispose). */
+  private readonly off = new AbortController();
 
   constructor(el: HTMLElement) {
-    el.addEventListener('wheel', (e) => this.onWheel(e as WheelEvent), { passive: false });
-    el.addEventListener('gesturestart', (e) => {
+    const signal = this.off.signal;
+    const listen = (t: EventTarget, type: string, fn: (e: Event) => void, opts: AddEventListenerOptions = {}) =>
+      t.addEventListener(type, fn, { ...opts, signal });
+    listen(el, 'wheel', (e) => this.onWheel(e as WheelEvent), { passive: false });
+    listen(el, 'gesturestart', (e) => {
       e.preventDefault();
       this.gestureScale = 1;
     });
-    el.addEventListener('gesturechange', (e) => {
+    listen(el, 'gesturechange', (e) => {
       e.preventDefault();
       const s = Math.max(0.05, (e as SafariGestureEvent).scale);
       if (this.gestureScale !== null) this.zoom *= this.gestureScale / s;
       this.gestureScale = s;
     });
-    el.addEventListener('gestureend', (e) => {
+    listen(el, 'gestureend', (e) => {
       e.preventDefault();
       this.gestureScale = null;
     });
-    el.addEventListener('contextmenu', (e) => e.preventDefault());
-    el.addEventListener('pointerdown', (e) => {
+    listen(el, 'contextmenu', (e) => e.preventDefault());
+    listen(el, 'pointerdown', (e) => {
       const p = e as PointerEvent;
       if (p.button !== 2) return;
       this.drag = { x: p.clientX, y: p.clientY };
       capture(el, p.pointerId);
     });
-    el.addEventListener('pointermove', (e) => {
+    listen(el, 'pointermove', (e) => {
       const p = e as PointerEvent;
       // With another button held, the right button's press or release arrives as a move: follow `buttons`.
       if ((p.buttons & 2) === 0) {
@@ -88,24 +93,35 @@ export class WalkControls {
     const endDrag = (e: Event) => {
       if (((e as PointerEvent).buttons & 2) === 0 || e.type === 'pointercancel') this.drag = null;
     };
-    el.addEventListener('pointerup', endDrag);
-    el.addEventListener('pointercancel', endDrag);
+    listen(el, 'pointerup', endDrag);
+    listen(el, 'pointercancel', endDrag);
 
-    window.addEventListener('keydown', (e) => {
+    listen(window, 'keydown', (e) => {
       const k = e as KeyboardEvent;
       if (k.metaKey || k.ctrlKey || k.altKey) return;
       if (k.code in WALK_KEYS || k.code === 'KeyQ' || k.code === 'KeyE') this.keys.add(k.code);
     });
     // macOS sends no keyup for keys let go while Cmd is down, so Cmd coming up releases them all.
-    window.addEventListener('keyup', (e) => {
+    listen(window, 'keyup', (e) => {
       const k = e as KeyboardEvent;
       if (k.key === 'Meta') this.keys.clear();
       else this.keys.delete(k.code);
     });
-    window.addEventListener('blur', () => {
+    listen(window, 'blur', () => {
       this.keys.clear();
       this.drag = null;
     });
+  }
+
+  /** Stops listening and lets go of everything held: the level went back to the shelf. */
+  dispose(): void {
+    this.off.abort();
+    this.keys.clear();
+    this.drag = null;
+    this.gestureScale = null;
+    this.yaw = 0;
+    this.pitch = 0;
+    this.zoom = 1;
   }
 
   /** +1 walking away from the camera (W), -1 toward it (S). */

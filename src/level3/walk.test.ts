@@ -54,6 +54,29 @@ describe('CottageWalk', () => {
     expect(camera.fov).toBeGreaterThan(30);
   });
 
+  it('gives the lens and the keys back for the shelf, and takes them again at the table', () => {
+    const g = garden();
+    const press = (type: 'keydown' | 'keyup') => window.dispatchEvent(Object.assign(new Event(type), { code: 'KeyW', key: 'w' }));
+    settle(g);
+    // A second setup (the page opened at the table, then arrived there again) still gives back the lens it first found.
+    g.walk.setup(g.camera, Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLElement);
+    g.walk.release(g.camera);
+    expect([g.camera.fov, g.camera.near]).toEqual([24, 0.05]);
+    // On the shelf the keys do nothing.
+    const at = g.walk.walker.pos.clone();
+    press('keydown');
+    settle(g, 30);
+    expect(g.walk.walker.pos.distanceTo(at)).toBeLessThan(1e-6);
+    press('keyup');
+    // Back at the table: his lens, and the keys walk him again.
+    g.walk.setup(g.camera, Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLElement);
+    expect(g.camera.fov).toBeGreaterThan(30);
+    press('keydown');
+    settle(g, 30);
+    press('keyup');
+    expect(g.walk.walker.pos.distanceTo(at)).toBeGreaterThan(0.02);
+  });
+
   it('puts the camera behind him in world space, wherever the table stands', () => {
     const g = garden();
     settle(g);

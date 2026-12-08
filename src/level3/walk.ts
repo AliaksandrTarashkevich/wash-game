@@ -60,6 +60,8 @@ export class CottageWalk {
   /** Scripted walking for checks: the stick held at [fwd, side] instead of the keys. */
   stick: [number, number] | null = null;
   private controls: WalkControls | null = null;
+  /** The lens the camera had before setup took it, to give back on release. */
+  private lens: { fov: number; near: number } | null = null;
   private hits: MeshHit;
   private face: number;
   private lob: Lob | null = null;
@@ -98,12 +100,26 @@ export class CottageWalk {
     return this.face;
   }
 
-  /** Takes over the camera's lens and listens to the keys and the trackpad on the canvas. */
+  /** Takes over the camera's lens and listens to the keys and the trackpad on the canvas; again after a release. */
   setup(camera: THREE.PerspectiveCamera, el: HTMLElement): void {
+    this.lens ??= { fov: camera.fov, near: camera.near };
     camera.fov = WALK_VIEW.fov;
     camera.near = WALK_VIEW.near;
     camera.updateProjectionMatrix();
+    this.controls?.dispose();
     this.controls = new WalkControls(el);
+    this.changed = true;
+  }
+
+  /** Gives the lens back as setup found it and stops listening: the level goes back to the shelf. */
+  release(camera: THREE.PerspectiveCamera): void {
+    this.controls?.dispose();
+    this.controls = null;
+    if (!this.lens) return;
+    camera.fov = this.lens.fov;
+    camera.near = this.lens.near;
+    camera.updateProjectionMatrix();
+    this.lens = null;
   }
 
   /** Moves him by the keys (or the scripted stick) and puts the camera behind him. Call once a frame, before land(). */

@@ -102,8 +102,10 @@ export interface DevKit {
 
 /** A level walked as the tiny cleaner (Diorama.walk). Points are in turntable space unless they say otherwise. */
 export interface Walk {
-  /** Takes over the camera's lens and listens to the keys and the trackpad on the canvas. Called once. */
+  /** Takes over the camera's lens and listens to the keys and the trackpad on the canvas: each time the level gets the table. */
   setup(camera: THREE.PerspectiveCamera, el: HTMLElement): void;
+  /** Gives the lens back as setup found it and stops listening: the level is going back to the shelf. */
+  release(camera: THREE.PerspectiveCamera): void;
   /** Moves the cleaner and puts the camera behind him. Called every frame, before the water. */
   update(dt: number, camera: THREE.PerspectiveCamera): void;
   /** Whether he, his camera or a held key still moves anything: the game doesn't sleep until all are still. */

@@ -45,6 +45,20 @@ describe('WalkControls', () => {
     window.dispatchEvent(key('keyup', 'ArrowLeft'));
   });
 
+  it('hears nothing once disposed, and lets go of what was held: the level went back to the shelf', () => {
+    const { el, controls } = setup();
+    window.dispatchEvent(key('keydown', 'KeyW'));
+    expect(controls.held).toBe(true);
+    controls.dispose();
+    expect(controls.held).toBe(false);
+    window.dispatchEvent(key('keydown', 'KeyD'));
+    el.dispatchEvent(wheel({ deltaX: 20, timeStamp: 1000 }));
+    el.dispatchEvent(pointer('pointerdown', { button: 2, buttons: 2, clientX: 0, clientY: 0 }));
+    el.dispatchEvent(pointer('pointermove', { buttons: 2, clientX: 40, clientY: 30 }));
+    expect([controls.fwd, controls.side, controls.held]).toEqual([0, 0, false]);
+    expect(controls.take(1 / 60)).toEqual({ yaw: 0, pitch: 0, zoom: 1 });
+  });
+
   it('lets go of every key when Cmd comes up: macOS drops their keyup while Cmd is held', () => {
     const { controls } = setup();
     window.dispatchEvent(key('keydown', 'KeyW'));
