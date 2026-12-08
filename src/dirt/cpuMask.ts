@@ -1,4 +1,4 @@
-import { FACE, GIVE, RINSE, SETTLE, facing, soaking, sprayInputs, type SprayStamp } from './mask';
+import { FACE, PASS, RINSE, RUNOFF, SETTLE, WET, facing, peel, reaching, soaking, sprayInputs, spotWork, wetFilm, type SprayStamp } from './mask';
 import { SPREAD } from './glsl';
 import { FRAME, wallFrames } from '../level1/frames';
 
@@ -140,27 +140,6 @@ function startMoss(h: number, up: number, below: number, corner: number, px: num
   return m;
 }
 
-type V3 = { x: number; y: number; z: number };
-let offD = 0;
-let offSpot = 0;
-/**
- * From a point of the face plane (z = 0) to a 3D segment, into offD (round) and offSpot (the part across the stream
- * shrunk by the stretch). GLSL: segOffset.
- */
-function segOffset(px: number, py: number, a: V3, b: V3, across: V3, stretch: number): void {
-  const abx = b.x - a.x;
-  const aby = b.y - a.y;
-  const abz = b.z - a.z;
-  const t = clamp01(((px - a.x) * abx + (py - a.y) * aby + -a.z * abz) / Math.max(abx * abx + aby * aby + abz * abz, 1e-10));
-  const ox = px - a.x - abx * t;
-  const oy = py - a.y - aby * t;
-  const oz = -a.z - abz * t;
-  const side = ox * across.x + oy * across.y + oz * across.z;
-  const d2 = ox * ox + oy * oy + oz * oz;
-  offD = Math.sqrt(d2);
-  offSpot = Math.sqrt(Math.max(d2 - side * side * (1 - 1 / (stretch * stretch)), 0));
-}
-
 /**
  * The dirt on a vertical strip of the wall's face, x0..x1 meters, full height, `texel` meters per texel.
  * `seed` is the front patch's noise offset (patchSeed of its index), so the twin draws the same patterns.
@@ -244,44 +223,69 @@ export class CpuMask {
     if (!stamp && this.wetLeft <= 0) return;
     this.wetLeft -= dt;
     const s = sprayInputs(dt, stamp);
-    const wetRadius = 0.075;
     const cosIn = -s.dir.z;
     const face = facing(cosIn);
     const soak = soaking(cosIn);
     const drip = s.drip / this.ty;
     const d0 = Math.floor(drip);
     const df = drip - d0;
-    const { cols, rows, dirt, wet, nextDirt } = this;
-    const hit = [0, 1, 2].map((l) => s.dose * s.power * GIVE[l]);
-    const reach = Math.max(wetRadius, s.radius * s.stretch);
+    const { cols, rows, dirt, wet, nextDirt, nextWet } = this;
+    const { a, b, dir, across, spread, half, round } = s;
+    // The slide and the texels' offsets in the plane square to the stream (texels sit at z = 0).
+    const mx = (b.x - a.x) * across.x + (b.y - a.y) * across.y + (b.z - a.z) * across.z;
+    const my = (b.x - a.x) * spread.x + (b.y - a.y) * spread.y + (b.z - a.z) * spread.z;
+    const slideDepth = Math.abs((b.x - a.x) * dir.x + (b.y - a.y) * dir.y + (b.z - a.z) * dir.z) / 2;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const reachY = Math.abs(a.y - b.y) / 2 + (Math.max(half[0], half[1]) + WET.margin) / Math.max(Math.abs(spread.y), 0.2);
+    const inside = [0];
+    // A texel's layers between the spray and the running water, unrounded, as in the shader.
+    const d = [0, 0, 0];
     for (let j = 0; j < rows; j++) {
       const y = this.y(j);
       const r0 = Math.min(rows - 1, j + d0) * cols;
       const r1 = Math.min(rows - 1, j + d0 + 1) * cols;
-      const near = stamp !== null && Math.abs(y - (s.a.y + s.b.y) / 2) < Math.abs(s.a.y - s.b.y) / 2 + reach;
+      const near = stamp !== null && Math.abs(y - midY) < reachY;
       for (let i = 0; i < cols; i++) {
         const k = j * cols + i;
-        if (near) segOffset(this.xs[i], y, s.a, s.b, s.across, s.stretch);
-        const d = near ? offD : 1e9;
-        const spot = near ? (1 - smoothstep(0.2, 1, offSpot / s.radius)) * face : 0;
+        const x = this.xs[i];
+        for (let l = 0; l < 3; l++) d[l] = dirt[k * 3 + l];
+        let film = 0;
+        let poured = 0;
+        if (near) {
+          const ox = x - a.x;
+          const oy = y - a.y;
+          const oz = -a.z;
+          const qx = ox * across.x + oy * across.y + oz * across.z;
+          const qy = ox * spread.x + oy * spread.y + oz * spread.z;
+          const depth = Math.abs((x - midX) * dir.x + (y - midY) * dir.y + (0 - (a.z + b.z) / 2) * dir.z) - slideDepth;
+          const reach = reaching(depth);
+          const pass = spotWork(qx, qy, mx, my, half, round, dt, inside);
+          peel(d, 0, s.power * reach * face * (pass + PASS.hold * inside[0]));
+          film = s.wetOn * reach * soak * wetFilm(qx, qy, mx, my, half, round);
+          poured = RUNOFF.pour * inside[0] * reach * soak;
+        }
         const above = wet[r0 + i] * (1 - df) + wet[r1 + i] * df;
         const carried = above * s.dripKeep * this.lane[i];
         const running = Math.max(carried - 1, 0) * s.rinse;
-        for (let l = 0; l < 3; l++) {
-          const a = Math.max(dirt[k * 3 + l] - hit[l] * spot, 0);
-          nextDirt[k * 3 + l] = Math.max(a - running * RINSE[l], 0);
-        }
+        for (let l = 0; l < 3; l++) nextDirt[k * 3 + l] = Math.max(d[l] - running * RINSE[l], 0);
         const own = wet[k] > 1 ? Math.max(wet[k] - s.drain, 1) : wet[k];
         let w = Math.max(own, carried);
         if (w <= 1) w = Math.max(w - s.dry, 0);
-        const film = s.wetOn * (1 - smoothstep(0.5, 1, d / wetRadius)) * soak;
         w = Math.max(w, film);
-        if (w >= 1) w = Math.min(w + film * s.water, s.wetMax);
-        this.nextWet[k] = w;
+        if (w >= 1) w = Math.min(w + poured, s.wetMax);
+        nextWet[k] = w;
       }
     }
     [this.dirt, this.nextDirt] = [this.nextDirt, this.dirt];
     [this.wet, this.nextWet] = [this.nextWet, this.wet];
+  }
+
+  /** The wetness of the texel at face point (x, y). */
+  wetAt(x: number, y: number): number {
+    const i = Math.min(this.cols - 1, Math.max(0, Math.floor((x - this.x0) / this.tx)));
+    const j = Math.min(this.rows - 1, Math.max(0, Math.floor(y / this.ty)));
+    return this.wet[j * this.cols + i];
   }
 
   /** How much of a layer is on the texel. */

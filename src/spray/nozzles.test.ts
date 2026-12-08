@@ -4,6 +4,7 @@ import { CpuMask } from '../dirt/cpuMask';
 import { StrokeTracker } from '../dirt/stamp';
 import { layoutAtlas, patchSeed } from '../dirt/atlas';
 import { FRAME, wallFrames } from '../level1/frames';
+import { courseHeight } from '../wall';
 import { NOZZLES, nozzleForKey, type Nozzle } from './nozzles';
 
 const dt = 1 / 60;
@@ -20,7 +21,21 @@ function grimy(): CpuMask {
 
 function spray(mask: CpuMask, nozzle: Nozzle, path: [number, number][]): void {
   const tracker = new StrokeTracker();
-  for (const [x, y] of path) mask.update(dt, tracker.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir: INTO }, dt, nozzle));
+  for (const [x, y] of path) mask.update(dt, tracker.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir: INTO }, nozzle));
+}
+
+/** Where one frame of holding the nozzle still at (0.65, 0.45) took grime off: its width and height in meters. */
+function footprint(nozzle: Nozzle): { w: number; h: number } {
+  const mask = grimy();
+  spray(mask, nozzle, [[0.65, 0.45]]);
+  const i0 = Math.floor((0.65 - STRIP.x0) / STRIP.texel);
+  const j0 = Math.floor(0.45 / STRIP.texel);
+  const touched = (i: number, j: number) => mask.amount('grime', i, j) < 0.95 - 1e-3;
+  let across = 0;
+  for (let i = 0; i < mask.cols; i++) if (touched(i, j0)) across++;
+  let upDown = 0;
+  for (let j = 0; j < mask.rows; j++) if (touched(i0, j)) upDown++;
+  return { w: across * STRIP.texel, h: upDown * STRIP.texel };
 }
 
 describe('nozzles', () => {
@@ -30,41 +45,39 @@ describe('nozzles', () => {
     expect(nozzleForKey('3')).toBeNull();
   });
 
-  it('the 25° fan clears more grime per second than the 0° jet', () => {
-    // Back and forth at 12 cm/s for 4 s, rows 4 cm apart.
+  it('the 25° fan sprays an upright strip about three brick courses tall and 1.5 cm wide', () => {
+    const { w, h } = footprint(NOZZLES.fan25);
+    expect(w).toBeGreaterThanOrEqual(0.0125);
+    expect(w).toBeLessThanOrEqual(0.0175);
+    expect(h / courseHeight()).toBeGreaterThan(2.5);
+    expect(h / courseHeight()).toBeLessThan(3.5);
+  });
+
+  it('the 0° jet sprays a round spot about 2 cm across', () => {
+    const { w, h } = footprint(NOZZLES.jet0);
+    expect(w).toBeGreaterThanOrEqual(0.015);
+    expect(w).toBeLessThanOrEqual(0.025);
+    expect(h).toBeCloseTo(w, 2);
+  });
+
+  it('the 25° fan clears more grime in the same strokes than the 0° jet', () => {
+    // Back and forth at 60 cm/s for 4 s, rows 10 cm apart.
     const path: [number, number][] = [];
     let x = 0.45;
-    let y = 0.6;
+    let y = 0.7;
     let dir = 1;
     for (let t = 0; t < 4; t += dt) {
       path.push([x, y]);
-      x += dir * 0.12 * dt;
+      x += dir * 0.6 * dt;
       if (x > 0.85 || x < 0.45) {
         dir = -dir;
-        y -= 0.04;
+        y = y - 0.1 < 0.15 ? 0.7 : y - 0.1;
       }
     }
     const fan = grimy();
     const jet = grimy();
     spray(fan, NOZZLES.fan25, path);
     spray(jet, NOZZLES.jet0, path);
-    expect(fan.cleanCount()).toBeGreaterThan(jet.cleanCount() * 1.5);
-  });
-
-  it("the fan's spot reaches 1.5 times as far across the stream as up and down", () => {
-    // One frame, before any water runs: what came off is the spot's own shape.
-    const mask = grimy();
-    spray(mask, NOZZLES.fan25, [[0.65, 0.45]]);
-    const i0 = Math.round((0.65 - STRIP.x0) / ((STRIP.x1 - STRIP.x0) / mask.cols) - 0.5);
-    const j0 = Math.round(0.45 / (mask.y(1) - mask.y(0)) - 0.5);
-    const removed = (i: number, j: number) => 0.95 - mask.amount('grime', i, j);
-    const half = removed(i0, j0) / 2;
-    expect(half).toBeGreaterThan(0);
-    let across = 0;
-    for (let i = 0; i < mask.cols; i++) if (removed(i, j0) > half) across++;
-    let upDown = 0;
-    for (let j = 0; j < mask.rows; j++) if (removed(i0, j) > half) upDown++;
-    expect(across / upDown).toBeGreaterThan(1.35);
-    expect(across / upDown).toBeLessThan(1.65);
+    expect(fan.cleanCount()).toBeGreaterThan(jet.cleanCount() * 2);
   });
 });

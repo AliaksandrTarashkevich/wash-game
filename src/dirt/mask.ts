@@ -3,44 +3,60 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { WALL, wallHeight } from '../wall';
 import { TABLE } from '../props';
 import { ATLAS } from './atlas';
-import { NOISE_GLSL, SPREAD_GLSL, START_GLSL } from './glsl';
+import { NOISE_GLSL, SPREAD, SPREAD_GLSL, START_GLSL } from './glsl';
 import type { SurfaceAtlas } from './surfaces';
 
 /** The wall's front face in meters: the front patch of the wall frame spans it. */
 export const FACE = { W: WALL.W, H: wallHeight() };
 
-/** One frame of spraying: the segment the spot swept, on the table, and the way the water flew. */
+/** One frame of spraying: the segment the spot slid along, on the table, and the way the water flew. */
 export interface SprayStamp {
-  /** Ends of the swept segment, in turntable space. */
+  /** Ends of the slide, in turntable space. */
   a: THREE.Vector3;
   b: THREE.Vector3;
   /** Direction the water travels, turntable space, unit length. */
   dir: THREE.Vector3;
   /** The frame the spot is on. */
   frame: number;
-  dose: number;
-  /** The nozzle's spot: radius in meters, `stretch` times wider across the stream; and how much harder than the fan it hits. */
-  radius: number;
-  stretch: number;
+  /**
+   * The nozzle's spot in the plane square to the stream, in meters: half its width across the stream and half its
+   * height along the fan, which stands upright. Round: a round spot of radius half[0].
+   */
+  half: [number, number];
+  round: boolean;
+  /** How many passes each of its passes is worth. */
   power: number;
   wet: boolean;
 }
 
 /**
- * The three kinds of dirt, in the mask's R, G and B. tough: how hard a layer holds on (each frame the spray takes
- * dose × nozzle power / tough off it); rinse: whether running water takes it off too. Mud comes off at a touch,
- * grime takes some work, moss holds on.
+ * How the spray works dirt off, counted in passes. Each time the spot sweeps right across a texel is one pass, however
+ * fast, unless the spot crosses it in under fast[1] seconds: then the pass counts for less, and under fast[0] for
+ * nothing. Holding the spot on a texel is worth `hold` passes a second. The nozzle's power multiplies both. A texel
+ * more than `depth` meters in front of or behind the spot, along the stream, is out of its reach.
+ */
+export const PASS = { hold: 3, fast: [0.004, 0.008] as const, depth: 0.06 };
+
+/**
+ * The three kinds of dirt, in the mask's R, G and B. They lie moss on top, then mud, then grime, and come off in that
+ * order, a layer at a time. passes: passes of the fan it takes to clear a full layer; rinse: whether running water
+ * takes it off too. Mud comes off in one pass, grime in one or two, moss in three.
  */
 export const LAYERS = {
-  mud: { tough: 0.35, rinse: 1 },
-  grime: { tough: 1, rinse: 1 },
-  moss: { tough: 4, rinse: 0 },
+  mud: { passes: 0.8, rinse: 1 },
+  grime: { passes: 1.5, rinse: 1 },
+  moss: { passes: 3, rinse: 0 },
 };
 const ORDER = [LAYERS.mud, LAYERS.grime, LAYERS.moss];
-/** Per channel R, G, B: how readily the spray takes each layer off, and running water. */
-export const GIVE = ORDER.map((l) => 1 / l.tough);
-export const RINSE = ORDER.map((l) => l.rinse / l.tough);
+const SPREADS = [SPREAD.mud, SPREAD.grime, SPREAD.moss];
+/** Per channel R, G, B: the amount under which a layer shows nowhere, whatever its pattern. */
+export const LOW = SPREADS.map((s) => 0.5 - s / 2);
+/** Per channel: passes per unit of a layer above LOW, so that a full layer takes `passes`. */
+export const COST = ORDER.map((l, i) => l.passes / (1 - LOW[i]));
+/** Per channel: how readily running water takes a layer off. */
+export const RINSE = ORDER.map((l) => l.rinse / l.passes);
 const vec3 = (v: number[]) => `vec3(${v.map((x) => x.toFixed(6)).join(', ')})`;
+const float = (x: number) => x.toFixed(6);
 
 const VERT = /* glsl */ `
 varying vec2 vUv;
@@ -87,17 +103,17 @@ void main() {
 }
 `;
 
-/** Wetness: how far around the spot the spray soaks the wall, and how long the wall takes to dry. */
-export const WET = { radius: 0.075, dryTime: 9 };
+/** Wetness: how far past the spot's edge the spray soaks the wall at once, and how long the wall takes to dry. */
+export const WET = { margin: 0.02, dryTime: 9 };
 /** Water running down from wet spots: speed in m/s and how fast a rivulet thins out per meter. */
 export const DRIP = { speed: 0.08, fade: 5.8 };
 /**
  * Runoff: where the spray pours more water than the wall holds, wetness climbs above 1 (up to 1 + max) and runs
- * down the lanes. Only that running water rinses grime off, so clean drip trails grow under carefully washed spots
- * and never under a quick wave. soak: runoff per unit of dose; drain: runoff per second that stops once the spray
- * moves on; rinse: grime per second that running water takes off, per unit of runoff.
+ * down the lanes. Only that running water rinses grime off, so clean drip trails grow under slowly washed spots
+ * and never under a quick wave. pour: runoff per second under the spot; drain: runoff per second that stops once the
+ * spray moves on; rinse: grime per second that running water takes off, per unit of runoff.
  */
-export const RUNOFF = { soak: 4, max: 2, drain: 2, rinse: 2 };
+export const RUNOFF = { pour: 16, max: 2, drain: 2, rinse: 2 };
 /** Seconds the spray pass keeps running after the last spray: the runoff drains, then the wall dries. */
 export const SETTLE = WET.dryTime + RUNOFF.max / RUNOFF.drain + 1;
 
@@ -106,7 +122,7 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 const UP = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
 
-/** Level and square to the stream: the direction a fan nozzle spreads its spot along. */
+/** Level and square to the stream: the width of the fan's strip. */
 function acrossStream(dir: THREE.Vector3): THREE.Vector3 {
   const a = new THREE.Vector3().crossVectors(dir, UP);
   return a.lengthSq() < 1e-6 ? X.clone() : a.normalize();
@@ -115,21 +131,24 @@ function acrossStream(dir: THREE.Vector3): THREE.Vector3 {
 /** The spray pass's inputs for one frame. Shared with the CPU twin of the pass that the tests run. */
 export function sprayInputs(dt: number, stamp: SprayStamp | null) {
   const drip = DRIP.speed * dt;
+  const dir = stamp ? stamp.dir : DOWN;
+  const across = acrossStream(dir);
   return {
     a: stamp ? stamp.a : OFF,
     b: stamp ? stamp.b : OFF,
-    dir: stamp ? stamp.dir : DOWN,
-    dose: stamp ? stamp.dose : 0,
-    radius: stamp ? stamp.radius : 1,
-    stretch: stamp ? stamp.stretch : 1,
-    across: acrossStream(stamp ? stamp.dir : DOWN),
+    dir,
+    across,
+    /** Square to the stream and as upright as it can be: the fan's strip stands along it. */
+    spread: new THREE.Vector3().crossVectors(across, dir).normalize(),
+    half: stamp ? stamp.half : ([0, 0] as [number, number]),
+    round: stamp?.round ?? false,
     power: stamp ? stamp.power : 0,
+    dt,
     wetOn: stamp?.wet ? 1 : 0,
     dry: dt / WET.dryTime,
     /** Meters the running water travels this frame. */
     drip,
     dripKeep: Math.exp(-DRIP.fade * drip),
-    water: (stamp ? stamp.dose : 0) * RUNOFF.soak,
     drain: RUNOFF.drain * dt,
     rinse: RUNOFF.rinse * dt,
     wetMax: 1 + RUNOFF.max,
@@ -140,48 +159,196 @@ export function sprayInputs(dt: number, stamp: SprayStamp | null) {
 export const facing = (cos: number) => smoothstep(0, 0.35, cos);
 /** Water soaks only surfaces that face the spray at all. */
 export const soaking = (cos: number) => smoothstep(-0.05, 0.15, cos);
+/** Whether a texel is within the spot's reach along the stream, from its distance in front of or behind the slide. */
+export const reaching = (depth: number) => 1 - smoothstep(PASS.depth, PASS.depth + 0.02, depth);
 
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 }
 
-// One frame: dirt comes off along the swept segment, strongest in the middle of the spot and on surfaces that face
-// the water, each layer as readily as its toughness allows; the spray soaks a wider spot, water runs down the side
-// faces in a few thin rivulets and rinses off what isn't moss, everything dries.
+/**
+ * The spot's work on one texel this frame: spotWork in SPRAY_FRAG. The spot slides by (mx, my) in the plane square to
+ * the stream; (qx, qy) is the texel from where the slide starts, in that plane. Returns the share of a whole pass the
+ * spot made over the texel, counted down when it crossed too quickly (PASS.fast); inside[0] gets the seconds the
+ * texel spent under the spot. Summed over a stroke, a texel the spot sweeps right across gets exactly one pass.
+ */
+export function spotWork(qx: number, qy: number, mx: number, my: number, half: readonly [number, number], round: boolean, dt: number, inside: number[]): number {
+  inside[0] = 0;
+  const len = Math.hypot(mx, my);
+  if (len < 1e-6) {
+    const under = round ? qx * qx + qy * qy <= half[0] * half[0] : Math.abs(qx) <= half[0] && Math.abs(qy) <= half[1];
+    if (under) inside[0] = dt;
+    return 0;
+  }
+  const ux = mx / len;
+  const uy = my / len;
+  // The stretch of the slide, s0..s1 (meters from its start, along it), over which the texel is under the spot.
+  let s0 = -1e9;
+  let s1 = 1e9;
+  if (round) {
+    const t = qx * ux + qy * uy;
+    const d2 = qx * qx + qy * qy - t * t;
+    const r2 = half[0] * half[0];
+    if (d2 >= r2) return 0;
+    const w = Math.sqrt(r2 - d2);
+    s0 = t - w;
+    s1 = t + w;
+  } else {
+    if (Math.abs(ux) < 1e-6) {
+      if (Math.abs(qx) > half[0]) return 0;
+    } else {
+      const lo = (qx - half[0]) / ux;
+      const hi = (qx + half[0]) / ux;
+      s0 = Math.max(s0, Math.min(lo, hi));
+      s1 = Math.min(s1, Math.max(lo, hi));
+    }
+    if (Math.abs(uy) < 1e-6) {
+      if (Math.abs(qy) > half[1]) return 0;
+    } else {
+      const lo = (qy - half[1]) / uy;
+      const hi = (qy + half[1]) / uy;
+      s0 = Math.max(s0, Math.min(lo, hi));
+      s1 = Math.min(s1, Math.max(lo, hi));
+    }
+    if (s1 <= s0) return 0;
+  }
+  const e = Math.max(Math.min(s1, len) - Math.max(s0, 0), 0);
+  if (e <= 0) return 0;
+  const c = s1 - s0;
+  inside[0] = (dt * e) / len;
+  return (e / c) * smoothstep(PASS.fast[0], PASS.fast[1], (c * dt) / len);
+}
+
+/** The wet film: 1 under the spot slid along (mx, my), fading out WET.margin past its edge. GLSL: in SPRAY_FRAG. */
+export function wetFilm(qx: number, qy: number, mx: number, my: number, half: readonly [number, number], round: boolean): number {
+  const mm = mx * mx + my * my;
+  const t = mm > 1e-12 ? Math.min(1, Math.max(0, (qx * mx + qy * my) / mm)) : 0;
+  const ox = Math.abs(qx - mx * t);
+  const oy = Math.abs(qy - my * t);
+  if (round) return 1 - smoothstep(half[0], half[0] + WET.margin, Math.hypot(ox, oy));
+  return (1 - smoothstep(half[0], half[0] + WET.margin, ox)) * (1 - smoothstep(half[1], half[1] + WET.margin, oy));
+}
+
+const PEEL = [2, 0, 1];
+/**
+ * Takes `work` passes' worth off a texel's layers, d[k] mud, d[k + 1] grime, d[k + 2] moss: from the top, moss, then
+ * mud, then grime. The last of a layer, too little to show, goes with it. GLSL: peel in SPRAY_FRAG.
+ */
+export function peel(d: { [i: number]: number }, k: number, work: number): void {
+  if (work <= 0) return;
+  for (const l of PEEL) {
+    const amount = d[k + l];
+    if (amount <= 0) continue;
+    const need = Math.max(amount - LOW[l], 0) * COST[l];
+    if (work < need) {
+      d[k + l] = amount - work / COST[l];
+      return;
+    }
+    d[k + l] = 0;
+    work -= need;
+  }
+}
+
+// One frame: the spot slides over the surfaces and takes dirt off a layer at a time, a layer per pass, on whatever
+// faces the water; the spray soaks the spot and a narrow margin at once, water runs down the side faces in a few thin
+// rivulets and rinses off what isn't moss, everything dries.
 const SPRAY_FRAG = (glsl: string) => /* glsl */ `
 uniform sampler2D uPrev;
 uniform vec3 uA;
 uniform vec3 uB;
 uniform vec3 uDir;
-uniform float uRadius;
-uniform float uDose;
-uniform float uPower;
 uniform vec3 uAcross;
-uniform float uStretch;
-const vec3 W_GIVE = ${vec3(GIVE)};
+uniform vec3 uSpread;
+uniform vec2 uHalf;
+uniform float uRound;
+uniform float uPower;
+uniform float uDt;
+const float W_HOLD = ${float(PASS.hold)};
+const vec2 W_FAST = vec2(${float(PASS.fast[0])}, ${float(PASS.fast[1])});
+const float W_DEPTH = ${float(PASS.depth)};
+const vec3 W_LOW = ${vec3(LOW)};
+const vec3 W_COST = ${vec3(COST)};
 const vec3 W_RINSE = ${vec3(RINSE)};
-uniform float uWetRadius;
+const float W_MARGIN = ${float(WET.margin)};
+const float W_POUR = ${float(RUNOFF.pour)};
 uniform float uWetOn;
 uniform float uDry;
 uniform float uDrip;
 uniform float uDripKeep;
-uniform float uWater;
 uniform float uDrain;
 uniform float uRinse;
 uniform float uWetMax;
 ${glsl}
 ${TEXEL_GLSL}
 ${NOISE_GLSL}
-// From p to the swept segment: d is the offset, round; spot is the same distance with the part across the stream
-// shrunk by the nozzle's stretch, so a fan's spot reaches stretch times farther sideways.
-void segOffset(vec3 p, vec3 a, vec3 b, out float d, out float spot) {
-  vec3 ab = b - a;
-  float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
-  vec3 o = p - a - ab * t;
-  float side = dot(o, uAcross);
-  d = length(o);
-  spot = sqrt(max(d * d - side * side * (1.0 - 1.0 / (uStretch * uStretch)), 0.0));
+// The spot's work on this texel this frame (spotWork in mask.ts): q is the texel from where the slide starts and mv the
+// slide, both in the plane square to the stream. Returns the share of a whole pass the spot made over the texel,
+// counted down when it crossed too quickly; inside gets the seconds the texel spent under the spot.
+float spotWork(vec2 q, vec2 mv, out float inside) {
+  inside = 0.0;
+  float len = length(mv);
+  if (len < 1e-6) {
+    bool under = uRound > 0.5 ? dot(q, q) <= uHalf.x * uHalf.x : (abs(q.x) <= uHalf.x && abs(q.y) <= uHalf.y);
+    if (under) inside = uDt;
+    return 0.0;
+  }
+  vec2 u = mv / len;
+  float s0 = -1e9;
+  float s1 = 1e9;
+  if (uRound > 0.5) {
+    float tq = dot(q, u);
+    float d2 = dot(q, q) - tq * tq;
+    float r2 = uHalf.x * uHalf.x;
+    if (d2 >= r2) return 0.0;
+    float w = sqrt(r2 - d2);
+    s0 = tq - w;
+    s1 = tq + w;
+  } else {
+    if (abs(u.x) < 1e-6) {
+      if (abs(q.x) > uHalf.x) return 0.0;
+    } else {
+      float lo = (q.x - uHalf.x) / u.x;
+      float hi = (q.x + uHalf.x) / u.x;
+      s0 = max(s0, min(lo, hi));
+      s1 = min(s1, max(lo, hi));
+    }
+    if (abs(u.y) < 1e-6) {
+      if (abs(q.y) > uHalf.y) return 0.0;
+    } else {
+      float lo = (q.y - uHalf.y) / u.y;
+      float hi = (q.y + uHalf.y) / u.y;
+      s0 = max(s0, min(lo, hi));
+      s1 = min(s1, max(lo, hi));
+    }
+    if (s1 <= s0) return 0.0;
+  }
+  float e = max(min(s1, len) - max(s0, 0.0), 0.0);
+  if (e <= 0.0) return 0.0;
+  float c = s1 - s0;
+  inside = uDt * e / len;
+  return e / c * smoothstep(W_FAST.x, W_FAST.y, c * uDt / len);
+}
+// One layer gives up to work passes' worth; the last of it, too little to show, goes with it. Returns what's left.
+float peelLayer(inout float amount, float work, float cost, float low) {
+  if (amount <= 0.0 || work <= 0.0) return work;
+  float need = max(amount - low, 0.0) * cost;
+  if (work < need) {
+    amount -= work / cost;
+    return 0.0;
+  }
+  amount = 0.0;
+  return work - need;
+}
+// From the top: moss, then mud, then grime (peel in mask.ts).
+vec3 peel(vec3 d, float work) {
+  float mud = d.r;
+  float grime = d.g;
+  float moss = d.b;
+  work = peelLayer(moss, work, W_COST.b, W_LOW.b);
+  work = peelLayer(mud, work, W_COST.r, W_LOW.r);
+  peelLayer(grime, work, W_COST.g, W_LOW.g);
+  return vec3(mud, grime, moss);
 }
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
@@ -192,11 +359,16 @@ void main() {
   int pi = w_blockPatch(t);
   vec4 S = uPS[pi];
   float cosIn = dot(nrm.xyz, -uDir);
-  float d;
-  float spot;
-  segOffset(P, uA, uB, d, spot);
-  float k = (1.0 - smoothstep(0.2, 1.0, spot / uRadius)) * smoothstep(0.0, 0.35, cosIn);
-  m.rgb = max(m.rgb - uDose * uPower * k * W_GIVE, 0.0);
+  // The texel from the spot: in the plane square to the stream, and in front of or behind it along the stream.
+  vec3 o = P - uA;
+  vec3 slide = uB - uA;
+  vec2 q = vec2(dot(o, uAcross), dot(o, uSpread));
+  vec2 mv = vec2(dot(slide, uAcross), dot(slide, uSpread));
+  float depth = abs(dot(P - 0.5 * (uA + uB), uDir)) - 0.5 * abs(dot(slide, uDir));
+  float reach = 1.0 - smoothstep(W_DEPTH, W_DEPTH + 0.02, depth);
+  float inside;
+  float pass = spotWork(q, mv, inside);
+  m.rgb = peel(m.rgb, uPower * reach * smoothstep(0.0, 0.35, cosIn) * (pass + W_HOLD * inside));
   // Water arriving from the texel above (side faces only), along a few lanes.
   vec2 up = (vec2(t) + 0.5 + vec2(0.0, uDrip / S.z)) / W_ATLAS;
   up.y = min(up.y, uPR[pi].w - 0.5 / W_ATLAS.y);
@@ -211,10 +383,17 @@ void main() {
   float own = m.a > 1.0 ? max(m.a - uDrain, 1.0) : m.a;
   float wet = max(own, carried);
   if (wet <= 1.0) wet = max(wet - uDry, 0.0);
-  // The spray wets its spot at once; where the surface is already soaked, the water it pours becomes runoff.
-  float film = uWetOn * (1.0 - smoothstep(0.5, 1.0, d / uWetRadius)) * smoothstep(-0.05, 0.15, cosIn);
+  // The spray wets the spot and a narrow margin around it at once (wetFilm in mask.ts); where the surface is already
+  // soaked, the water it pours under the spot becomes runoff.
+  float soak = reach * smoothstep(-0.05, 0.15, cosIn);
+  float tm = clamp(dot(q, mv) / max(dot(mv, mv), 1e-12), 0.0, 1.0);
+  vec2 off = abs(q - mv * tm);
+  float film = uRound > 0.5
+    ? 1.0 - smoothstep(uHalf.x, uHalf.x + W_MARGIN, length(off))
+    : (1.0 - smoothstep(uHalf.x, uHalf.x + W_MARGIN, off.x)) * (1.0 - smoothstep(uHalf.y, uHalf.y + W_MARGIN, off.y));
+  film *= uWetOn * soak;
   wet = max(wet, film);
-  if (wet >= 1.0) wet = min(wet + film * uWater, uWetMax);
+  if (wet >= 1.0) wet = min(wet + W_POUR * inside * soak, uWetMax);
   m.a = wet;
   gl_FragColor = m;
 }
@@ -293,6 +472,8 @@ export class DirtMask {
   private measuring: Promise<Float32Array> | null = null;
   private readonly snapMat: THREE.ShaderMaterial;
   private partsTex: THREE.DataTexture | null = null;
+  private peeking = false;
+  private readonly peekBuf = new Uint16Array(4);
 
   /** `uniform` is the object the surface materials read the mask from; its value swaps every update. */
   constructor(renderer: THREE.WebGLRenderer, surfaces: SurfaceAtlas, uniform: { value: THREE.Texture | null } = { value: null }) {
@@ -335,17 +516,16 @@ export class DirtMask {
         uA: { value: new THREE.Vector3() },
         uB: { value: new THREE.Vector3() },
         uDir: { value: new THREE.Vector3(0, -1, 0) },
-        uRadius: { value: 1 },
-        uDose: { value: 0 },
-        uPower: { value: 0 },
         uAcross: { value: new THREE.Vector3(1, 0, 0) },
-        uStretch: { value: 1 },
-        uWetRadius: { value: WET.radius },
+        uSpread: { value: new THREE.Vector3(0, 0, -1) },
+        uHalf: { value: new THREE.Vector2() },
+        uRound: { value: 0 },
+        uPower: { value: 0 },
+        uDt: { value: 0 },
         uWetOn: { value: 0 },
         uDry: { value: 0 },
         uDrip: { value: 0 },
         uDripKeep: { value: 1 },
-        uWater: { value: 0 },
         uDrain: { value: 0 },
         uRinse: { value: 0 },
         uWetMax: { value: 1 + RUNOFF.max },
@@ -424,7 +604,7 @@ export class DirtMask {
   reset(): void {
     this.draw(this.initMat, this.targets[this.current]);
     this.wetLeft = 0;
-    this.update(0, { a: OFF.clone(), b: OFF.clone(), dir: DOWN.clone(), frame: 0, dose: 0, radius: 1, stretch: 1, power: 0, wet: false });
+    this.update(0, { a: OFF.clone(), b: OFF.clone(), dir: DOWN.clone(), frame: 0, half: [0, 0], round: false, power: 0, wet: false });
   }
 
   /** One frame: spraying (if there is a stamp), running water and drying. */
@@ -440,22 +620,40 @@ export class DirtMask {
     u.uA.value.copy(s.a);
     u.uB.value.copy(s.b);
     u.uDir.value.copy(s.dir);
-    u.uDose.value = s.dose;
-    u.uRadius.value = s.radius;
-    u.uPower.value = s.power;
     u.uAcross.value.copy(s.across);
-    u.uStretch.value = s.stretch;
+    u.uSpread.value.copy(s.spread);
+    u.uHalf.value.set(s.half[0], s.half[1]);
+    u.uRound.value = s.round ? 1 : 0;
+    u.uPower.value = s.power;
+    u.uDt.value = s.dt;
     u.uWetOn.value = s.wetOn;
     u.uDry.value = s.dry;
     u.uDrip.value = s.drip;
     u.uDripKeep.value = s.dripKeep;
-    u.uWater.value = s.water;
     u.uDrain.value = s.drain;
     u.uRinse.value = s.rinse;
     u.uWetMax.value = s.wetMax;
     this.draw(this.sprayMat, dst);
     this.current = 1 - this.current;
     this.uniform.value = dst.texture;
+  }
+
+  /**
+   * The mask texel [mud, grime, moss, wet] at an atlas uv, read back without stalling the GPU; null while the last
+   * reading is still on its way.
+   */
+  peek(uv: THREE.Vector2): Promise<number[]> | null {
+    if (this.peeking) return null;
+    const t = this.targets[this.current];
+    const px = Math.min(t.width - 1, Math.max(0, Math.floor(uv.x * t.width)));
+    const py = Math.min(t.height - 1, Math.max(0, Math.floor(uv.y * t.height)));
+    this.peeking = true;
+    return this.renderer
+      .readRenderTargetPixelsAsync(t, px, py, 1, 1, this.peekBuf)
+      .then((buf) => Array.from(buf as Uint16Array, (h) => THREE.DataUtils.fromHalfFloat(h)))
+      .finally(() => {
+        this.peeking = false;
+      });
   }
 
   /** The mask texel [mud, grime, moss, wet] at an atlas uv, read back synchronously. Dev checks only: it stalls the GPU. */

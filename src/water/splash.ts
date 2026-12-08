@@ -7,7 +7,12 @@ export interface SplashEmitter {
   point: THREE.Vector3;
   normal: THREE.Vector3;
   incoming: THREE.Vector3;
+  /** Half the length of the line the water lands along, upright and square to the stream: the fan's strip. */
+  reach: number;
 }
+
+/** How much of each layer [mud, grime, moss] shows where the spot is cutting in, 0..1. */
+export type DirtLevels = [number, number, number];
 
 interface Drop {
   p: THREE.Vector3;
@@ -19,12 +24,30 @@ interface Drop {
   alive: boolean;
 }
 
+interface Bit {
+  p: THREE.Vector3;
+  v: THREE.Vector3;
+  spin: THREE.Quaternion;
+  turn: THREE.Vector3;
+  age: number;
+  life: number;
+  size: number;
+  alive: boolean;
+}
+
 const DROPS = 420;
 const MIST = 100;
 const DROP_RATE = 650;
 const MIST_RATE = 60;
 const MIST_LIFE = 1.6;
 const GRAVITY = -2.4;
+/**
+ * Muddy drops and flakes knocked off: how many at most, how many a second off a full layer, and their colors per layer
+ * (mud, grime, moss), lighter than the dirt on the wall so they show against it.
+ */
+const BITS = 260;
+const BIT_RATE = 300;
+const BIT_COLORS = ['#9a6a40', '#86705a', '#8f9a34'].map((c) => new THREE.Color(c));
 
 const MIST_VERT = /* glsl */ `
 attribute float aAlpha;
@@ -49,11 +72,22 @@ void main() {
 }
 `;
 
-/** Droplets and mist where the stream lands. World space; emits only while water is landing. */
+/**
+ * Droplets, mist and knocked-off bits of dirt where the stream lands, along the fan's strip. World space; emits only
+ * while water is landing, and dirt only while there is dirt where the spot cuts in.
+ */
 export class Splash {
   readonly group = new THREE.Group();
   private readonly drops: Drop[] = [];
   private readonly dropMesh: THREE.InstancedMesh;
+  private readonly bits: Bit[] = [];
+  private readonly bitMesh: THREE.InstancedMesh;
+  private bitAcc = 0;
+  private nextBit = 0;
+  private readonly dirt: DirtLevels = [0, 0, 0];
+  private readonly along = new THREE.Vector3();
+  private readonly turnQ = new THREE.Quaternion();
+  private readonly tint = new THREE.Color();
   private readonly mist: THREE.Points;
   private readonly mistMat: THREE.ShaderMaterial;
   private readonly mistVel: THREE.Vector3[] = [];
@@ -81,6 +115,16 @@ export class Splash {
       this.dropMesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
     }
     this.group.add(this.dropMesh);
+
+    this.bitMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 0.35 }), BITS);
+    this.bitMesh.frustumCulled = false;
+    this.bitMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < BITS; i++) {
+      this.bits.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), spin: new THREE.Quaternion(), turn: new THREE.Vector3(), age: 0, life: 1, size: 0, alive: false });
+      this.bitMesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
+      this.bitMesh.setColorAt(i, BIT_COLORS[1]);
+    }
+    this.group.add(this.bitMesh);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MIST * 3), 3).setUsage(THREE.DynamicDrawUsage));
@@ -110,6 +154,21 @@ export class Splash {
     this.mistMat.uniforms.uScale.value = scale;
   }
 
+  /** What shows where the spot cuts in, or null: bits of it fly off with the water. */
+  setDirt(levels: DirtLevels | null): void {
+    for (let l = 0; l < 3; l++) this.dirt[l] = levels ? levels[l] : 0;
+  }
+
+  /** The dirt showing where the spot cuts in, as last set, and how many bits are in the air. */
+  get dirtState(): { levels: number[]; flying: number } {
+    return { levels: [...this.dirt], flying: this.bits.filter((b) => b.alive).length };
+  }
+
+  /** A point on the line the water lands along. */
+  private landing(e: SplashEmitter, out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(e.point).addScaledVector(this.along, (this.rnd() - 0.5) * 2 * e.reach);
+  }
+
   private spawnDrop(e: SplashEmitter): void {
     const d = this.drops[this.nextDrop];
     this.nextDrop = (this.nextDrop + 1) % DROPS;
@@ -118,7 +177,7 @@ export class Splash {
     d.alive = true;
     d.age = 0;
     d.runoff = vertical && r() < 0.18;
-    d.p.copy(e.point).addScaledVector(e.normal, 0.004);
+    this.landing(e, d.p).addScaledVector(e.normal, 0.004);
     d.p.x += (r() - 0.5) * 0.03;
     d.p.y += (r() - 0.5) * 0.03;
     d.p.z += (r() - 0.5) * 0.03 * Math.abs(e.normal.x);
@@ -140,13 +199,36 @@ export class Splash {
     }
   }
 
+  /** A bit of dirt of layer l knocked off where the water lands: it flies back with the spray and tumbles down. */
+  private spawnBit(e: SplashEmitter, l: number): void {
+    const i = this.nextBit;
+    const b = this.bits[i];
+    this.nextBit = (this.nextBit + 1) % BITS;
+    const r = this.rnd;
+    b.alive = true;
+    b.age = 0;
+    this.landing(e, b.p).addScaledVector(e.normal, 0.003);
+    b.v.copy(e.normal).multiplyScalar(0.4 + r() * 0.8);
+    b.v.addScaledVector(e.incoming, -(0.1 + r() * 0.5));
+    b.v.x += (r() - 0.5) * 0.9;
+    b.v.y += (r() - 0.2) * 0.9;
+    b.v.z += (r() - 0.5) * 0.3;
+    b.v.multiplyScalar(0.35 + r() * 0.5);
+    b.life = 0.3 + r() * 0.45;
+    b.size = 0.0022 + r() * 0.003;
+    b.spin.random();
+    b.turn.set(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(30);
+    this.bitMesh.setColorAt(i, this.tint.copy(BIT_COLORS[l]).multiplyScalar(0.75 + r() * 0.5));
+  }
+
   private spawnMist(e: SplashEmitter, pos: Float32Array): void {
     const i = this.nextMist;
     this.nextMist = (this.nextMist + 1) % MIST;
     const r = this.rnd;
-    pos[i * 3] = e.point.x + (r() - 0.5) * 0.08 + e.normal.x * 0.02;
-    pos[i * 3 + 1] = e.point.y + (r() - 0.4) * 0.08;
-    pos[i * 3 + 2] = e.point.z + (r() - 0.5) * 0.08 * Math.abs(e.normal.x) + e.normal.z * (0.015 + r() * 0.04);
+    const at = this.landing(e, this.dir);
+    pos[i * 3] = at.x + (r() - 0.5) * 0.08 + e.normal.x * 0.02;
+    pos[i * 3 + 1] = at.y + (r() - 0.4) * 0.08;
+    pos[i * 3 + 2] = at.z + (r() - 0.5) * 0.08 * Math.abs(e.normal.x) + e.normal.z * (0.015 + r() * 0.04);
     this.mistVel[i].copy(e.normal).multiplyScalar(0.02 + r() * 0.05);
     this.mistVel[i].x += (r() - 0.5) * 0.06;
     this.mistVel[i].y += 0.01 + r() * 0.03;
@@ -160,10 +242,25 @@ export class Splash {
     const alpha = alphaAttr.array as Float32Array;
 
     if (emit) {
+      // Upright and square to the stream: the line the fan's strip lands along.
+      this.along.copy(Splash.UP).addScaledVector(emit.incoming, -emit.incoming.y);
+      if (this.along.lengthSq() < 1e-6) this.along.set(1, 0, 0);
+      this.along.normalize();
       this.dropAcc += dt * DROP_RATE;
       for (; this.dropAcc >= 1; this.dropAcc--) this.spawnDrop(emit);
       this.mistAcc += dt * MIST_RATE;
       for (; this.mistAcc >= 1; this.mistAcc--) this.spawnMist(emit, pos);
+      // From the top: moss covers mud, mud covers grime.
+      const [mud, grime, moss] = this.dirt;
+      const w = [mud * (1 - moss), grime * (1 - moss) * (1 - mud), moss];
+      const all = w[0] + w[1] + w[2];
+      this.bitAcc += dt * BIT_RATE * Math.min(1, all);
+      for (; this.bitAcc >= 1; this.bitAcc--) {
+        const pick = this.rnd() * all;
+        this.spawnBit(emit, pick < w[0] ? 0 : pick < w[0] + w[1] ? 1 : 2);
+      }
+    } else {
+      this.bitAcc = 0;
     }
 
     const tableR2 = TABLE.R * TABLE.R;
@@ -186,6 +283,34 @@ export class Splash {
       this.dropMesh.setMatrixAt(i, this.m.compose(d.p, this.q, this.s));
     });
     this.dropMesh.instanceMatrix.needsUpdate = true;
+
+    this.bits.forEach((b, i) => {
+      if (!b.alive) return;
+      b.age += dt;
+      b.v.y += GRAVITY * 1.4 * dt;
+      b.p.addScaledVector(b.v, dt);
+      const onTable = b.p.x * b.p.x + b.p.z * b.p.z < tableR2;
+      if (b.age > b.life || b.p.y < 0 || (onTable && b.p.y < TABLE.H)) {
+        b.alive = false;
+        this.bitMesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
+        return;
+      }
+      // Muddy drops stretch along their flight like the water's; the smaller ones tumble as flakes.
+      const k = 1 - Math.pow(b.age / b.life, 4);
+      const speed = b.v.length();
+      if (b.size > 0.0035 && speed > 1e-5) {
+        this.q.setFromUnitVectors(Splash.UP, this.dir.copy(b.v).divideScalar(speed));
+        this.s.set(b.size * k, b.size * k * (1 + Math.min(1.2, speed * 0.5)), b.size * k);
+        this.bitMesh.setMatrixAt(i, this.m.compose(b.p, this.q, this.s));
+      } else {
+        this.turnQ.setFromAxisAngle(this.dir.copy(b.turn).normalize(), b.turn.length() * dt);
+        b.spin.premultiply(this.turnQ);
+        this.s.set(b.size * k, b.size * k * 0.55, b.size * k * 0.85);
+        this.bitMesh.setMatrixAt(i, this.m.compose(b.p, b.spin, this.s));
+      }
+    });
+    this.bitMesh.instanceMatrix.needsUpdate = true;
+    if (this.bitMesh.instanceColor) this.bitMesh.instanceColor.needsUpdate = true;
 
     for (let i = 0; i < MIST; i++) {
       const age = (this.mistAge[i] += dt);

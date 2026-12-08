@@ -1,6 +1,6 @@
 /**
- * The nozzles. The 0° jet is narrow and hits hard: the tool for stubborn spots and moss. The 25° fan is wide and
- * gentle: the tool for big areas. Moss comes off slowly with either, by design: a later nozzle is for it.
+ * The nozzles. The 25° fan sprays an upright strip, so a sweep sideways scrapes an even track: the tool for big areas.
+ * The 0° jet is a narrow round spot that hits hard: the tool for stubborn spots and moss.
  */
 export interface Nozzle {
   id: 'jet0' | 'fan25';
@@ -9,18 +9,20 @@ export interface Nozzle {
   label: string;
   /** Its cell in public/ui/icons.png (tools/icons.py). */
   icon: number;
-  /** The spot on the surface: radius in meters along the stream's up-down, `stretch` times that across it. */
-  radius: number;
-  stretch: number;
-  /** How much harder than the fan it hits at its centre. */
+  /**
+   * Where the water lands, in meters, for water landing square on: `w` across the stream and `h` along the fan,
+   * which stands upright. Round: a round spot `w` across.
+   */
+  spot: { w: number; h: number; round: boolean };
+  /** How many of the fan's passes one of its passes is worth (and the same for holding it still). */
   power: number;
-  /** The stream's half-width in meters at the nozzle and where it lands. */
+  /** The stream's half-width in meters at the nozzle and where it lands; the fan's is its sheet, upright. */
   width: [number, number];
 }
 
 export const NOZZLES = {
-  jet0: { id: 'jet0', key: '1', label: '0°', icon: 6, radius: 0.018, stretch: 1, power: 2.6, width: [0.004, 0.0055] },
-  fan25: { id: 'fan25', key: '2', label: '25°', icon: 7, radius: 0.045, stretch: 1.5, power: 1, width: [0.007, 0.016] },
+  jet0: { id: 'jet0', key: '1', label: '0°', icon: 6, spot: { w: 0.02, h: 0.02, round: true }, power: 2.6, width: [0.004, 0.0055] },
+  fan25: { id: 'fan25', key: '2', label: '25°', icon: 7, spot: { w: 0.015, h: 0.15, round: false }, power: 1, width: [0.003, 0.075] },
 } satisfies Record<string, Nozzle>;
 
 /** The nozzle bar, left to right. */

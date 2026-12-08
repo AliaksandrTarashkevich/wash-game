@@ -17,7 +17,7 @@ import { N8AOPostPass } from 'n8ao';
 import { backdropTexture, contactShadowTexture, loadTexture, softDotTexture } from './textures';
 import { buildWall, WALL, wallFrameAt, wallHeight } from './wall';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
-import { DirtMask, type SprayStamp } from './dirt/mask';
+import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
 import { patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
@@ -351,16 +351,40 @@ function spray(dt: number): SprayStamp | null {
     hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
   }
   stream.update(dt, nozzle, target, on, open);
-  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.stretch === 1 });
+  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round });
   const landing = stream.connected && !open;
-  splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming) } : null);
+  const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
+  splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming), reach } : null);
   if (landing && hit.kind === 'wash') {
     // The way the water flies, in turntable space: from the nozzle to where it lands.
     flight.copy(nozzle).applyMatrix4(toTable).negate().add(hit.point).normalize();
-    return tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, dt, tool);
+    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, tool);
+    if (stamp) peekDirt(stamp, hit.normal);
+    return stamp;
   }
+  splash.setDirt(null);
   tracker.reset();
   return null;
+}
+
+/**
+ * Reads back what dirt shows just ahead of the spot, where it cuts in (under it when held still), so bits of that dirt
+ * fly off with the splash: from the first touch, the player sees what is coming off.
+ */
+const ahead = new THREE.Vector3();
+const showing = (m: number[], l: number) => Math.min(1, Math.max(0, (m[l] - LOW[l]) / (0.8 - LOW[l])));
+function peekDirt(stamp: SprayStamp, normal: THREE.Vector3): void {
+  ahead.copy(stamp.b).sub(stamp.a).clampLength(0, 0.03).add(stamp.b);
+  let uv: THREE.Vector2;
+  try {
+    uv = atlasUv(frames, atlas.patches, stamp.frame, ahead, normal);
+  } catch {
+    return;
+  }
+  mask
+    .peek(uv)
+    ?.then((m) => splash.setDirt([showing(m, 0), showing(m, 1), showing(m, 2)]))
+    .catch(() => {});
 }
 
 // How clean each part is: measured on the GPU a few times a second, against the dirt it started with. A part that
@@ -489,6 +513,10 @@ if (import.meta.env.DEV) {
         for (let i = 0; i < n; i++) tick(dt, i === n - 1);
       },
       grimeAt: (x: number, y: number) => mask.sample(frontUv(x, y))[1],
+      /** The dirt the splash throws off right now, and how many bits are flying. */
+      get splashDirt(): { levels: number[]; flying: number } {
+        return splash.dirtState;
+      },
       wetAt: (x: number, y: number) => mask.sample(frontUv(x, y))[3],
       /** Renders n frames back to back and waits for the GPU: milliseconds per frame, free of rAF throttling. */
       bench(n = 30): number {

@@ -17,9 +17,9 @@
 - Every color written in GLSL is linear. Game text in English, no brand names.
 - Art: `media/007-wash-game/gen/A/` (mural, brick, grime, moss, mud, ui-icons) is copied into `public/` as WebP or PNG sprites; `gen/D/` waits for m3. `public/models/*.glb` stay untouched.
 - Sounds: free only, CC0 or CC-BY, each in `CREDITS.md`; no own recordings. Before downloading any file, ask Alex with the file, source, licence and size. Synthesized Web Audio sounds need no download.
-- Pinned dependencies, none added. Footage to `media/007-wash-game/m2/`, never into Git. One commit per visible step, messages a viewer understands. Merge into `main`, tag `m2-satisfying-wall`, never push.
+- Pinned dependencies, none added. Footage to `media/007-wash-game/m2/`, never into Git. One commit per visible step, messages a viewer understands. Merge into `main`, tag `m2-satisfying-wall`, then push `main` and the tag (Alex, 2026-12-08: «Да, пушить»); never the work-in-progress branch, never force.
 
-## Decisions taken here (Alex, check)
+## Decisions taken here (Alex confirmed all four, 2026-12-08: «Да, всё ок»)
 
 - **The wall grows to 17 courses and the mural covers its whole face.** The generated mural has 17 painted brick courses (59.2 px each) and exactly the width of the face, like the clean wall on `concepts/shelf-A.png`. The front bricks are laid from the painted joints, so 3D bricks and painted bricks line up; the header row stays plain brick. The face becomes 1.28 × 0.84 m (was 0.57 m tall), close to the proportions in `wall-A.png`.
 - **13 parts, 13 notes:** the mural's pictures — Sun, Balloon, Clouds, Sky, Hills, Path, Bicycle — and Wall top, Back of the wall, Left pillar, Right pillar, Bench, Lamp post. Each chimes one step higher on a pentatonic scale.
@@ -122,6 +122,15 @@
 - [x] **Step 2:** Implement; keys 1 and 2, and clicks on the nozzle bar (bottom centre, icons from the sheet at 64 px); the stream is thinner and brighter for 0°; the spray loop's pitch rises for 0°.
 - [x] **Step 3:** Browser check, save `m2/04-nozzles.png`. Commit `Two nozzles: a narrow 0° jet and the 25° fan`.
 
+### Rework of Tasks 3–4 after Alex's first play (2026-12-08)
+
+Alex, after playing m1: «керхер льет такой полосой вертикальной, т.е. как скребком снимается слой грязи»; «надо держать как будто около секунды чтобы что-то отмылось»; «слой за слоем и они снимались бы или повторным проходом или долгим мытьем в одну точку». This replaces the dose-over-time model and the timings in Tasks 3–4.
+
+- **The fan is an upright strip**, 1.5 cm across the stream and 15 cm (three courses) along the fan; the jet is a round spot 2 cm across. `Nozzle.spot = { w, h, round }` replaces `radius`/`stretch`; `SprayStamp` carries `half`, `round`, `power` and no dose; `StrokeTracker.next(landing, nozzle)`; `SPRAY = { maxJump }`.
+- **Dirt comes off a layer per pass.** Each time the spot sweeps right across a texel counts as one pass, whatever the speed (`spotWork`: the share of the spot's chord along the slide), unless the spot crosses it in under 8 ms (then less) or 4 ms (then nothing): sweeping the fan sideways, full passes up to ~1.9 m/s (about 1000 px/s at the starting view), nothing from ~3.75 m/s. Holding still is worth 3 passes a second, and each of the jet's passes counts 2.6 (`PASS`). Layers peel from the top, moss → mud → grime (`peel`); a full layer takes mud 0.8, grime 1.5, moss 3 passes, and the last of a layer, too little to show, goes with it (`LAYERS`, `LOW`, `COST`). In play: mud goes in one pass; grime in one, with a few flakes at speed that a second pass or the 97% snap takes; moss in three passes or about 1 s held still; with the jet, moss goes in one pass or about 0.35 s held.
+- **Feedback from the first touch:** the strip and a 2 cm margin go wet at once (`WET.margin`); runoff is poured under the spot (`RUNOFF.pour`). The splash lands along the strip, and muddy drops in the color of the layer being cut fly off (`DirtMask.peek` reads the texel just ahead of the spot without stalling the GPU; `Splash.setDirt`). The fan's stream is an upright sheet of water.
+- Tests rewritten: `mask.test.ts` (the spot's passes at any speed and frame rate; a layer per pass; wet from the first frame), `nozzles.test.ts` (strip and spot sizes), `stamp.test.ts`. Shots: `m2/06-fan-strip-mid-pass.png`, `m2/07-moss-fan-3-passes-jet-1-pass.png`. Commit `The fan sprays an upright strip: each pass scrapes off a layer of dirt, and you see it fly`.
+
 ### Task 5: Every part chimes and sparkles
 
 **Files:** Create `src/level1/parts.ts`, `src/parts.ts`, `src/parts.test.ts`, `src/level1/parts.test.ts`, `src/fx/sparkles.ts`. Modify `src/dirt/mask.ts` (block stats, snap), `src/hud.ts`, `src/audio.ts`, `src/main.ts`, `index.html`.
@@ -180,6 +189,8 @@
 ### Task 11: Look pass against `wall-A.png`
 
 **Files:** Modify `src/main.ts`, `src/props.ts`, `src/wall.ts`, `src/textures.ts`, `src/dirt/glsl.ts`.
+
+*Scope (2026-12-08):* the base, background, resolution and tilt-shift are being worked on separately (branches `fix/sharp` and `spike/base-bg`; Alex decides on merging them), so this pass leaves them, `src/perf.ts` and the DepthOfField alone. It covers the dirt's colors, trimming the ivy over the balloon, and whatever else reads wrong against the concept.
 - [ ] **Step 1:** Side by side with `concepts/wall-A.png` from the same angle: warm golden light from the left, soft shadows, walnut top with a light maple rim, tilt-shift blur on the table's front edge, bloom on wet highlights, light film grain; the dirt reads at a glance against the clean surfaces.
 - [ ] **Step 2:** Save `m2/11-look-compare.png` (concept · m1 · m2). Commit per visible change.
 
@@ -187,4 +198,4 @@
 
 - [ ] **Step 1:** `npm run typecheck`, `npm test`, `npm run build` pass. Scripted full wash: 100%, 13 chimes, finale; reload mid-wash restores. Tune star thresholds and level length (5–8 minutes by hand).
 - [ ] **Step 2:** Shots and a short clip in `media/007-wash-game/m2/`; README status → m2.
-- [ ] **Step 3:** Merge into `main` (`--no-ff`), tag `m2-satisfying-wall`, no push. Append one event to `creator-os/videos/007-wash-game/BUILD_LOG.md` from its template.
+- [ ] **Step 3:** Merge into `main` (`--no-ff`), tag `m2-satisfying-wall`, push both (`git push origin main refs/tags/m2-satisfying-wall`). Append one event to `creator-os/videos/007-wash-game/BUILD_LOG.md` from its template.
