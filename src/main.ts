@@ -35,13 +35,14 @@ import { dirtShare } from './progress';
 import { PARTS, blockArea, blockParts } from './level1/parts';
 import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
-import { GlowSwitch } from './glow';
+import { Breath, GlowSwitch } from './glow';
 import { Finale, WashHistory } from './finale';
 import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
+import { FrameLoop, restless } from './loop';
 
 // Level 1: the grimy garden wall on its turntable, with a mural under the grime.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -146,9 +147,19 @@ const dirtLayers = {
   grime: loadTexture('grime.webp', { tile: true }),
   moss: loadTexture('moss.webp', { tile: true }),
 };
-// Near the end the leftover dirt glows, so the last bits are easy to find (glow.ts).
+// Near the end the leftover dirt glows, so the last bits are easy to find; it breathes in play (glow.ts).
 let glow = new GlowSwitch();
-const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers, glow: { value: 0 }, replay: { value: null }, finale: finaleOff() };
+const breath = new Breath();
+const dirt: DirtLook = {
+  mask: maskUniform,
+  atlas,
+  time,
+  layers: dirtLayers,
+  glow: { value: 0 },
+  breath: { value: 0 },
+  replay: { value: null },
+  finale: finaleOff(),
+};
 const wall = buildWall({ mural: loadTexture('mural.webp'), dirt });
 wall.position.set(0, TABLE.H, wallZ);
 const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
@@ -470,6 +481,8 @@ function readPercent(): void {
       history.record(mask.washTime, parts.allDone ? 100 : percent);
       hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
       if (parts.allDone && finale.start()) beginFinale();
+      // A reading may tick a part off, sparkle or start the finale: draw it, even if the picture had come to rest.
+      wake();
     })
     .catch(() => {});
 }
@@ -545,6 +558,7 @@ function updateFinale(dt: number): void {
 }
 hud.onCompare = (x) => {
   compareX = x;
+  wake();
 };
 
 /** "Wash again": fresh dirt, a fresh score, the lamp off. */
@@ -568,6 +582,7 @@ hud.onAgain = () => {
   hud.setPlaying(true);
   saver.resume();
   readPercent();
+  wake();
 };
 
 /** "Save photo": the view as it is (with the before/after line, if it shows) as a PNG. */
@@ -610,7 +625,32 @@ function tick(dt: number, draw = true): void {
   dirt.glow.value = finale.active ? 0 : glow.value;
   updateFinale(dt);
   measure(dt);
+  // Once nothing else moves, the glow stops breathing and the picture comes to rest.
+  moving = stillMoving();
+  breath.update(dt, moving.length === 0);
+  dirt.breath.value = breath.at(time.value);
+  if (dirt.glow.value > 0 && breath.moving) moving.push('breath');
   if (draw) composer.render(dt);
+}
+
+/** The frames to draw before the game may sleep: shaders compile, the quality settles, the textures arrive. */
+const WARMUP = 45;
+/** What still moves on screen; the frame loop sleeps once nothing does. */
+let moving: string[] = [];
+function stillMoving(): string[] {
+  return restless({
+    warmup: framesDrawn < WARMUP,
+    spray: input.active || scripted || stream.visible,
+    turn: controls.moving,
+    splash: splash.busy,
+    sparkles: sparkles.busy,
+    wet: mask.settling,
+    glow: glow.easing(percent),
+    // The combo drifts down with each reading, and the points count up; in the finale the combo stands still.
+    score: (score.draining && !finale.active) || hud.counting,
+    finale: finale.active && !cardShown,
+    save: saver.waiting,
+  });
 }
 
 // Keep ~60 fps by walking down a quality ladder: the effects go first, the resolution last (see perf.ts). The HTML
@@ -637,25 +677,47 @@ function applyQuality(q: Quality): void {
 let heldLevel: number | null = null;
 let last = performance.now();
 let framesDrawn = 0;
-function frame(now: number): void {
+/** One frame; returns whether anything still moves. */
+function frame(now: number, woke: boolean): boolean {
   const interval = now - last;
-  const dt = Math.min(0.05, interval / 1000);
   last = now;
-  if (!fixedSize && heldLevel === null) {
+  // The first frame after a sleep steps one frame's time: the sleep is no frame, and says nothing of the speed.
+  const dt = woke ? 1 / 60 : Math.min(0.05, interval / 1000);
+  if (!woke && !fixedSize && heldLevel === null) {
     const q = governor.frame(interval);
     if (q) applyQuality(q);
   }
+  // The pointer may have moved while the game slept: the aim starts where it points, not where it was.
+  if (woke) aimNdc.copy(pointer);
   tick(dt);
-  if (++framesDrawn === 45) (window as unknown as { __ready: boolean }).__ready = true;
-  requestAnimationFrame(frame);
+  if (++framesDrawn === WARMUP) (window as unknown as { __ready: boolean }).__ready = true;
+  return moving.length > 0;
 }
+
+// The game sleeps when nothing moves: no stream, the table at rest, every splash, sparkle, drip, glow fade, count and
+// the finale done. Then it draws nothing at all, so a laptop stays cool while the player looks. Anything that may
+// change the picture wakes it for the next frame: a press, a release or a drag (a plain move only moves the HTML
+// reticle), the wheel, a pinch, a key, a new size, focus, the tab coming back, a texture arriving, a reading.
+const loop = new FrameLoop((cb) => requestAnimationFrame(cb), frame);
+let playing = false;
+function wake(): void {
+  if (playing) loop.wake();
+}
+const wakeOn = { capture: true, passive: true };
+for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'keydown', 'keyup', 'gesturestart', 'gesturechange', 'gestureend', 'resize', 'blur', 'focus']) {
+  window.addEventListener(type, wake, wakeOn);
+}
+window.addEventListener('pointermove', (e) => e.buttons !== 0 && wake(), wakeOn);
+document.addEventListener('visibilitychange', wake);
+THREE.DefaultLoadingManager.onProgress = wake;
 // The first frame waits for a saved level to come back.
 void Promise.race([restoreLevel(), new Promise((r) => setTimeout(r, 3000))])
   .catch(() => {})
   .finally(() => {
     readPercent();
     last = performance.now();
-    requestAnimationFrame(frame);
+    playing = true;
+    loop.start();
   });
 
 // Dev helpers exist only on the dev server (npm run dev), never in a build.
@@ -851,6 +913,24 @@ if (import.meta.env.DEV) {
       get spraying(): boolean {
         return input.active || scripted;
       },
+      /** Whether the frame loop sleeps, what still moves, and how many frames it has drawn. */
+      get sleep(): { asleep: boolean; moving: string[]; framesDrawn: number } {
+        return { asleep: loop.asleep, moving: [...moving], framesDrawn };
+      },
     },
   });
+  // A helper may change the picture: every call wakes the frame loop, as the player's input does.
+  const game = (window as unknown as { __game: object }).__game;
+  for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
+    const fn: unknown = d.value;
+    if (typeof fn !== 'function') continue;
+    Object.defineProperty(game, key, {
+      ...d,
+      value(this: unknown, ...args: unknown[]) {
+        const out: unknown = (fn as (...a: unknown[]) => unknown).apply(this, args);
+        wake();
+        return out;
+      },
+    });
+  }
 }

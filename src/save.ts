@@ -167,6 +167,11 @@ export class SaveScheduler {
     }
   }
 
+  /** A save is due once the spray has rested long enough: until then the frames must keep coming. */
+  get waiting(): boolean {
+    return this.armed && !this.stopped;
+  }
+
   /** The page is being hidden: save now, if anything changed. */
   hidden(): void {
     this.armed = false;

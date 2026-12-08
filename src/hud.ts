@@ -73,6 +73,7 @@ export class Hud {
   private endCard: { stars: number; points: number } | null = null;
   /** The points as shown, counting up toward the score; the combo and its ring as shown. */
   private shownPoints = 0;
+  private points = 0;
   private shownText = '0';
   private combo = 1;
   private comboFill = 0;
@@ -153,6 +154,7 @@ export class Hud {
    * filling toward the next step (`fill`, 0–1).
    */
   setScore(points: number, combo: number, fill: number, dt: number): void {
+    this.points = points;
     const gap = points - this.shownPoints;
     this.shownPoints = gap < 1 ? points : this.shownPoints + gap * (1 - Math.exp(-dt / 0.25));
     const text = formatPoints(this.shownPoints);
@@ -176,6 +178,11 @@ export class Hud {
       this.comboFill = fill;
       this.scoreFill.style.strokeDashoffset = String(RING_LEN * (1 - fill));
     }
+  }
+
+  /** The points shown are still counting up. */
+  get counting(): boolean {
+    return this.shownPoints !== this.points;
   }
 
   /** Shows a one-line hint at the top for a few seconds. */

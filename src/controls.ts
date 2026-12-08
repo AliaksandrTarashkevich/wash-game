@@ -133,5 +133,12 @@ export class TurntableControls {
       this.spin += this.spinVel * dt;
     }
     this.spinVel *= Math.pow(0.04, dt);
+    // Below a crawl the table stops dead, so the picture comes to rest (0.06°/s is invisible).
+    if (Math.abs(this.spinVel) < 1e-3) this.spinVel = 0;
+  }
+
+  /** Whether the view is moving: the table still turns, or a turn or tilt key is held. */
+  get moving(): boolean {
+    return this.spinVel !== 0 || this.dragged !== 0 || this.keys.size > 0;
   }
 }

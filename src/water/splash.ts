@@ -166,6 +166,11 @@ export class Splash {
     return { levels: [...this.dirt], flying: this.bits.filter((b) => b.alive).length };
   }
 
+  /** Whether any drop, bit of dirt or wisp of mist is still in the air. */
+  get busy(): boolean {
+    return this.drops.some((d) => d.alive) || this.bits.some((b) => b.alive) || this.mistAge.some((a) => a < MIST_LIFE);
+  }
+
   /** A point on the line the water lands along. */
   private landing(e: SplashEmitter, out: THREE.Vector3): THREE.Vector3 {
     return out.copy(e.point).addScaledVector(this.along, (this.rnd() - 0.5) * 2 * e.reach);

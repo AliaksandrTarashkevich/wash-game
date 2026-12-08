@@ -22,6 +22,18 @@ describe('Score', () => {
     expect(s.comboFill).toBe(1);
   });
 
+  it('keeps the frames going while the combo drifts down, and lets them stop once it is back at ×1', () => {
+    const s = new Score();
+    expect(s.draining).toBe(false);
+    run(s, 20, 1);
+    expect(s.draining).toBe(true);
+    run(s, 1.5 + 4 * POINTS.decayEvery - 0.1, 0);
+    expect(s.draining).toBe(true);
+    run(s, 0.2, 0);
+    expect(s.combo).toBe(1);
+    expect(s.draining).toBe(false);
+  });
+
   it('with nothing removed for 1.5 s the combo starts drifting down one step per 3 s', () => {
     const s = new Score();
     run(s, 20, 1);

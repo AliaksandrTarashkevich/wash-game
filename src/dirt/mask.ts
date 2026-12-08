@@ -729,6 +729,11 @@ export class DirtMask {
     this.update(0, { a: OFF.clone(), b: OFF.clone(), dir: DOWN.clone(), frame: 0, half: [0, 0], round: false, power: 0, wet: false });
   }
 
+  /** Water still runs or dries somewhere, so the mask changes every frame. */
+  get settling(): boolean {
+    return this.wetLeft > 0;
+  }
+
   /** One frame: spraying (if there is a stamp), running water and drying. */
   update(dt: number, stamp: SprayStamp | null): void {
     if (stamp?.wet) this.wetLeft = SETTLE;

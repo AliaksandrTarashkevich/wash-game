@@ -45,6 +45,11 @@ export class Score {
     return Math.min(POINTS.maxCombo, Math.floor(this.level + 1e-6));
   }
 
+  /** The combo is above ×1, so it still drifts down with every reading. */
+  get draining(): boolean {
+    return this.level > 1;
+  }
+
   /** 0–1 of the way to the next step; full at the top. */
   get comboFill(): number {
     return this.combo >= POINTS.maxCombo ? 1 : Math.max(0, this.level - this.combo);

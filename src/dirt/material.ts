@@ -13,6 +13,8 @@ export interface DirtLook {
   layers: { mud: THREE.Texture; grime: THREE.Texture; moss: THREE.Texture };
   /** How strongly the leftover dirt glows, 0–1 (glow.ts). */
   glow: { value: number };
+  /** The glow's breathing now, -1…1: a slow pulse in play, 0 (its middle) once the picture rests (Breath in glow.ts). */
+  breath: { value: number };
   /** The mask's replay attachment (REPLAY_OUT in mask.ts): when each texel came clean, and the dirt it started with. */
   replay: { value: THREE.Texture | null };
   /**
@@ -61,6 +63,7 @@ uniform sampler2D uGrimeMap;
 uniform sampler2D uMossMap;
 uniform float uTime;
 uniform float uGlow;
+uniform float uBreath;
 uniform sampler2D uReplayMap;
 uniform float uReplay;
 uniform float uCompare;
@@ -103,7 +106,7 @@ const FRAG_GLINTS = /* glsl */ `
   float g_dot = smoothstep(0.4, 0.0, length(g_f));
   totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * (g_on * g_tw * g_dot * wWet * 6.0);
   // Near the end the leftover dirt glows, so the last bits are easy to find (GLOW_LOOK).
-  float w_breath = 1.0 - uGlowLook.y * (0.5 - 0.5 * sin(uTime * 2.4));
+  float w_breath = 1.0 - uGlowLook.y * (0.5 - 0.5 * uBreath);
   totalEmissiveRadiance += uGlowColor * (uGlow * w_left * w_breath * uGlowLook.x);
 }
 `;
@@ -215,6 +218,7 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
     shader.uniforms.uMossMap = { value: look.layers.moss };
     shader.uniforms.uTime = look.time;
     shader.uniforms.uGlow = look.glow;
+    shader.uniforms.uBreath = look.breath;
     shader.uniforms.uReplayMap = look.replay;
     shader.uniforms.uReplay = look.finale.replay;
     shader.uniforms.uCompare = look.finale.compare;

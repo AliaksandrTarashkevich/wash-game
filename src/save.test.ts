@@ -123,6 +123,15 @@ describe('SaveScheduler', () => {
     for (let t = 0; t < seconds - 1e-9; t += 0.1) s.update(0.1, spraying);
   };
 
+  it('waits for the frames until it has saved, then frames may stop', () => {
+    const s = new SaveScheduler(async () => {});
+    expect(s.waiting).toBe(false);
+    run(s, 0.5, true);
+    expect(s.waiting).toBe(true);
+    run(s, 2.1, false);
+    expect(s.waiting).toBe(false);
+  });
+
   it('saves 2 s after the spray stops, once', () => {
     let saves = 0;
     const s = new SaveScheduler(async () => {

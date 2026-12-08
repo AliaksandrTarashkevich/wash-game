@@ -48,4 +48,30 @@ describe('TurntableControls right-drag with mouse-button chords', () => {
     controls.update(1 / 60);
     expect(controls.spin).toBeCloseTo(0.6, 6);
   });
+
+  it('comes to rest: a coasting turn stops dead below a crawl, and then nothing moves', () => {
+    const { controls } = setup();
+    expect(controls.moving).toBe(false);
+    controls.spinVel = 1.5;
+    expect(controls.moving).toBe(true);
+    let t = 0;
+    while (controls.moving && t < 10) {
+      controls.update(1 / 60);
+      t += 1 / 60;
+    }
+    expect(t).toBeLessThan(3);
+    expect(controls.spinVel).toBe(0);
+    const spin = controls.spin;
+    controls.update(1);
+    expect(controls.spin).toBe(spin);
+  });
+
+  it('moves while a turn or tilt key is held', () => {
+    const { controls } = setup();
+    window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyW', key: 'w' }));
+    expect(controls.moving).toBe(true);
+    window.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyW', key: 'w' }));
+    expect(controls.moving).toBe(false);
+  });
 });
+

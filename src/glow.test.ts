@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GLOW, GlowSwitch } from './glow';
+import { BREATH, Breath, GLOW, GlowSwitch } from './glow';
 
 /** Runs the switch for `seconds` at `percent`; returns how many times it asked for the hint. */
 function run(g: GlowSwitch, percent: number, seconds: number): number {
@@ -57,4 +57,41 @@ describe('the leftover glow', () => {
     expect(run(g, 30, 1)).toBe(0);
     expect(run(g, 92, 1)).toBe(0);
   });
+
+  it('comes to rest exactly, so the game can stop drawing', () => {
+    const g = new GlowSwitch();
+    run(g, 95, 0.5);
+    expect(g.easing(95)).toBe(true);
+    run(g, 95, 4);
+    expect(g.value).toBe(1);
+    expect(g.easing(95)).toBe(false);
+    g.toggle(95);
+    run(g, 95, 4);
+    expect(g.value).toBe(0);
+    expect(g.easing(95)).toBe(false);
+  });
 });
+
+describe('the glow breathing', () => {
+  it('breathes in play, about every 2.6 s', () => {
+    const b = new Breath();
+    expect(b.amp).toBe(1);
+    expect((2 * Math.PI) / BREATH.rate).toBeCloseTo(2.6, 1);
+    expect(b.at(Math.PI / 2 / BREATH.rate)).toBeCloseTo(1, 6);
+  });
+
+  it('settles to a steady glow once everything else rests, and breathes again when play resumes', () => {
+    const b = new Breath();
+    b.update(BREATH.fade / 2, true);
+    expect(b.amp).toBeCloseTo(0.5, 6);
+    expect(b.moving).toBe(true);
+    b.update(BREATH.fade, true);
+    expect(b.amp).toBe(0);
+    expect(b.moving).toBe(false);
+    expect(b.at(1.234)).toBe(0);
+    b.update(1 / 60, false);
+    expect(b.amp).toBeGreaterThan(0);
+    expect(b.moving).toBe(true);
+  });
+});
+
