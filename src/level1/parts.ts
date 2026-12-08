@@ -1,4 +1,4 @@
-import { ATLAS, type Frame, type Patch } from '../dirt/atlas';
+import type { Frame, Patch } from '../dirt/atlas';
 import { MURAL, wallHeight } from '../wall';
 import { FRAME } from './frames';
 import muralParts from './muralParts.json';
@@ -34,8 +34,8 @@ export function muralPartAt(px: number, py: number): number {
   return row.charCodeAt(Math.min(row.length - 1, Math.max(0, Math.floor(px / MAP.cell)))) - 48;
 }
 
-/** The part at a point of a patch, given as 0–1 across it (u) and up it (v). */
-function partOf(f: Frame, p: Patch, u: number, v: number): number {
+/** The part at a point of a patch, given as 0–1 across it (u) and up it (v): the level's PartAt. */
+export function partOf(f: Frame, p: Patch, u: number, v: number): number {
   if (f.id === FRAME.pillarL) return PART.pillarL;
   if (f.id === FRAME.pillarR) return PART.pillarR;
   if (f.id === FRAME.bench) return PART.bench;
@@ -45,37 +45,4 @@ function partOf(f: Frame, p: Patch, u: number, v: number): number {
   if (p.axis === 2 || y > wallHeight()) return PART.wallTop;
   if (p.axis === 5) return PART.back;
   return muralPartAt((u * p.size.x) / MURAL.px, MURAL.bottom - y / MURAL.px);
-}
-
-const each = (patches: Patch[], fn: (p: Patch, block: number, u: number, v: number) => void) => {
-  const bw = ATLAS.W / ATLAS.block;
-  const g = ATLAS.gutter;
-  for (const p of patches) {
-    for (let by = p.rect.y / ATLAS.block; by < (p.rect.y + p.rect.h) / ATLAS.block; by++) {
-      for (let bx = p.rect.x / ATLAS.block; bx < (p.rect.x + p.rect.w) / ATLAS.block; bx++) {
-        const u = ((bx + 0.5) * ATLAS.block - p.rect.x - g) / (p.rect.w - 2 * g);
-        const v = ((by + 0.5) * ATLAS.block - p.rect.y - g) / (p.rect.h - 2 * g);
-        fn(p, by * bw + bx, u, v);
-      }
-    }
-  }
-};
-
-/** The part of each atlas block, from the block's centre (−1 where no patch is), row-major from the atlas's bottom. */
-export function blockParts(frames: Frame[], patches: Patch[]): Int16Array {
-  const out = new Int16Array((ATLAS.W / ATLAS.block) * (ATLAS.H / ATLAS.block)).fill(-1);
-  each(patches, (p, b, u, v) => {
-    out[b] = partOf(frames[p.frame], p, u, v);
-  });
-  return out;
-}
-
-/** Square meters per texel of each block (0 where no patch is): the mural's texels are finer than the back's. */
-export function blockArea(patches: Patch[]): Float32Array {
-  const out = new Float32Array((ATLAS.W / ATLAS.block) * (ATLAS.H / ATLAS.block));
-  const g = ATLAS.gutter;
-  each(patches, (p, b) => {
-    out[b] = (p.size.x / (p.rect.w - 2 * g)) * (p.size.y / (p.rect.h - 2 * g));
-  });
-  return out;
 }

@@ -1,0 +1,77 @@
+import type * as THREE from 'three';
+import type { Frame } from '../dirt/atlas';
+import type { DirtMask } from '../dirt/mask';
+import type { DirtLook } from '../dirt/material';
+import type { FrameSource } from '../dirt/surfaces';
+import type { PartAt } from '../parts';
+import type { Footing, Proxy } from '../spray/aim';
+
+/**
+ * One level of the game: a diorama to wash clean. The engine (main.ts) does the washing, the water, the points, the
+ * finale and the saves; a level only says what stands on its table, what washes, and how it splits into parts.
+ * New levels go into LEVELS (levels/index.ts) and open with ?level=<id>.
+ */
+export interface Level {
+  /** Its name in the address (?level=wall) and in code. */
+  id: string;
+  /** The name on the card at the top left, and on the shelf. */
+  title: string;
+  /** The IndexedDB record of a half-washed level. The wall keeps 'level1', so saves made before levels still load. */
+  saveKey: string;
+  /** The file "Save photo" downloads. */
+  photo: string;
+  /** Builds the diorama; may load models first. Called once per page. */
+  build(kit: LevelKit): Diorama | Promise<Diorama>;
+}
+
+/** What the engine lends a level while it builds. */
+export interface LevelKit {
+  /**
+   * The dirt every washable material of the level shares: one atlas over all of these frames, frame ids 0…n−1 in
+   * order. Call it once, as soon as the frames are known (a prop's frame may need its built mesh), and before patching
+   * any material with patchDirtMaterial. The returned look's atlas lays out the patches (atlas.patches).
+   */
+  dirt(frames: Frame[]): DirtLook;
+}
+
+/** A level's diorama, built. Points and boxes are in turntable space, where y = TABLE.H is the top of the base. */
+export interface Diorama {
+  /** Everything on the turntable: the base and what stands on it. The engine lifts it by −footing.bottom and turns it. */
+  root: THREE.Object3D;
+  /** The base under the diorama: how far down its side goes, and how far the desk under it reaches. */
+  footing: Footing;
+  /** The washable frames with their meshes, one per frame given to kit.dirt(), in the same order. */
+  sources: FrameSource[];
+  /** What the stream can hit, as boxes in turntable space. */
+  proxies: Proxy[];
+  /** The parts, ticked off one by one as they come clean; ids are 0…n−1 in list order. */
+  parts: { id: number; name: string }[];
+  /** Which part a point of the atlas belongs to. */
+  partAt: PartAt;
+  /**
+   * The view at the start, in world space (the base already lifted): the point the camera looks at, how far back it
+   * stands, how high it looks down (elev) and how far it sits round to the right (azim), both in radians.
+   */
+  view: { look: THREE.Vector3; dist: number; elev: number; azim: number };
+  /** The point the tilt-shift keeps sharp, in world space: only the table's near edge goes soft. */
+  focus: THREE.Vector3;
+  /**
+   * The level's own small delight at its end, called each frame of the finale with the seconds since it began (the
+   * wall's lamp comes on). Returns whether it still moves, so the game doesn't fall asleep on it.
+   */
+  react?(t: number): boolean;
+  /** Undoes the reaction for "Wash again". */
+  reset?(): void;
+  /** Dev-server helpers for scripted checks, merged into window.__game. */
+  dev?(kit: DevKit): Record<string, unknown>;
+}
+
+/** What the engine lends a level's dev helpers. */
+export interface DevKit {
+  /** The live dirt mask: sample(uv) reads mud, grime, moss and wetness at an atlas uv. */
+  mask: DirtMask;
+  /** The atlas uv of a point of a frame, in its root's space, on the face its normal points to. */
+  uv(frame: number, p: THREE.Vector3, n: THREE.Vector3): THREE.Vector2;
+  /** Points the aim (and the stream, while it sprays) at a point in world space. */
+  aimAtWorld(p: THREE.Vector3): void;
+}

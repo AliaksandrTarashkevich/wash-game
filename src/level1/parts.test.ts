@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { ATLAS, blockPatches, layoutAtlas, type Frame } from '../dirt/atlas';
 import { FRAME, wallFrames } from './frames';
 import { wallHeight } from '../wall';
-import { PART, PARTS, blockArea, blockParts, muralPartAt } from './parts';
+import { blockArea, blockParts } from '../parts';
+import { PART, PARTS, muralPartAt, partOf } from './parts';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** Stand-ins for the bench and the lamp, the size of the built ones. */
@@ -13,7 +14,7 @@ const props: Frame[] = [
 ];
 const frames = [...wallFrames(), ...props];
 const patches = layoutAtlas(frames);
-const parts = blockParts(frames, patches);
+const parts = blockParts(frames, patches, partOf);
 const bw = ATLAS.W / ATLAS.block;
 const patchOf = (frame: number, axis: number) => patches.find((p) => p.frame === frame && p.axis === axis)!;
 
