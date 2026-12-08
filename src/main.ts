@@ -12,9 +12,11 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, loadTexture, softDotTexture } from './textures';
+import { loadTexture, softDotTexture } from './textures';
 import { buildWall, WALL, wallFrameAt, wallHeight } from './wall';
-import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, lightLamp, TABLE } from './props';
+import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, lightLamp, TABLE } from './props';
+import { buildSoilBase } from './look/base-soil';
+import { buildWindowBackdrop } from './look/backdrop-window';
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
@@ -23,7 +25,7 @@ import { ATLAS, atlasUv } from './dirt/atlas';
 import { FRAME, WALL_GAP, behindProp, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
-import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
+import { aim, propProxies, wallProxies, type Footing, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
@@ -57,16 +59,39 @@ renderer.toneMapping = THREE.NoToneMapping;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = backdropTexture();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.32;
+// Around the diorama: an oak desk by a window, a sheer curtain and a plant, a garden outside (src/look/).
+const backdrop = buildWindowBackdrop();
+scene.add(backdrop.group);
+scene.background = backdrop.background;
+scene.environmentIntensity = backdrop.env;
+
+// The diorama stands on a round piece of garden: lawn on top, the soil cut like a cake on the side (src/look/). It is
+// thicker than a turntable, so everything on it is lifted by LIFT to stand it on the desk.
+const wallZ = -0.12;
+const frontZ = wallZ + WALL.T / 2;
+const base = buildSoilBase(
+  [
+    { x: 0.4, z: frontZ + 0.08, r: 0.15 },
+    { x: 0.22, z: frontZ + 0.12, r: 0.08 },
+    { x: 0.6, z: frontZ + 0.16, r: 0.07 },
+  ],
+  wallZ,
+  // The lawn is worn bare where people would stand in front of the bench.
+  new THREE.Vector2(-0.33, 0.2),
+);
+const LIFT = -base.bottom;
+/** Where the stream can land below the table top: down the cut side to the desk. */
+const footing: Footing = { bottom: base.bottom, floorR: 20 };
 
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
-const look = new THREE.Vector3(0, 0.5, -0.02);
+// The camera looks at the wall and follows the lifted diorama a third of the way, so the base shows whole.
+const look = new THREE.Vector3(0, 0.5 + LIFT / 3, -0.02);
 const camAzim = THREE.MathUtils.degToRad(4);
 // Swipe to turn, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-const controls = new TurntableControls(renderer.domElement, { dist: 4.1, elev: THREE.MathUtils.degToRad(13) });
+// 4.6 m back: the tall m2 wall and the thick base both fit between the cards at the top and the nozzle bar.
+const controls = new TurntableControls(renderer.domElement, { dist: 4.6, elev: THREE.MathUtils.degToRad(13) });
 function placeCamera(): void {
   const { dist, elev } = controls;
   camera.position.set(
@@ -81,7 +106,7 @@ placeCamera();
 // Light: a warm low sun from the left, a soft fill, a warm rim from behind.
 const sun = new THREE.DirectionalLight('#ffc48a', 4.4);
 sun.position.set(-2.6, 3.0, 2.3);
-sun.target.position.set(0, 0.25, 0);
+sun.target.position.set(0, 0.25 + LIFT, 0);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 const sc = sun.shadow.camera;
@@ -95,30 +120,15 @@ sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.012;
 sun.shadow.radius = 6;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight('#ffe3c8', '#c9714a', 0.6));
+scene.add(new THREE.HemisphereLight(backdrop.hemi.sky, backdrop.hemi.ground, backdrop.hemi.intensity));
 const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
 rim.position.set(2.4, 1.7, -2.2);
 scene.add(rim);
 
-// Ground: only the shadows show, over the backdrop.
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: '#7a3a1a', opacity: 0.18 }));
-ground.receiveShadow = true;
-scene.add(ground);
-const blob = new THREE.Mesh(
-  new THREE.PlaneGeometry(2.9, 2.9).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ map: contactShadowTexture(), transparent: true, depthWrite: false }),
-);
-blob.position.y = 0.002;
-scene.add(blob);
-
-// The diorama.
-const wallZ = -0.12;
-const frontZ = wallZ + WALL.T / 2;
-const turntable = buildTurntable([
-  { x: 0.4, z: frontZ + 0.08, r: 0.15 },
-  { x: 0.22, z: frontZ + 0.12, r: 0.08 },
-  { x: 0.6, z: frontZ + 0.16, r: 0.07 },
-]);
+// The diorama turns with its base.
+const turntable = new THREE.Group();
+turntable.position.y = LIFT;
+turntable.add(base.group);
 scene.add(turntable);
 // Everything on the table washes: the wall, its pillars, the bench and the lamp. Their dirt lives on the GPU in one
 // atlas, and starts fully grimy.
@@ -200,7 +210,7 @@ turntable.add(
   ]),
 );
 // What the stream can hit, as boxes in turntable space (measured while the table is unturned).
-const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench), ...propProxies([lamp], FRAME.lamp)];
+const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench, turntable), ...propProxies([lamp], FRAME.lamp, turntable)];
 
 // Post: ambient occlusion, tilt-shift on the table's near edge, bloom, filmic tone, vignette, anti-aliasing.
 // When frames run slow, the quality governor below turns the costly ones down before it touches the resolution.
@@ -218,7 +228,7 @@ ao.configuration.halfRes = true;
 composer.addPass(ao);
 // Everything on the table stays sharp; only its near edge goes soft, as in the concepts. It shares the grade's
 // pass, which saves a full-screen copy.
-const edgeBlur = new EdgeBlur(camera, new THREE.Vector3(0, TABLE.H + wallHeight() * 0.5, frontZ));
+const edgeBlur = new EdgeBlur(camera, new THREE.Vector3(0, LIFT + TABLE.H + wallHeight() * 0.5, frontZ));
 const bloom = new SwitchableBloom({ luminanceThreshold: 0.78, luminanceSmoothing: 0.2, intensity: 0.55, mipmapBlur: true, radius: 0.7 });
 composer.addPass(
   new EffectPass(
@@ -345,7 +355,7 @@ function aimNow(): Hit {
   turntable.updateMatrixWorld();
   raycaster.setFromCamera(aimNdc, camera);
   const ray = raycaster.ray.clone().applyMatrix4(toTable.copy(turntable.matrixWorld).invert());
-  return aim(ray, proxies, TABLE.topR);
+  return aim(ray, proxies, TABLE.topR, footing);
 }
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
@@ -353,6 +363,7 @@ const stream = new Stream();
 pickNozzle(tool);
 scene.add(stream.mesh);
 const splash = new Splash(softDotTexture());
+splash.tableTop = LIFT + TABLE.H;
 scene.add(splash.group);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
@@ -723,12 +734,15 @@ if (import.meta.env.DEV) {
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         return (performance.now() - t0) / n;
       },
-      get view(): { dist: number; elev: number; spin: number } {
-        return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
+      get view(): { dist: number; elev: number; spin: number; lookY: number } {
+        return { dist: controls.dist, elev: controls.elev, spin: controls.spin, lookY: look.y };
       },
-      /** Turns, tilts or zooms the view at once. */
-      setView(v: { dist?: number; elev?: number; spin?: number }): void {
-        Object.assign(controls, v);
+      /** Turns, tilts or zooms the view at once; lookY moves the point the camera looks at up or down. */
+      setView(v: { dist?: number; elev?: number; spin?: number; lookY?: number }): void {
+        const { lookY, ...rest } = v;
+        Object.assign(controls, rest);
+        if (lookY !== undefined) look.y = lookY;
+        placeCamera();
       },
       get audio(): { context: string; target: number } {
         return sound.state;
