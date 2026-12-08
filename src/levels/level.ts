@@ -2,9 +2,12 @@ import type * as THREE from 'three';
 import type { Frame } from '../dirt/atlas';
 import type { DirtMask } from '../dirt/mask';
 import type { DirtLook } from '../dirt/material';
+import type { MeshAtlas } from '../dirt/meshAtlas';
+import type { MeshDirtLook } from '../dirt/meshMaterial';
 import type { FrameSource } from '../dirt/surfaces';
 import type { PartAt } from '../parts';
-import type { Footing, Proxy } from '../spray/aim';
+import type { Footing, Hit, Proxy } from '../spray/aim';
+import type { MeshDirtSpec } from './dirt';
 
 /**
  * One level of the game: a diorama to wash clean. The engine (main.ts) does the washing, the water, the points, the
@@ -32,6 +35,14 @@ export interface LevelKit {
    * any material with patchDirtMaterial. The returned look's atlas lays out the patches (atlas.patches).
    */
   dirt(frames: Frame[]): DirtLook;
+  /**
+   * Instead of dirt(), for shapes boxes can't describe (the pig): the dirt lives on the models' own second unwraps
+   * (uv1), one MeshAtlas over the spec's parts. Call it once, then attachDirt() and patchMeshDirtMaterial() on every
+   * washable mesh. The engine draws the atlas and finds what the water can reach after build().
+   */
+  meshDirt(spec: MeshDirtSpec): MeshDirtLook & { atlas: MeshAtlas };
+  /** The sound's audio context, for the level's own sounds (the pig's oink): null until the player has unlocked the sound, and always under ?mute. */
+  audio(): BaseAudioContext | null;
 }
 
 /** A level's diorama, built. Points and boxes are in turntable space, where y = TABLE.H is the top of the base. */
@@ -40,14 +51,19 @@ export interface Diorama {
   root: THREE.Object3D;
   /** The base under the diorama: how far down its side goes, and how far the desk under it reaches. */
   footing: Footing;
-  /** The washable frames with their meshes, one per frame given to kit.dirt(), in the same order. */
-  sources: FrameSource[];
+  /** Box levels (kit.dirt): the washable frames with their meshes, one per frame given to kit.dirt(), in the same order. */
+  sources?: FrameSource[];
   /** What the stream can hit, as boxes in turntable space. */
   proxies: Proxy[];
   /** The parts, ticked off one by one as they come clean; ids are 0…n−1 in list order. */
   parts: { id: number; name: string }[];
-  /** Which part a point of the atlas belongs to. */
-  partAt: PartAt;
+  /** Box levels: which part a point of the atlas belongs to. (A mesh atlas knows: each part has its own square.) */
+  partAt?: PartAt;
+  /**
+   * The level's own shapes, for what boxes can't describe (the pig's round body): where a ray in turntable space meets
+   * them first, or null. Tried along with the boxes; the nearer wins. A hit on a mesh part has the part's index as frame.
+   */
+  hit?(ray: THREE.Ray): Hit | null;
   /**
    * The view at the start, in world space (the base already lifted): the point the camera looks at, how far back it
    * stands, how high it looks down (elev) and how far it sits round to the right (azim), both in radians.
@@ -70,7 +86,7 @@ export interface Diorama {
 export interface DevKit {
   /** The live dirt mask: sample(uv) reads mud, grime, moss and wetness at an atlas uv. */
   mask: DirtMask;
-  /** The atlas uv of a point of a frame, in its root's space, on the face its normal points to. */
+  /** The atlas uv of a point of a frame (box levels: in its root's space, on the face its normal points to) or of a part (mesh levels: in turntable space). */
   uv(frame: number, p: THREE.Vector3, n: THREE.Vector3): THREE.Vector2;
   /** Points the aim (and the stream, while it sprays) at a point in world space. */
   aimAtWorld(p: THREE.Vector3): void;
