@@ -68,10 +68,6 @@ async function build(kit: LevelKit): Promise<Diorama> {
     cleaner: c.cleaner,
     start: COTTAGE.start,
     yaw: COTTAGE.startYaw,
-    partIndex: (key) => {
-      const i = look.atlas.partIndex(key);
-      return i < 0 ? null : i;
-    },
   });
   const lantern = lanternLight(c.parts.get('lantern')?.mesh);
   root.add(lantern.group);
@@ -96,6 +92,8 @@ async function build(kit: LevelKit): Promise<Diorama> {
       return {
         walk,
         eyes: eyes.length,
+        /** The spots of ground he can walk to, as the reach bake used them: [x, ground y, z]. */
+        stands: () => eyes.slice(0, eyes.length / 2).map((e) => [e.point.x, e.point.y - EYES.lance, e.point.z]),
         /** Stands him at (x, z) facing yaw (0 looks toward +z), the camera behind him. */
         place: (x: number, z: number, yaw: number) => walk.place(x, z, yaw),
         /** Holds the stick at (fwd, side) as the keys would, or lets go (null). */

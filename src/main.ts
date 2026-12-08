@@ -780,9 +780,12 @@ if (import.meta.env.DEV) {
       setNozzle(id: Nozzle['id']): void {
         pickNozzle(NOZZLES[id]);
       },
-      /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
-      step(n = 1, dt = 1 / 60): void {
-        for (let i = 0; i < n; i++) tick(dt, i === n - 1);
+      /**
+       * Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last, or
+       * none with draw false (fast scripted strokes).
+       */
+      step(n = 1, dt = 1 / 60, draw = true): void {
+        for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1);
       },
       /** The dirt the splash throws off right now, and how many bits are flying. */
       get splashDirt(): { levels: number[]; flying: number } {

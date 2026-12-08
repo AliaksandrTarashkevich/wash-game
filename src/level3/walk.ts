@@ -39,8 +39,6 @@ export interface WalkSetup {
   start: THREE.Vector3;
   /** The way he and the camera face at the start: 0 looks toward +z. */
   yaw: number;
-  /** The part a washable surface belongs to, by its key: what a stamp washes. */
-  partIndex(key: string): number | null;
 }
 
 /**
@@ -167,7 +165,8 @@ export class CottageWalk {
     if (!lob.hit) return this.open(lob.p2.clone(), dir, reach, lob.p1.clone());
     const normal = lob.hit.normal.clone();
     if (normal.dot(dir) > 0) normal.negate();
-    const frame = lob.hit.key === null ? null : this.s.partIndex(lob.hit.key);
+    // The cottage is one model: every washable hit shares frame 0, so a stroke runs on from a wall over a beam.
+    const frame = lob.hit.key === null ? null : 0;
     return {
       kind: frame === null ? 'solid' : 'wash',
       point: lob.p2.clone(),

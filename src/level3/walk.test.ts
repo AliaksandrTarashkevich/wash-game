@@ -28,7 +28,6 @@ function garden() {
     cleaner: new THREE.Group(),
     start: new THREE.Vector3(0, 0.2, 0),
     yaw: Math.PI,
-    partIndex: (key) => (key === 'wall' ? 7 : null),
   });
   const camera = new THREE.PerspectiveCamera(24, 1.5, 0.05, 50);
   const el = Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLElement;
@@ -87,7 +86,7 @@ describe('CottageWalk', () => {
     const nozzle = g.root.worldToLocal(g.walk.nozzle(new THREE.Vector3()));
     const land = g.walk.land(new THREE.Ray(nozzle.clone().setY(0.4), aim.clone().sub(nozzle.clone().setY(0.4)).normalize()), 0.01);
     expect(land.kind).toBe('wash');
-    expect(land.frame).toBe(7);
+    expect(land.frame).toBe(0);
     expect(land.point.distanceTo(aim)).toBeLessThan(0.02);
     // The normal faces the water, and the water flies on into the wall.
     expect(land.normal.dot(land.dir)).toBeLessThan(0);
