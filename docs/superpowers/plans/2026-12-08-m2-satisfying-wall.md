@@ -193,7 +193,7 @@ As built: `LevelState` is `{ layout, mask, washTime, score: { total, level }, do
 - [x] **Step 2:** Garden ambience loop (quiet), splashes and drips under the stream, a warm sting at the end; the impact gets grittier while dirt is coming off; master and water volumes stay below −6 dBFS peaks (OfflineAudioContext test as m1).
 - [x] **Step 3:** `CREDITS.md` rows. Commit `Birdsong, splashes and a happy sting: free sounds, credited`.
 
-*As built (2026-12-08):* every sound is synthesized, so no `CREDITS.md` rows and no `public/sounds/`. Alex approved four BigSoundBank CC0 recordings (birds waking, a small cascade, drops of water, a brush on concrete; the big splash was left out), but the site turns away scripted downloads (a Cloudflare 403) and the agent's fetch of them was refused, so nothing was downloaded; there is no birdsong yet. Alex's notes after playing (below) reshaped the rest anyway. The final sting is a chord (`CHORD`, `ChimeBank.chord`), the drops are synthesized, and the grit is a crackle that follows the dirt.
+*As built (2026-12-08):* every sound is synthesized, so no `CREDITS.md` rows and no `public/sounds/`. Alex approved all five BigSoundBank CC0 recordings he was asked about («Да, качай»: birds waking, a big splash, drops of water, a small cascade, a brush on concrete), but the site turns away scripted downloads (a Cloudflare 403) and the agent's fetch of them was refused, so nothing was downloaded; there is no birdsong yet. Alex's notes after playing (below) reshaped the rest anyway. The final sting is a chord (`CHORD`, `ChimeBank.chord`), the drops are synthesized, and the grit is a crackle that follows the dirt.
 
 ### Task 11: Look pass against `wall-A.png`
 
