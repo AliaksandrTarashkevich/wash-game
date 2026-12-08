@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { aim, wallProxies } from './aim';
+import { aim, wallProxies, type Hit } from './aim';
 import { waterLanding } from './landing';
 import { TABLE } from '../props';
 import { WALL } from '../wall';
@@ -118,5 +118,32 @@ describe('waterLanding', () => {
     expect(hit.kind).toBe('solid');
     expect(hit.frame).toBeNull();
     expect(hit.point.distanceTo(lawn)).toBeLessThan(1e-4);
+  });
+});
+
+describe("waterLanding with a level's own shapes", () => {
+  const proxies = wallProxies(WALL_Z);
+  // A round shape the boxes can't describe (the pig's body), as a level's hit test: its part is 7.
+  const shape = (ball: THREE.Sphere) => (ray: THREE.Ray): Hit | null => {
+    const p = ray.intersectSphere(ball, new THREE.Vector3());
+    return p ? { kind: 'wash', point: p, normal: p.clone().sub(ball.center).normalize(), frame: 7 } : null;
+  };
+  const spot = v(0.1, 0.5, FRONT_Z);
+
+  it('lands on the shape when it stands in front of the boxes', () => {
+    const ball = new THREE.Sphere(v(0.1, 0.5, 0.4), 0.3);
+    const hit = waterLanding(toward(FRONT.eye, spot), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, shape(ball));
+    expect(hit.kind).toBe('wash');
+    expect(hit.frame).toBe(7);
+    expect(hit.point.distanceTo(ball.center)).toBeCloseTo(0.3, 5);
+    // It meets the side that faces the water.
+    expect(hit.normal.dot(hit.dir)).toBeLessThan(0);
+  });
+
+  it('stops at the boxes when they stand in front of the shape', () => {
+    const behind = new THREE.Sphere(v(0.1, 0.5, -0.6), 0.3);
+    const hit = waterLanding(toward(FRONT.eye, spot), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, shape(behind));
+    expect(hit.frame).toBe(FRAME.wall);
+    expect(hit.point.distanceTo(spot)).toBeLessThan(1e-4);
   });
 });
