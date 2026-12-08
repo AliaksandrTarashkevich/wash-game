@@ -1,0 +1,99 @@
+# The pig and the tiny cleaner: models from images
+
+Made on 2026-12-03 from the approved character sheets. Route and licences were decided in `docs/research/2026-12-03-image-to-3d.md`; this note records what actually happened.
+
+| Model | File | Size in the game | Triangles | File size |
+| --- | --- | --- | --- | --- |
+| Pig (level 2, washed on the turntable) | `public/models/pig.glb` | 0.72 × 1.20 × 0.92 m (width × length × height) | 26,838 | 0.65 MB |
+| Tiny cleaner (level 3, the figure you walk as) | `public/models/cleaner.glb` | 0.058 × 0.037 × 0.100 m (width × depth × height) | 9,034 | 0.23 MB |
+
+Turntable renders: `media/007-wash-game/models/pig-turntable.png`, `cleaner-turntable.png` (eight views each, single frames in `models/turntable/`). The pig's parts in colour: `models/pig-parts.png`.
+
+## 1. Generation
+
+| | Pig | Cleaner |
+| --- | --- | --- |
+| Input (in `media/007-wash-game/models/`) | `pig.png`, three-quarter view | `cleaner.png` + `cleaner-back.png`, front and back |
+| Generator | TRELLIS v1 (`TRELLIS-image-large`), Space [`trellis-community/TRELLIS`](https://huggingface.co/spaces/trellis-community/TRELLIS), Alex's free Hugging Face account | same, "Multiple Images" tab, `stochastic` |
+| Seed | 829108980 | 134014197 |
+| Stage 1 (sparse structure) | guidance 7.5, 12 steps | guidance 7.5, 12 steps |
+| Stage 2 (structured latent) | guidance 3, 12 steps | guidance 3, 12 steps |
+| GLB extraction | simplify 0.9, texture 2048 | simplify 0.95, texture 1024 (defaults) |
+| Raw output (outside Git) | `models/raw/pig.glb`: 32,214 triangles, 5.3 MB | `models/raw/cleaner.glb`: 9,034 triangles, 1.5 MB |
+| Time (Vilnius) | 17:46, about 35 s of GPU | 17:40, about 25 s of GPU |
+
+Run notes are in `media/007-wash-game/models/raw/NOTES.md`.
+
+**Licences.** TRELLIS code and the `TRELLIS-image-large` weights are MIT; both Spaces are marked MIT. Dated copies of the licence files and model cards are in `media/007-wash-game/models/raw/terms-2026-12-03/`. The inputs have a transparent background, so the Space used their alpha as the mask and ran no background remover. TRELLIS v1 would fall back to `rembg` otherwise; only TRELLIS.2 calls BRIA RMBG-2.0, which is non-commercial.
+
+**Why TRELLIS v1 and not TRELLIS.2.** TRELLIS.2 asks for 360 s of GPU per run. The free account is refused with "The requested GPU duration (360s) is larger than the maximum allowed" (17:3x). We did not work around it: TRELLIS v1 asks for 120 s and finished each model in under a minute. It also takes several views of one object, which suits the cleaner: the player sees him from behind, and the back view gave him the right cap strap, crossed braces and back pockets.
+
+## 2. Cleanup: `tools/blender/models.py`
+
+Blender 5.3 from the command line, one script for both models:
+
+```
+blender --background --python tools/blender/models.py -- --model pig
+blender --background --python tools/blender/models.py -- --model cleaner
+```
+
+Steps:
+
+1. **Import and place.** The raw GLB is joined into one mesh, turned to face -Y in Blender (+Z in three.js), scaled, and moved so the origin is on the ground under the middle of the feet (hooves, boot soles).
+2. **Clean.** Merge by distance, drop floating bits, fill holes, recalculate normals, decimate to the budget (pig 24,000 triangles before the part cuts; the cleaner's 9,034 are already under 10,000), smooth shading.
+3. **Base colour.** A fresh UV map (`UVMap`, Smart UV Project, packed, with no overlapping faces: see section 5) and the generator's colour baked onto it from the raw mesh as emission, so it is copied exactly (pig 2048 px, cleaner 1024 px). Checked on the cleaner: the mean colour of the baked texture matches the raw one within 2%.
+4. **Pig only: washable parts** (below).
+5. **Export.** GLB with Draco mesh compression and WebP textures (`KHR_draco_mesh_compression`, `EXT_texture_webp`; three.js `GLTFLoader` needs a `DRACOLoader`). Custom properties go out as `extras`.
+6. **Check.** The script reads the file back: names, both UV sets, occlusion map on `TEXCOORD_1`, size, feet at z = 0.
+7. **Renders.** Eight views on a turntable in the same warm studio as the cottage previews (cream backdrop, low sun, Khronos PBR Neutral).
+
+Debug modes: `--inspect` renders the placed raw mesh from four sides (to set the turn); `--parts-only` splits the pig and renders its parts in colours without baking (to tune the boundaries quickly).
+
+## 3. The pig's washable parts
+
+Same convention as the cottage (`tools/blender/cottage.py`): every washable part is one mesh object named `wash:<part>` with one material, a second UV set `UV2` without overlaps for its dirt mask (`TEXCOORD_1`, `uv1` in three.js), and ambient occlusion baked into `UV2` as the material's occlusion map. The base colour atlas on `UVMap` is shared by all parts. All parts hang under one root node, `pig`.
+
+| Object | `washPart` | `washLabel` | Triangles | AO map |
+| --- | --- | --- | --- | --- |
+| `wash:snout` | `snout` | Snout | 573 | 128 px |
+| `wash:head` | `head` | Head (with the ears) | 11,877 | 512 px |
+| `wash:back` | `back` | Back | 2,950 | 256 px |
+| `wash:belly` | `belly` | Belly | 5,572 | 512 px |
+| `wash:front_legs` | `front_legs` | Front legs | 2,123 | 128 px |
+| `wash:hind_legs` | `hind_legs` | Hind legs | 2,233 | 128 px |
+| `wash:tail` | `tail` | Tail | 1,510 | 128 px |
+
+The AO maps are small on purpose: they only guide where the starting dirt goes. The size of each part's dirt mask is the game's choice.
+
+How the boundaries are drawn (`PIG_RULES` in the script, in metres on the placed pig):
+
+- **Head:** in front of a slanted plane from behind the ears down to the jowls, and above the chin (z > 0.38). The ears belong to the head: in the generated mesh they are fused to it, and a part boundary that does not follow the visible ear would show "Ears" as clean while half an ear is still dirty.
+- **Snout:** a short cylinder (6.5 cm) behind the snout tip, along the direction the face looks.
+- **Back / belly:** above / below z = 0.44.
+- **Front / hind legs:** columns 12 cm around each hoof, up to z = 0.16 where the legs meet the belly; the hooves are found from what touches the ground.
+- **Tail:** the thin curl behind the rump (measured by casting rays inwards: thinner than 8 cm).
+
+Before labelling, the mesh is cut along the planes, so the straight boundaries are clean lines instead of zigzags between triangles. Then a neighbourhood majority filter removes specks, and every part keeps one connected piece (two for each pair of legs). Normals are copied across the cuts, so the seams do not show.
+
+## 4. Notes for the game
+
+- **Names in three.js.** `GLTFLoader` removes `:` from object names (`wash:back` becomes `washback`). Use `userData.washPart` (`back`) and `userData.washLabel` (`Back`); the original name is also kept in `userData.name`.
+- **Facing.** Both models face +Z in three.js. The pig's head is turned about 35° to its left (towards +X), as in the drawing: to show its face to a camera on +Z, start the turntable at about -35° around Y.
+- **The pig on the turntable.** Origin under the hooves, so put it at the top of the turntable (y = 0.1209). It is 1.2 m from snout to tail, about the concept's proportion on the 2 m table.
+- **The tail's origin** is where it meets the rump, so the game can wiggle it in the end-of-level reaction.
+- **The eyes** are painted in the head's colour texture, so dirt will cover them like the rest of the head. If that looks wrong, the starting dirt can be kept off the face by position.
+- **The cleaner** is a static mesh in an A-pose with empty hands, 0.1 m tall, as the cottage path assumes. Walking animation needs a rig; TRELLIS gives none. Options for later: Meshy Free's auto-rig (CC BY 4.0, needs a Meshy account), or rigging by hand in Blender (Rigify).
+
+## 5. Problems on the way
+
+- **The built-in browser cannot upload files**, and it may not read the clipboard (`Read permission denied`). Alex dragged the images into the Space by hand.
+- **TRELLIS.2 refused the free account** (see above).
+- **A download stayed under a temporary name** in `~/Downloads` (the desktop app was waiting); the file was complete (GLB length field = file size), so it was copied from there.
+- **Red speckles on the pig's ear,** in the fold where the ear lies on the head: the ear on the pig's left (+X), on the right when the pig faces you, on the left of frames 180° and 225°. Found and fixed on 2026-12-04.
+  - *Cause: overlapping UVs, not the bake ray.* Smart UV Project puts connected faces that face the same way into one island and does not check that the island lies flat. The top of the ear and the fold under it both face up and are joined at the root of the ear, so they were projected onto the same texels. The bake wrote both surfaces there and the last triangle won: whole triangles of the fold's deep red showed on the ear, and pink ones in the red fold. 516 faces of the colour atlas overlapped, most of them at this ear and its fold and the rest mainly on the hooves, and 162 of the head's dirt-mask set `UV2`, so washing the ear would also have cleaned the fold. That is why a shorter ray changed nothing, and why the raw mesh, with its own UVs, looked clean.
+  - *How it was found.* The raw and the built pig rendered from exactly the 225° turntable camera with flat texture colour; then every triangle's UVs rasterised into texels, and triangles that share texels painted red. The red patches matched the speckles one for one.
+  - *Fix.* `unwrap()` now looks for overlapping faces after packing (Blender's Select Overlap), projects them again as islands of their own (at 45°, then 30°, then one island per face), packs again, and stops the build if any overlap is left. One round at 45° was enough for every UV set of the pig. Slivers well under a micrometre wide, left by the plane cuts, do not count: they have no area to share. In the written file, Draco rounds texture coordinates to 12 bits for each part on its own, so where a UV island crosses a cut between parts the two sides can share one texel along the cut. Both sides are neighbours with the same colour there, so it does not show; it was in the first file too.
+  - *The cleaner had the same problem on a small scale:* after packing, Blender's Select Overlap found 51 overlapping faces; in the written 1024 px atlas that was 3 triangles (44 texels), nothing visible. Rebuilt with the fixed script on 2026-12-04: one round at 45° cleared it; same 9,034 triangles and size, 0.23 MB.
+  - Evidence in `media/007-wash-game/models/ear-speckles/`: before and after crops of the turntable frames, the flat-colour renders, and the overlap map.
+- **Turntable frames all looked the same:** the glTF importer leaves objects in quaternion rotation mode, so setting Euler angles did nothing. Fixed in the script.
+- **First part split was patchy:** the head is turned, so a snout box along -Y landed on a cheek; ears were found only at their thin tips; and keeping one piece per part merged one leg of each pair into the belly. Fixed by the snout axis, the head-with-ears rule, and two pieces per pair of legs.
