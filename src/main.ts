@@ -271,8 +271,8 @@ function setPointer(e: PointerEvent): void {
 }
 canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
-// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it.
-const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low');
+// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it. ?mute: no sound at all (scripted checks).
+const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low', params.has('mute'));
 muteWhenAway(sound, window, document);
 // The water dips under each chime and the final chord, so they ring out over it.
 const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));

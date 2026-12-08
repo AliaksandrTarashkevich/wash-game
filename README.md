@@ -13,7 +13,7 @@ I'm making it because I was tired and wanted something to relax with.
 Run it: `npm install`, then `npm run dev` and open http://localhost:5199.
 
 - Click to spray, click again to stop; hold the click or Space to spray only while held.
-- 1 and 2 switch the nozzle; G turns the glow on or off; M mutes the water (the chimes stay). `?water=patter` in the address tries a second kind of wash, with soft drops drumming in it.
+- 1 and 2 switch the nozzle; G turns the glow on or off; M mutes the water (the chimes stay). `?water=patter` in the address tries a second kind of wash, with soft drops drumming in it; `?mute` keeps the game silent, for scripted checks.
 - To compare how fast the dirt comes off, add knobs to the address, e.g. `?strip=0.3&grime=1&moss=2&mud=0.8&swipe=4` (the defaults): the fan's strip in meters, the passes each kind of dirt takes, and the speed in m/s up to which a sweep counts in full (at twice that it counts for nothing).
 - Two fingers on the trackpad: swipe left/right to turn the table, pinch (or swipe up/down) to zoom. With a mouse: right-drag turns, the wheel zooms. Q/E turn, W/S tilt.
 

@@ -271,10 +271,15 @@ export class WaterSound {
   private rand = mulberry32(41);
   muted = false;
 
-  constructor(readonly kind: WaterKind = 'low') {}
+  /** `silent` (?mute): no sound at all, for scripted checks that nobody is listening to. */
+  constructor(
+    readonly kind: WaterKind = 'low',
+    readonly silent = false,
+  ) {}
 
   /** Call from a user gesture: creates the audio context the first time, resumes it after that. */
   unlock(): void {
+    if (this.silent) return;
     if (this.ctx) {
       if (this.ctx instanceof AudioContext && this.ctx.state === 'suspended') void this.ctx.resume();
       return;
