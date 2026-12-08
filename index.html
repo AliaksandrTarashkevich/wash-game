@@ -20,6 +20,22 @@
   .hud.done .fill { stroke: #39b36b; }
   .hud .name { font-size: 15px; opacity: 0.78; }
   .hud .pct { font-size: 28px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .score {
+    position: fixed; top: 18px; right: 18px; display: flex; align-items: center; gap: 12px;
+    padding: 10px 22px 10px 10px; border-radius: 22px; background: rgba(255, 248, 238, 0.92);
+    box-shadow: 0 6px 18px rgba(120, 60, 30, 0.18); color: var(--ink); font-family: var(--round);
+    user-select: none; pointer-events: none;
+  }
+  .score .combo { position: relative; width: 48px; height: 48px; }
+  .score svg { width: 48px; height: 48px; transform: rotate(-90deg); }
+  .score .track { stroke: #f0dcc6; }
+  .score .fill { stroke: #f2a93b; stroke-linecap: round; transition: stroke-dashoffset 0.3s linear; }
+  .score .mult { position: absolute; inset: 0; display: grid; place-items: center; font: 700 15px var(--round); }
+  .score .mult.up { animation: mult-pop 0.45s ease-out; }
+  .score.idle .mult { opacity: 0.55; }
+  .score .name { font-size: 15px; opacity: 0.78; }
+  .score .pts { font-size: 28px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; min-width: 2ch; }
+  @keyframes mult-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
   .parts {
     position: fixed; top: 96px; left: 18px; margin: 0; padding: 9px 18px 9px 12px; list-style: none;
     border-radius: 18px; background: rgba(255, 248, 238, 0.86); box-shadow: 0 6px 18px rgba(120, 60, 30, 0.14);

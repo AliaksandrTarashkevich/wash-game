@@ -34,6 +34,7 @@ import { Hud, ICON, ICONS, iconUv } from './hud';
 import { dirtShare } from './progress';
 import { PARTS, blockArea, blockParts } from './level1/parts';
 import { PartTracker, type PartEvent } from './parts';
+import { Score } from './score';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { ResolutionGovernor } from './perf';
 
@@ -391,6 +392,9 @@ function peekDirt(stamp: SprayStamp, normal: THREE.Vector3): void {
 // is all but clean snaps clean, chimes one step up the scale and sparkles; the percent shows 100 only once all are.
 let percent = 0;
 let measureClock = 0;
+// Points for the dirt that came off between readings, times the combo, and a bonus for each part done.
+const score = new Score();
+let lastReading = -1;
 function finishPart(e: PartEvent, i: number): void {
   const delay = i * CHIME.gap;
   mask.snap(e.part);
@@ -398,12 +402,16 @@ function finishPart(e: PartEvent, i: number): void {
   chimes.play(e.order, delay);
   const spots = sparkleSpots[e.part];
   sparkles.burst(spots, sparkleCount(spots.length), delay);
+  score.partDone();
 }
 function readPercent(): void {
   mask
     .measure()
     .then((stats) => {
-      parts.read(stats).forEach(finishPart);
+      const events = parts.read(stats);
+      if (lastReading >= 0) score.add(parts.removed * 1e4, time.value - lastReading);
+      lastReading = time.value;
+      events.forEach(finishPart);
       percent = parts.percent;
       hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
     })
@@ -428,6 +436,7 @@ function tick(dt: number, draw = true): void {
   sparkles.setScale(mistScale);
   sparkles.update(dt);
   hud.setSpraying(input.active || scripted);
+  hud.setScore(score.points, score.combo, score.comboFill, dt);
   measure(dt);
   if (draw) composer.render(dt);
 }
@@ -553,6 +562,9 @@ if (import.meta.env.DEV) {
       /** Each part: how much of its starting dirt is gone (0–1), and whether it's done. */
       get parts(): { name: string; progress: number; done: boolean }[] {
         return PARTS.map((p) => ({ name: p.name, progress: parts.progress(p.id), done: parts.done(p.id) }));
+      },
+      get score(): { points: number; combo: number; fill: number } {
+        return { points: score.points, combo: score.combo, fill: score.comboFill };
       },
       /** Takes a reading now and acts on it, like the frame loop does. */
       readParts: readPercent,

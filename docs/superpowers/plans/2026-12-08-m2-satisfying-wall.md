@@ -151,9 +151,10 @@ Alex, after playing m1: «керхер льет такой полосой вер
 **Files:** Create `src/score.ts`, `src/score.test.ts`. Modify `src/hud.ts`, `src/main.ts`, `index.html`.
 
 **Interfaces:** `export class Score { add(removedCm2: number, dt: number): void; partDone(): void; get points(): number; get combo(): number /* 1..5 */; get comboFill(): number; stars(base: number): 1 | 2 | 3 }`; `POINTS = { perCm2: 3, partBonus: 250, comboEvery: 5, decayAfter: 1.5, decayEvery: 3 }`; stars: 2 at ≥ 2.2·base, 3 at ≥ 3.4·base (tuned in Task 12).
-- [ ] **Step 1: Failing tests:** steady cleaning reaches ×2 after 5 s and ×5 after 20 s; with nothing removed for 1.5 s the combo starts drifting down one step per 3 s; **no points for zero removal; the score never decreases**; a part bonus is added once per part.
-- [ ] **Step 2:** Implement; HUD top right: the score counting up, the combo as ×N with a fill ring.
-- [ ] **Step 3:** Commit `Points, and a combo for washing without stopping`.
+*As built (2026-12-08):* `Score.add` is fed at each reading (about 4 a second) with `PartTracker.removed × 1e4`: the layers' amount times texel area that came off parts not yet done since the last reading, so what a snap takes earns nothing (the part bonus stands for it). The combo is a smooth level whose whole part is the multiplier (`maxCombo` 5). `PartTracker.startAmount` is all the dirt at the start, for the stars' base in Task 8. The card top right shows ×N in an amber ring that fills toward the next step and the points counting up over about 0.25 s; `drawInto` paints it into shots. Water still running off after the spray stops counts for a second or two.
+- [x] **Step 1: Failing tests:** steady cleaning reaches ×2 after 5 s and ×5 after 20 s; with nothing removed for 1.5 s the combo starts drifting down one step per 3 s; **no points for zero removal; the score never decreases**; a part bonus is added once per part.
+- [x] **Step 2:** Implement; HUD top right: the score counting up, the combo as ×N with a fill ring.
+- [x] **Step 3:** Commit `Points, and a combo for washing without stopping`.
 
 ### Task 7: Leftover dirt glows from 90%
 

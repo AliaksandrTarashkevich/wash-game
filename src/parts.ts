@@ -13,6 +13,9 @@ export class PartTracker {
   private readonly start: Float64Array;
   private readonly area: Float64Array;
   private readonly now: Float64Array;
+  private readonly amount: Float64Array;
+  private startTotal = 0;
+  private lastRemoved = 0;
   private readonly finished: boolean[];
   private started = false;
   private chimed = 0;
@@ -26,6 +29,7 @@ export class PartTracker {
     this.start = new Float64Array(partCount);
     this.area = new Float64Array(partCount);
     this.now = new Float64Array(partCount);
+    this.amount = new Float64Array(partCount);
     this.finished = new Array<boolean>(partCount).fill(false);
   }
 
@@ -34,8 +38,10 @@ export class PartTracker {
    * failed readback (Firefox can't read half floats back and returns zeros), not a clean level: it is skipped.
    */
   read(stats: Float32Array): PartEvent[] {
+    this.lastRemoved = 0;
     const dirty = new Float64Array(this.partCount);
     const used = new Float64Array(this.partCount);
+    const amount = new Float64Array(this.partCount);
     let counted = 0;
     for (let b = 0; b < this.blockPart.length; b++) {
       const p = this.blockPart[b];
@@ -43,6 +49,7 @@ export class PartTracker {
       const w = this.blockArea ? this.blockArea[b] : 1;
       dirty[p] += stats[b * 4] * w;
       used[p] += stats[b * 4 + 1] * w;
+      amount[p] += stats[b * 4 + 2] * w;
       counted += stats[b * 4 + 1];
     }
     if (!(counted > 0)) return [];
@@ -50,9 +57,16 @@ export class PartTracker {
       this.started = true;
       this.start.set(dirty);
       this.area.set(used);
+      this.startTotal = amount.reduce((a, x) => a + x, 0);
+      this.amount.set(amount);
       // A part with no dirt to begin with is done from the start, and doesn't chime.
       for (let p = 0; p < this.partCount; p++) if (!(dirty[p] > 0)) this.finished[p] = true;
     }
+    // Dirt washed off since the last reading, on parts still being washed: what a snap takes doesn't count.
+    for (let p = 0; p < this.partCount; p++) {
+      if (!this.finished[p]) this.lastRemoved += Math.max(0, this.amount[p] - amount[p]);
+    }
+    this.amount.set(amount);
     const events: PartEvent[] = [];
     for (let p = 0; p < this.partCount; p++) {
       if (this.finished[p]) continue;
@@ -64,6 +78,16 @@ export class PartTracker {
       }
     }
     return events;
+  }
+
+  /** Dirt washed off between the last two readings: layers × area (square meters at full thickness). */
+  get removed(): number {
+    return this.lastRemoved;
+  }
+
+  /** All the dirt there was at the start, the same way. */
+  get startAmount(): number {
+    return this.startTotal;
   }
 
   /** 0–1 of the part's starting dirt gone; 1 once it's done. */

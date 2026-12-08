@@ -28,10 +28,13 @@ function iconStyle(icon: number): string {
   return `background-image: url(${ICONS.url}); background-size: ${ICONS.cols * s}px auto; background-position: ${x}px ${y}px`;
 }
 
+/** Points as the score card shows them. */
+const formatPoints = (p: number) => Math.round(p).toLocaleString('en-US');
+
 /**
- * The HTML layer over the game: the wall's name with how clean it is, its parts with a tick for each one done, a
- * ring reticle in place of the cursor, and the nozzle bar. Styles live in index.html. Everything the player can click
- * carries the class `ui`.
+ * The HTML layer over the game: the wall's name with how clean it is, its parts with a tick for each one done, the
+ * score with the combo, a ring reticle in place of the cursor, and the nozzle bar. Styles live in index.html.
+ * Everything the player can click carries the class `ui`.
  */
 export class Hud {
   /** Called when the player picks a nozzle on the bar. */
@@ -47,6 +50,15 @@ export class Hud {
   private readonly reticle: HTMLDivElement;
   private percent = 0;
   private readonly name: string;
+  private readonly score: HTMLDivElement;
+  private readonly scoreFill: SVGCircleElement;
+  private readonly mult: HTMLDivElement;
+  private readonly pts: HTMLDivElement;
+  /** The points as shown, counting up toward the score; the combo and its ring as shown. */
+  private shownPoints = 0;
+  private shownText = '0';
+  private combo = 1;
+  private comboFill = 0;
 
   constructor(name: string) {
     this.name = name;
@@ -77,8 +89,53 @@ export class Hud {
     }
     this.list = document.createElement('ul');
     this.list.className = 'parts';
+    this.score = document.createElement('div');
+    this.score.className = 'score idle';
+    this.score.innerHTML = `
+      <div class="combo">
+        <svg viewBox="0 0 46 46" aria-hidden="true">
+          <circle class="track" cx="23" cy="23" r="${RING_R}" fill="none" stroke-width="6"></circle>
+          <circle class="fill" cx="23" cy="23" r="${RING_R}" fill="none" stroke-width="6"
+            stroke-dasharray="${RING_LEN}" stroke-dashoffset="${RING_LEN}"></circle>
+        </svg>
+        <div class="mult">×1</div>
+      </div>
+      <div class="text"><div class="name">Points</div><div class="pts">0</div></div>`;
+    this.scoreFill = this.score.querySelector('.fill') as SVGCircleElement;
+    this.mult = this.score.querySelector('.mult') as HTMLDivElement;
+    this.pts = this.score.querySelector('.pts') as HTMLDivElement;
     this.icons.src = ICONS.url;
-    document.body.append(this.card, this.list, this.bar, this.reticle);
+    document.body.append(this.card, this.list, this.score, this.bar, this.reticle);
+  }
+
+  /**
+   * Each frame: the points count up to `points` over about a quarter of a second; the combo shows as ×N, its ring
+   * filling toward the next step (`fill`, 0–1).
+   */
+  setScore(points: number, combo: number, fill: number, dt: number): void {
+    const gap = points - this.shownPoints;
+    this.shownPoints = gap < 1 ? points : this.shownPoints + gap * (1 - Math.exp(-dt / 0.25));
+    const text = formatPoints(this.shownPoints);
+    if (text !== this.shownText) {
+      this.shownText = text;
+      this.pts.textContent = text;
+    }
+    if (combo !== this.combo) {
+      const up = combo > this.combo;
+      this.combo = combo;
+      this.mult.textContent = `×${combo}`;
+      this.score.classList.toggle('idle', combo === 1);
+      if (up) {
+        // Restart the pop.
+        this.mult.classList.remove('up');
+        void this.mult.offsetWidth;
+        this.mult.classList.add('up');
+      }
+    }
+    if (Math.abs(fill - this.comboFill) > 0.004 || (fill === 0) !== (this.comboFill === 0)) {
+      this.comboFill = fill;
+      this.scoreFill.style.strokeDashoffset = String(RING_LEN * (1 - fill));
+    }
   }
 
   /** The parts to wash, in the order listed. */
@@ -133,6 +190,7 @@ export class Hud {
   /** Paints the card and the nozzle bar into a 2D canvas, for screenshots of the WebGL canvas (which can't see the HTML layer). */
   drawInto(ctx: CanvasRenderingContext2D, scale: number): void {
     this.drawCard(ctx, scale);
+    this.drawScore(ctx, scale);
     this.drawParts(ctx, scale);
     this.drawBar(ctx, scale);
   }
@@ -253,5 +311,52 @@ export class Hud {
     ctx.globalAlpha = 1;
     ctx.font = `bold ${28 * s}px ${FONT}`;
     ctx.fillText(`${this.percent}%`, cx + 34 * s, cy + 24 * s);
+  }
+
+  private drawScore(ctx: CanvasRenderingContext2D, s: number): void {
+    ctx.save();
+    ctx.font = `bold ${28 * s}px ${FONT}`;
+    const textW = Math.max(ctx.measureText(this.shownText).width, ctx.measureText('Points').width * 0.6);
+    const h = 68 * s;
+    const w = 10 * s + 48 * s + 12 * s + textW + 22 * s;
+    const x = ctx.canvas.width - 18 * s - w;
+    const y = 18 * s;
+    ctx.shadowColor = 'rgba(120, 60, 30, 0.18)';
+    ctx.shadowBlur = 18 * s;
+    ctx.shadowOffsetY = 6 * s;
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 22 * s);
+    ctx.fill();
+    ctx.restore();
+    const cx = x + 10 * s + 24 * s;
+    const cy = y + h / 2;
+    ctx.lineWidth = 6 * s;
+    ctx.strokeStyle = '#f0dcc6';
+    ctx.beginPath();
+    ctx.arc(cx, cy, RING_R * s, 0, Math.PI * 2);
+    ctx.stroke();
+    if (this.comboFill > 0) {
+      ctx.strokeStyle = '#f2a93b';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy, RING_R * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.comboFill);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#6b4630';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.globalAlpha = this.combo === 1 ? 0.55 : 1;
+    ctx.font = `bold ${15 * s}px ${FONT}`;
+    ctx.fillText(`×${this.combo}`, cx, cy + 1 * s);
+    ctx.textAlign = 'start';
+    ctx.textBaseline = 'alphabetic';
+    const tx = cx + 24 * s + 12 * s;
+    ctx.globalAlpha = 0.78;
+    ctx.font = `${15 * s}px ${FONT}`;
+    ctx.fillText('Points', tx, cy - 5 * s);
+    ctx.globalAlpha = 1;
+    ctx.font = `bold ${28 * s}px ${FONT}`;
+    ctx.fillText(this.shownText, tx, cy + 24 * s);
   }
 }
