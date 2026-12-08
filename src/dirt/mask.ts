@@ -4,9 +4,32 @@ import { WALL, wallHeight } from '../wall';
 import { TABLE } from '../props';
 import { ATLAS } from './atlas';
 import { NOISE_GLSL, SPREAD, SPREAD_GLSL, START_GLSL } from './glsl';
-import type { SurfaceAtlas } from './surfaces';
 import { FEEL } from '../feel';
 import { NOZZLES } from '../spray/nozzles';
+
+/**
+ * What the mask passes need from a dirt atlas: its size, where every texel sits (position, normal + whether it counts,
+ * the layer patterns), the patch or part of each block, and the tables its GLSL reads. SurfaceAtlas (boxes, level 1)
+ * and MeshAtlas (a mesh's own unwrap) both are one.
+ */
+export interface DirtSurfaces {
+  readonly width: number;
+  readonly height: number;
+  readonly position: THREE.Texture;
+  readonly normal: THREE.Texture;
+  readonly pattern: THREE.Texture;
+  /** The patch or part of each 16×16 block, R32F, one texel per block. */
+  readonly blocks: THREE.Texture;
+  readonly uniforms: Record<string, THREE.IUniform>;
+  glsl(): string;
+  /** Water runs down the side patches: only box atlases know which way is down. */
+  readonly drips: boolean;
+}
+
+/** Options for a DirtMask. start: GLSL defining `vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm)`, the dirt a texel starts with (mud, grime, moss); without it, level 1's rules for box patches. */
+export interface DirtMaskOptions {
+  start?: string;
+}
 
 /** The wall's front face in meters: the front patch of the wall frame spans it. */
 export const FACE = { W: WALL.W, H: wallHeight() };
@@ -116,6 +139,25 @@ void main() {
   // Moss grows on tops (the top patches), not on every brick's rounded upper edge.
   float mossUp = S.w > 0.5 ? 0.0 : nrm.y;
   gl_FragColor = vec4(startMud(h, nrm.y, p), startGrime(h, below, p), startMoss(h, mossUp, below, corner, p, grow), 0.0);
+  oReplay = vec4(-1.0, gl_FragColor.rgb);
+}
+`;
+
+// Starting dirt by a level's own rules (DirtMaskOptions.start), for atlases that aren't boxes. startDirt gets the
+// texel, its position (w: whatever the atlas keeps there) and its normal (w: whether it counts).
+const INIT_CUSTOM_FRAG = (glsl: string, start: string) => /* glsl */ `
+uniform float uTableH;
+uniform sampler2D uPattern;
+${REPLAY_OUT}
+${glsl}
+${TEXEL_GLSL}
+${NOISE_GLSL}
+${start}
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  vec4 nrm = texelFetch(uNormal, t, 0);
+  if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); oReplay = vec4(-1.0, 0.0, 0.0, 0.0); return; }
+  gl_FragColor = vec4(startDirt(t, texelFetch(uPos, t, 0), nrm), 0.0);
   oReplay = vec4(-1.0, gl_FragColor.rgb);
 }
 `;
@@ -389,8 +431,6 @@ void main() {
   if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); oReplay = vec4(-1.0, 0.0, 0.0, 0.0); return; }
   vec4 m = texelFetch(uPrev, t, 0);
   vec3 P = texelFetch(uPos, t, 0).xyz;
-  int pi = w_blockPatch(t);
-  vec4 S = uPS[pi];
   // sprayNormal: a rounded lower edge washes with its face.
   vec3 w_n = nrm.xyz;
   if (w_n.y < 0.0) w_n.y *= ${float(LEDGE)};
@@ -405,13 +445,19 @@ void main() {
   float inside;
   float pass = spotWork(q, mv, inside);
   m.rgb = peel(m.rgb, uPower * reach * smoothstep(0.0, 0.35, cosIn) * (pass + W_HOLD * inside));
-  // Water arriving from the texel above (side faces only), along a few lanes.
+  float carried = 0.0;
+#ifdef W_DRIPS
+  // Water arriving from the texel above (side faces only), along a few lanes. Only box patches know which way is
+  // down in the atlas; a mesh's unwrap doesn't, so meshes get no rivulets.
+  int pi = w_blockPatch(t);
+  vec4 S = uPS[pi];
   vec2 up = (vec2(t) + 0.5 + vec2(0.0, uDrip / S.z)) / W_ATLAS;
   up.y = min(up.y, uPR[pi].w - 0.5 / W_ATLAS.y);
   float above = texture2D(uPrev, up).a * S.w;
   vec2 p = w_texelCoords(pi, vec2(t)) * S.xy + w_seed(pi);
   float lane = smoothstep(0.62, 0.82, w_noise(vec2(p.x * 160.0, 0.5)));
-  float carried = above * uDripKeep * lane;
+  carried = above * uDripKeep * lane;
+#endif
   // Only running water (wetness above 1) rinses dirt off: clean drip trails grow under thoroughly washed spots,
   // never under a quick wave. Moss stays put.
   m.rgb = max(m.rgb - max(carried - 1.0, 0.0) * uRinse * W_RINSE, 0.0);
@@ -446,6 +492,7 @@ void main() {
  * The progress readout: one texel per 16×16 block of the atlas, each block inside one patch.
  * R: texels that show dirt, G: texels that count, B: all three layers summed over them.
  * The target is 32-bit float: Firefox can't read half floats back and returns zeros.
+ * STATS is level 1's (the box atlas); a DirtMask's own is `statsSize`.
  */
 export const STATS = { w: ATLAS.W / ATLAS.block, h: ATLAS.H / ATLAS.block };
 
@@ -551,8 +598,12 @@ export class DirtMask {
   private readonly sprayMat: THREE.ShaderMaterial;
   /** Seconds until the last spray has dried and run off; the pass can rest after that. */
   private wetLeft = 0;
+  /** The atlas's size in texels, and its readout's (one texel per 16×16 block). */
+  readonly width: number;
+  readonly height: number;
+  readonly statsSize: { w: number; h: number };
   private readonly stats: THREE.WebGLRenderTarget;
-  private readonly statsBuf = new Float32Array(STATS.w * STATS.h * 4);
+  private readonly statsBuf: Float32Array;
   private readonly measureMat: THREE.ShaderMaterial;
   private measuring: Promise<Float32Array> | null = null;
   private readonly snapMat: THREE.ShaderMaterial;
@@ -566,13 +617,18 @@ export class DirtMask {
   /** `uniform` is the object the surface materials read the mask from; its value swaps every update. */
   constructor(
     renderer: THREE.WebGLRenderer,
-    surfaces: SurfaceAtlas,
+    surfaces: DirtSurfaces,
     uniform: { value: THREE.Texture | null } = { value: null },
     replay: { value: THREE.Texture | null } = { value: null },
+    opts: DirtMaskOptions = {},
   ) {
     this.renderer = renderer;
+    this.width = surfaces.width;
+    this.height = surfaces.height;
+    this.statsSize = { w: this.width / ATLAS.block, h: this.height / ATLAS.block };
+    this.statsBuf = new Float32Array(this.statsSize.w * this.statsSize.h * 4);
     const make = () =>
-      new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
+      new THREE.WebGLRenderTarget(this.width, this.height, {
         count: 2,
         type: THREE.HalfFloatType,
         format: THREE.RGBAFormat,
@@ -598,12 +654,13 @@ export class DirtMask {
     });
     this.initMat = new THREE.ShaderMaterial({
       vertexShader: VERT,
-      fragmentShader: INIT_FRAG(glsl),
-      uniforms: { ...surfaceUniforms(), uTableH: { value: TABLE.H } },
+      fragmentShader: opts.start ? INIT_CUSTOM_FRAG(glsl, opts.start) : INIT_FRAG(glsl),
+      uniforms: { ...surfaceUniforms(), uTableH: { value: TABLE.H }, uPattern: { value: surfaces.pattern } },
       depthTest: false,
       depthWrite: false,
     });
     this.sprayMat = new THREE.ShaderMaterial({
+      defines: surfaces.drips ? { W_DRIPS: '' } : {},
       vertexShader: VERT,
       fragmentShader: SPRAY_FRAG(glsl),
       uniforms: {
@@ -632,7 +689,7 @@ export class DirtMask {
       depthTest: false,
       depthWrite: false,
     });
-    this.stats = new THREE.WebGLRenderTarget(STATS.w, STATS.h, {
+    this.stats = new THREE.WebGLRenderTarget(this.statsSize.w, this.statsSize.h, {
       type: THREE.FloatType,
       format: THREE.RGBAFormat,
       depthBuffer: false,
@@ -681,7 +738,7 @@ export class DirtMask {
   /** The part of each atlas block (−1: none), as blockParts gives it: what snap() clears. */
   setParts(blockPart: Int16Array): void {
     this.partsTex?.dispose();
-    const t = new THREE.DataTexture(Float32Array.from(blockPart), STATS.w, STATS.h, THREE.RedFormat, THREE.FloatType);
+    const t = new THREE.DataTexture(Float32Array.from(blockPart), this.statsSize.w, this.statsSize.h, THREE.RedFormat, THREE.FloatType);
     t.minFilter = THREE.NearestFilter;
     t.magFilter = THREE.NearestFilter;
     t.needsUpdate = true;
@@ -704,7 +761,7 @@ export class DirtMask {
   }
 
   /**
-   * Dirt per atlas block, read back from the GPU: STATS.w × STATS.h texels of [dirty, counted, amount, 0], row by
+   * Dirt per atlas block, read back from the GPU: statsSize.w × statsSize.h texels of [dirty, counted, amount, 0], row by
    * row from the atlas's bottom. Asynchronous: the GPU is never stalled, and while a reading is on its way, asking
    * again returns that same reading. The buffer is reused by the next reading.
    */
@@ -713,7 +770,7 @@ export class DirtMask {
     this.measureMat.uniforms.uMask.value = this.targets[this.current].texture;
     this.draw(this.measureMat, this.stats);
     this.measuring = this.renderer
-      .readRenderTargetPixelsAsync(this.stats, 0, 0, STATS.w, STATS.h, this.statsBuf)
+      .readRenderTargetPixelsAsync(this.stats, 0, 0, this.statsSize.w, this.statsSize.h, this.statsBuf)
       .then((buf) => buf as Float32Array)
       .finally(() => {
         this.measuring = null;
@@ -768,11 +825,11 @@ export class DirtMask {
   }
 
   /**
-   * The dirt packed for a save (PACK_FRAG), ATLAS.W × ATLAS.H RGBA8 texels row by row from the bottom, with the wash
+   * The dirt packed for a save (PACK_FRAG), width × height RGBA8 texels row by row from the bottom, with the wash
    * time it was packed at. Read back without stalling the GPU.
    */
   async exportState(): Promise<{ data: Uint8Array; washTime: number }> {
-    this.packTarget ??= new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
+    this.packTarget ??= new THREE.WebGLRenderTarget(this.width, this.height, {
       type: THREE.UnsignedByteType,
       format: THREE.RGBAFormat,
       depthBuffer: false,
@@ -787,15 +844,15 @@ export class DirtMask {
     this.packMat.uniforms.uReplay.value = src.textures[1];
     this.packMat.uniforms.uWashTime.value = washTime;
     this.draw(this.packMat, this.packTarget);
-    const data = new Uint8Array(ATLAS.W * ATLAS.H * 4);
-    await this.renderer.readRenderTargetPixelsAsync(this.packTarget, 0, 0, ATLAS.W, ATLAS.H, data);
+    const data = new Uint8Array(this.width * this.height * 4);
+    await this.renderer.readRenderTargetPixelsAsync(this.packTarget, 0, 0, this.width, this.height, data);
     return { data, washTime };
   }
 
   /** Puts saved dirt back (exportState's data): call it right after reset(), which lays down the dirt it started from. */
   importState(data: Uint8Array, washTime: number): void {
-    if (data.length !== ATLAS.W * ATLAS.H * 4) throw new Error('a save from another atlas');
-    const tex = new THREE.DataTexture(data, ATLAS.W, ATLAS.H, THREE.RGBAFormat, THREE.UnsignedByteType);
+    if (data.length !== this.width * this.height * 4) throw new Error('a save from another atlas');
+    const tex = new THREE.DataTexture(data, this.width, this.height, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.needsUpdate = true;
