@@ -159,8 +159,10 @@ Alex, after playing m1: «керхер льет такой полосой вер
 ### Task 7: Leftover dirt glows from 90%
 
 **Files:** Modify `src/dirt/glsl.ts`, `src/wall.ts`, `src/main.ts`, `src/hud.ts`.
-- [ ] **Step 1:** A uniform `uGlow` (eased 0→1) adds a soft warm pulse to visible dirt; on from 90% overall; G toggles it either way; a one-line hint appears when it first turns on.
-- [ ] **Step 2:** Browser check from a 90% state, save `m2/07-glow.png`. Commit `Leftover dirt glows from 90%, so the last bits are easy to find`.
+- [x] **Step 1:** A uniform `uGlow` (eased 0→1) adds a soft warm pulse to visible dirt; on from 90% overall; G toggles it either way; a one-line hint appears when it first turns on.
+- [x] **Step 2:** Browser check from a 90% state, save `m2/07-glow.png`. Commit `Leftover dirt glows from 90%, so the last bits are easy to find`.
+
+As built: the switch is `src/glow.ts` (`GlowSwitch`, tested: off below 90%, on from 90%, G either way and the choice holds, a 0.4 s fade, the hint once and only when it comes on by itself); the shader part is in `src/dirt/material.ts` (`GLOW_LOOK`). The glow is pink, not warm: side-by-side shots showed a warm orange made the dirt on the brick pillars look like clean brick, and a pale gold made the flakes vanish into the mural; pink shows on the mural, the brick and the wood alike. The dirt darkens under it and it breathes slowly (every ~2.6 s, 55–100%). G is read by key position (`KeyG`), so it works on any keyboard layout. The shot is `m2/09-glow.png` (07 was taken).
 
 ### Task 8: The end of the level
 

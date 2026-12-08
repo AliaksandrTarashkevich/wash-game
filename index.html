@@ -79,6 +79,13 @@
   .nozzles kbd {
     position: absolute; top: 5px; right: 7px; font: 600 10px var(--round); opacity: 0.5;
   }
+  .toast {
+    position: fixed; left: 50%; top: 18px; transform: translate(-50%, -6px); padding: 0 18px; height: 40px;
+    display: flex; align-items: center; white-space: nowrap; border-radius: 20px; background: rgba(255, 248, 238, 0.92);
+    box-shadow: 0 6px 18px rgba(120, 60, 30, 0.18); color: var(--ink); font: 600 15px var(--round);
+    opacity: 0; transition: opacity 0.4s, transform 0.4s; pointer-events: none; user-select: none;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
   #hint {
     position: fixed; left: 18px; bottom: 14px; font: 13px/1.4 var(--round); color: var(--ink);
     opacity: 0.7; user-select: none; pointer-events: none;
@@ -86,7 +93,7 @@
 </style>
 </head>
 <body>
-<div id="hint">click to spray, click again to stop · hold the click or Space to spray while held · 1 / 2: nozzle · two fingers: swipe to turn, pinch to zoom</div>
+<div id="hint">click to spray, click again to stop · hold the click or Space to spray while held · 1 / 2: nozzle · G: glow · two fingers: swipe to turn, pinch to zoom</div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -28,12 +28,16 @@ function iconStyle(icon: number): string {
   return `background-image: url(${ICONS.url}); background-size: ${ICONS.cols * s}px auto; background-position: ${x}px ${y}px`;
 }
 
+/** How long a hint stays up, in ms; it fades in and out over 0.4 s (index.html). */
+const HINT_MS = 6000;
+
 /** Points as the score card shows them. */
 const formatPoints = (p: number) => Math.round(p).toLocaleString('en-US');
 
 /**
  * The HTML layer over the game: the wall's name with how clean it is, its parts with a tick for each one done, the
- * score with the combo, a ring reticle in place of the cursor, and the nozzle bar. Styles live in index.html.
+ * score with the combo, a ring reticle in place of the cursor, the nozzle bar, and a one-line hint now and then. Styles
+ * live in index.html.
  * Everything the player can click carries the class `ui`.
  */
 export class Hud {
@@ -54,6 +58,8 @@ export class Hud {
   private readonly scoreFill: SVGCircleElement;
   private readonly mult: HTMLDivElement;
   private readonly pts: HTMLDivElement;
+  private readonly hint: HTMLDivElement;
+  private hintTimer = 0;
   /** The points as shown, counting up toward the score; the combo and its ring as shown. */
   private shownPoints = 0;
   private shownText = '0';
@@ -104,8 +110,11 @@ export class Hud {
     this.scoreFill = this.score.querySelector('.fill') as SVGCircleElement;
     this.mult = this.score.querySelector('.mult') as HTMLDivElement;
     this.pts = this.score.querySelector('.pts') as HTMLDivElement;
+    this.hint = document.createElement('div');
+    this.hint.className = 'toast';
+    this.hint.setAttribute('role', 'status');
     this.icons.src = ICONS.url;
-    document.body.append(this.card, this.list, this.score, this.bar, this.reticle);
+    document.body.append(this.card, this.list, this.score, this.bar, this.hint, this.reticle);
   }
 
   /**
@@ -136,6 +145,14 @@ export class Hud {
       this.comboFill = fill;
       this.scoreFill.style.strokeDashoffset = String(RING_LEN * (1 - fill));
     }
+  }
+
+  /** Shows a one-line hint at the top for a few seconds. */
+  showHint(text: string): void {
+    this.hint.textContent = text;
+    this.hint.classList.add('on');
+    clearTimeout(this.hintTimer);
+    this.hintTimer = window.setTimeout(() => this.hint.classList.remove('on'), HINT_MS);
   }
 
   /** The parts to wash, in the order listed. */
@@ -193,6 +210,32 @@ export class Hud {
     this.drawScore(ctx, scale);
     this.drawParts(ctx, scale);
     this.drawBar(ctx, scale);
+    this.drawHint(ctx, scale);
+  }
+
+  private drawHint(ctx: CanvasRenderingContext2D, s: number): void {
+    if (!this.hint.classList.contains('on')) return;
+    const text = this.hint.textContent ?? '';
+    ctx.save();
+    ctx.font = `600 ${15 * s}px ${FONT}`;
+    const w = ctx.measureText(text).width + 36 * s;
+    const h = 40 * s;
+    const x = ctx.canvas.width / 2 - w / 2;
+    const y = 18 * s;
+    ctx.save();
+    ctx.shadowColor = 'rgba(120, 60, 30, 0.18)';
+    ctx.shadowBlur = 18 * s;
+    ctx.shadowOffsetY = 6 * s;
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 20 * s);
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#6b4630';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + h / 2 + 1 * s);
+    ctx.restore();
   }
 
   private drawParts(ctx: CanvasRenderingContext2D, s: number): void {

@@ -11,6 +11,8 @@ export interface DirtLook {
   time: { value: number };
   /** Each kind of dirt's own texture, tiling, sampled in patch meters. */
   layers: { mud: THREE.Texture; grime: THREE.Texture; moss: THREE.Texture };
+  /** How strongly the leftover dirt glows, 0–1 (glow.ts). */
+  glow: { value: number };
 }
 
 export interface DirtOptions {
@@ -25,6 +27,14 @@ export interface DirtOptions {
   mortar?: boolean;
 }
 
+/**
+ * How the leftover dirt glows near the end: it darkens and lights up pink, a color found nowhere else on the table, so
+ * it stands out on the mural, the brick and the wood alike (a warm orange vanished on the brick pillars). It breathes
+ * slowly, about every 2.6 s; it never flashes. x: strength at full glow, y: how deep the breath goes (0–1), z: how much
+ * the dirt darkens under it.
+ */
+export const GLOW_LOOK = { color: new THREE.Color(1.0, 0.12, 0.4), params: new THREE.Vector3(0.5, 0.45, 0.6) };
+
 const VERT_PARS = /* glsl */ `
 varying vec3 vLocalPos;
 varying vec3 vLocalNormal;
@@ -37,6 +47,9 @@ uniform sampler2D uMudMap;
 uniform sampler2D uGrimeMap;
 uniform sampler2D uMossMap;
 uniform float uTime;
+uniform float uGlow;
+uniform vec3 uGlowColor;
+uniform vec3 uGlowLook;
 uniform int uFrame;
 uniform vec2 uSplit;
 uniform vec3 uSplitFrames;
@@ -72,6 +85,9 @@ const FRAG_GLINTS = /* glsl */ `
   float g_tw = pow(0.5 + 0.5 * sin(uTime * (2.0 + 4.0 * fract(g_h * 31.7)) + g_h * 60.0), 6.0);
   float g_dot = smoothstep(0.4, 0.0, length(g_f));
   totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * (g_on * g_tw * g_dot * wWet * 6.0);
+  // Near the end the leftover dirt glows, so the last bits are easy to find (GLOW_LOOK).
+  float w_breath = 1.0 - uGlowLook.y * (0.5 - 0.5 * sin(uTime * 2.4));
+  totalEmissiveRadiance += uGlowColor * (uGlow * w_left * w_breath * uGlowLook.x);
 }
 `;
 
@@ -141,6 +157,9 @@ vec3 w_col = mix(w_clean, w_grime, w_vis.g);
 w_col = mix(w_col, w_mud, w_vis.r);
 w_col = mix(w_col, w_moss, w_vis.b);
 float wWet = w_wet;
+// The dirt darkens under its glow, so the glow's own color reads (see FRAG_GLINTS).
+float w_left = max(w_vis.r, max(w_vis.g, w_vis.b));
+w_col *= 1.0 - uGlowLook.z * uGlow * w_left;
 // Wet paint, brick and wood look deeper and richer, then lighten again as they dry.
 w_col = mix(w_col, pow(max(w_col, 0.0), vec3(1.1)) * 0.95, wWet);
 diffuseColor.rgb = w_col;
@@ -160,6 +179,9 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
     shader.uniforms.uGrimeMap = { value: look.layers.grime };
     shader.uniforms.uMossMap = { value: look.layers.moss };
     shader.uniforms.uTime = look.time;
+    shader.uniforms.uGlow = look.glow;
+    shader.uniforms.uGlowColor = { value: GLOW_LOOK.color };
+    shader.uniforms.uGlowLook = { value: GLOW_LOOK.params };
     shader.uniforms.uFrame = { value: typeof opts.frame === 'number' ? opts.frame : 0 };
     shader.uniforms.uSplit = { value: split ? split.split : new THREE.Vector2() };
     shader.uniforms.uSplitFrames = { value: split ? new THREE.Vector3(split.wall, split.left, split.right) : new THREE.Vector3() };
@@ -193,7 +215,7 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
   if (opts.mural) defines.W_MURAL = '';
   if (opts.mortar) defines.W_MORTAR = '';
   mat.defines = { ...mat.defines, ...defines };
-  mat.customProgramCacheKey = () => `dirt-v3:${Object.keys(defines).sort().join(',')}`;
+  mat.customProgramCacheKey = () => `dirt-v4:${Object.keys(defines).sort().join(',')}`;
 }
 
 /**

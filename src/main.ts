@@ -20,7 +20,7 @@ import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, bu
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
-import { patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
+import { GLOW_LOOK, patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
 import { atlasUv } from './dirt/atlas';
 import { FRAME, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
@@ -35,6 +35,7 @@ import { dirtShare } from './progress';
 import { PARTS, blockArea, blockParts } from './level1/parts';
 import { PartTracker, type PartEvent } from './parts';
 import { Score } from './score';
+import { GlowSwitch } from './glow';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { ResolutionGovernor } from './perf';
 
@@ -133,7 +134,9 @@ const dirtLayers = {
   grime: loadTexture('grime.webp', { tile: true }),
   moss: loadTexture('moss.webp', { tile: true }),
 };
-const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers };
+// Near the end the leftover dirt glows, so the last bits are easy to find (glow.ts).
+const glow = new GlowSwitch();
+const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers, glow: { value: 0 } };
 const wall = buildWall({ mural: loadTexture('mural.webp'), dirt });
 wall.position.set(0, TABLE.H, wallZ);
 const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
@@ -302,6 +305,8 @@ hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
   const n = nozzleForKey(e.key);
   if (n && !e.repeat) pickNozzle(n);
+  // By the key's place, not its letter, so it works on any keyboard layout.
+  if (e.code === 'KeyG' && !e.repeat) glow.toggle(percent);
 });
 
 const raycaster = new THREE.Raycaster();
@@ -437,6 +442,8 @@ function tick(dt: number, draw = true): void {
   sparkles.update(dt);
   hud.setSpraying(input.active || scripted);
   hud.setScore(score.points, score.combo, score.comboFill, dt);
+  if (glow.update(percent, dt) && !parts.allDone) hud.showHint('The last bits of dirt glow now · G turns the glow off');
+  dirt.glow.value = glow.value;
   measure(dt);
   if (draw) composer.render(dt);
 }
@@ -566,6 +573,12 @@ if (import.meta.env.DEV) {
       get score(): { points: number; combo: number; fill: number } {
         return { points: score.points, combo: score.combo, fill: score.comboFill };
       },
+      get glow(): { on: boolean; value: number } {
+        return { on: glow.on(percent), value: glow.value };
+      },
+      glowLook: GLOW_LOOK,
+      /** Washes a part clean at once, as if the player had; the next reading ticks it off. */
+      snap: (part: number) => mask.snap(part),
       /** Takes a reading now and acts on it, like the frame loop does. */
       readParts: readPercent,
       chime: (order: number) => chimes.play(order),
