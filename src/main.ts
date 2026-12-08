@@ -90,7 +90,7 @@ const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
 // The camera looks at the wall and follows the lifted diorama a third of the way, so the base shows whole.
 const look = new THREE.Vector3(0, 0.5 + LIFT / 3, -0.02);
 const camAzim = THREE.MathUtils.degToRad(4);
-// Swipe to turn, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
+// Swipe to turn and tilt, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
 // 4.6 m back: the tall m2 wall and the thick base both fit between the cards at the top and the nozzle bar.
 const controls = new TurntableControls(renderer.domElement, { dist: 4.6, elev: THREE.MathUtils.degToRad(13) });
 function placeCamera(): void {
