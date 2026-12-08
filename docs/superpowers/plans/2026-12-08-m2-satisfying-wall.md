@@ -189,9 +189,11 @@ As built: `LevelState` is `{ layout, mask, washTime, score: { total, level }, do
 ### Task 10: Free sounds
 
 **Files:** Modify `src/audio.ts`, `src/audio.test.ts`, `CREDITS.md`, `public/sounds/*`.
-- [ ] **Step 1:** Ask Alex with the candidate list (file, source, licence, size); download only what he approves, into `public/sounds/`, re-encoded to Ogg/MP3 at a modest bitrate.
-- [ ] **Step 2:** Garden ambience loop (quiet), splashes and drips under the stream, a warm sting at the end; the impact gets grittier while dirt is coming off; master and water volumes stay below −6 dBFS peaks (OfflineAudioContext test as m1).
-- [ ] **Step 3:** `CREDITS.md` rows. Commit `Birdsong, splashes and a happy sting: free sounds, credited`.
+- [x] **Step 1:** Ask Alex with the candidate list (file, source, licence, size); download only what he approves, into `public/sounds/`, re-encoded to Ogg/MP3 at a modest bitrate.
+- [x] **Step 2:** Garden ambience loop (quiet), splashes and drips under the stream, a warm sting at the end; the impact gets grittier while dirt is coming off; master and water volumes stay below −6 dBFS peaks (OfflineAudioContext test as m1).
+- [x] **Step 3:** `CREDITS.md` rows. Commit `Birdsong, splashes and a happy sting: free sounds, credited`.
+
+*As built (2026-12-08):* every sound is synthesized, so no `CREDITS.md` rows and no `public/sounds/`. Alex approved four BigSoundBank CC0 recordings (birds waking, a small cascade, drops of water, a brush on concrete; the big splash was left out), but the site turns away scripted downloads (a Cloudflare 403) and the agent's fetch of them was refused, so nothing was downloaded; there is no birdsong yet. Alex's notes after playing (below) reshaped the rest anyway. The final sting is a chord (`CHORD`, `ChimeBank.chord`), the drops are synthesized, and the grit is a crackle that follows the dirt.
 
 ### Task 11: Look pass against `wall-A.png`
 
@@ -208,6 +210,8 @@ As built: `LevelState` is `{ layout, mask, washTime, score: { total, level }, do
 Alex played the build at 14859f5. The dirt took too long to come off, and the spray's constant hiss got tiring. Both are fixed before the merge.
 
 *Faster dirt:* the fan's strip is twice as tall, 30 cm (`FEEL.strip`; the stream's sheet follows it), grime comes off in one pass instead of 1.5, moss in two instead of three, mud stays at 0.8. A sweep now counts as a whole pass up to 4 m/s, about 2000 px a second on screen, where m2 had cut it down from 1.9 m/s and counted nothing past 3.75; a frantic wave past 8 m/s still takes nothing (`PASS.fast` follows `FEEL.swipe`). All five are knobs in the address, read once at load by `src/feel.ts` (`?strip=0.3&mud=0.8&grime=1&moss=2&swipe=4` are the defaults; out-of-range values are clamped), so Alex can compare by hand. Held still, the fan takes moss off in about half a second. With grime easier, the runoff rinses it a little faster too (`RINSE` is per pass). Shot: `m2/15-strip-30cm.png`.
+
+*Softer water* (`src/audio.ts`, all synthesized): the hiss (pink noise, 0.9–6.5 kHz with a lift at 3.2 kHz, on the whole time the spray ran) is gone. The stream is a low wash: pink noise between 140 and 900 Hz, rolled off steeply above, with two slow surges, duller at a distance and a little brighter for the 0° jet. It swells in about 0.3 s and fades in about 0.55 s (m1: 60 ms and 180 ms), so a click doesn't go "pshh". A dry crackle (grains 0.8–3.5 kHz) joins it only while dirt shows where the spot cuts in: the same readback that throws the dirt flakes (`peekDirt`) sets `WaterSound.setDirt`, and a reading that comes back after the spray stopped is ignored. A spray that landed for 0.6 s or more leaves six soft drops over four seconds. M mutes the water, chimes stay (`KeyM`, any layout). `?water=patter` is a second kind of wash to compare, with soft low drops drumming in it. The water dips to 12% under each chime and the final chord, which plays 0.9 s into the gleam: C major rolled up from C5 over a low C. The buffers are made in code, seeded, and loop without a seam (tested). Measured by rendering offline (`__game.audioPeaks`): the water up close with the crackle at full peaks at −12 dBFS, with two chimes over it −6.6 (two chimes alone had peaked at −5.8, so `CHIME.gain` went from 0.24 to 0.22), the drops −19.2, the chord −9.4. Against m1's hiss, A-weighted: −27.9 dB, the wash −33.9 on clean brick and −32.2 while the crackle runs at full.
 
 ### Task 12: Check, footage, merge, tag, log
 

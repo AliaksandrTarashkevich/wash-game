@@ -29,7 +29,7 @@ import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
-import { CHIME, ChimeBank, muteWhenAway, WaterSound } from './audio';
+import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
 import { dirtShare } from './progress';
 import { PARTS, blockArea, blockParts } from './level1/parts';
@@ -271,15 +271,21 @@ function setPointer(e: PointerEvent): void {
 }
 canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
-const sound = new WaterSound();
+// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it.
+const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low');
 muteWhenAway(sound, window, document);
-const chimes = new ChimeBank(() => sound.context);
+// The water dips under each chime and the final chord, so they ring out over it.
+const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));
 window.addEventListener('pointerdown', (e) => {
   sound.unlock();
   // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
   if (e.button === 0 && e.target instanceof Element && e.target.closest('.ui')) input.uiPress();
 });
-window.addEventListener('keydown', () => sound.unlock());
+window.addEventListener('keydown', (e) => {
+  sound.unlock();
+  // M: the water's sound off or on (the chimes stay), by the key's place so it works on any keyboard layout.
+  if (e.code === 'KeyM' && !e.repeat) sound.toggleMute();
+});
 // Tap timing uses the events' own timestamps. With another mouse button held, a left press or release arrives
 // as a move (or as the other button's pointerup), so the hold follows e.buttons.
 canvas.addEventListener('pointerdown', (e) => {
@@ -368,8 +374,8 @@ function spray(dt: number): SprayStamp | null {
     hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
   }
   stream.update(dt, nozzle, target, on, open);
-  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round });
   const landing = stream.connected && !open;
+  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
   const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
   splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming), reach } : null);
   if (landing && hit.kind === 'wash') {
@@ -380,6 +386,7 @@ function spray(dt: number): SprayStamp | null {
     return stamp;
   }
   splash.setDirt(null);
+  sound.setDirt(0);
   tracker.reset();
   return null;
 }
@@ -400,7 +407,12 @@ function peekDirt(stamp: SprayStamp, normal: THREE.Vector3): void {
   }
   mask
     .peek(uv)
-    ?.then((m) => splash.setDirt([showing(m, 0), showing(m, 1), showing(m, 2)]))
+    ?.then((m) => {
+      const dirt: [number, number, number] = [showing(m, 0), showing(m, 1), showing(m, 2)];
+      splash.setDirt(dirt);
+      // The crackle sounds only while there is dirt to come off.
+      sound.setDirt(Math.max(...dirt));
+    })
     .catch(() => {});
 }
 
@@ -457,6 +469,8 @@ function beginFinale(): void {
   scripted = false;
   hud.setPlaying(false);
   stars = score.stars(levelBase(parts.startAmount * 1e4, PARTS.length));
+  // As the lamp comes on, after the last part's chime has rung.
+  chimes.chord(0.9);
   // The level is done: no half-washed state to come back to.
   void saver.stop().then(() => store.clear(SAVE_KEY));
 }
@@ -753,6 +767,10 @@ if (import.meta.env.DEV) {
       /** Takes a reading now and acts on it, like the frame loop does. */
       readParts: readPercent,
       chime: (order: number) => chimes.play(order),
+      chord: () => chimes.chord(),
+      /** Renders the sound offline: its peaks in dBFS. */
+      audioPeaks: (kind: WaterKind = 'low') => offlinePeaks(kind),
+      toggleWater: () => sound.toggleMute(),
       sparkle: (part: number) => sparkles.burst(sparkleSpots[part], sparkleCount(sparkleSpots[part].length)),
       sparkleSpots: () => sparkleSpots.map((s) => s.length),
       /**
