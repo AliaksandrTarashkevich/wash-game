@@ -18,14 +18,18 @@ export const cottage: Level = {
 const deg = THREE.MathUtils.degToRad;
 const ease = (t: number) => t * t * (3 - 2 * t);
 
+/** A surface whose normal points down more steeply than this (its y) starts clean: about 18° from straight down. */
+export const DOWN = -0.95;
+
 /**
  * The dirt a texel of the cottage starts with: grime all over, deeper in the corners; mud splashed up the bottom of
  * the walls; moss where the rain sits, on the roofs and the tops of things. What the water can't reach starts clean,
- * so the end never waits on it.
+ * so the end never waits on it: the hidden spots, and what faces straight down (the bottoms of the beams, the
+ * chimney's cap from below). The stream only washes those from beneath, and he can't aim up at them.
  */
 const START = /* glsl */ `
 vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
-  if (nrm.w < 0.75) return vec3(0.0);
+  if (nrm.w < 0.75 || nrm.y < ${DOWN.toFixed(2)}) return vec3(0.0);
   vec3 pat = texelFetch(uPattern, t, 0).rgb;
   float h = pos.y - uTableH;
   float mud = smoothstep(0.09, 0.0, h) * smoothstep(0.15, 0.5, pat.r);
