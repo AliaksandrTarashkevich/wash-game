@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SAVE, SaveScheduler, SaveStore, decode, encode, layoutKey, type KeyValue, type LevelState } from './save';
+import { SAVE, SaveScheduler, SaveStore, decode, encode, hasDirt, layoutKey, type KeyValue, type LevelState } from './save';
 
 const BYTES = 64;
 
@@ -16,6 +16,14 @@ function state(layout = 'L1', seed = 7): LevelState {
       [42.5, 61],
     ],
   };
+}
+
+/**
+ * A wall with no dirt left on it: only the clean times. A mask read back after the GPU dropped the WebGL context is
+ * like this, or all zeros.
+ */
+function noDirtLeft(): LevelState {
+  return { ...state(), mask: Uint8Array.from({ length: BYTES }, (_, i) => (i % 4 === 3 ? 200 : 0)) };
 }
 
 /** IndexedDB stand-in: one value per key, cloned like IndexedDB clones it; puts can be made to fail. */
@@ -61,6 +69,16 @@ describe('a saved level', () => {
     expect(layoutKey([{ a: 1 }], 2048)).toBe(layoutKey([{ a: 1 }], 2048));
     expect(layoutKey([{ a: 1 }], 2048)).not.toBe(layoutKey([{ a: 2 }], 2048));
   });
+
+  it('knows whether any mud, grime or moss is left in a mask', () => {
+    expect(hasDirt(new Uint8Array(BYTES))).toBe(false);
+    expect(hasDirt(noDirtLeft().mask)).toBe(false);
+    for (const layer of [0, 1, 2]) {
+      const m = new Uint8Array(BYTES);
+      m[BYTES - 4 + layer] = 1;
+      expect(hasDirt(m)).toBe(true);
+    }
+  });
 });
 
 describe('SaveStore', () => {
@@ -74,6 +92,22 @@ describe('SaveStore', () => {
     const kv = new MemoryKV();
     const store = new SaveStore(kv, BYTES);
     await store.save('level1', state('old-layout'));
+    expect(await store.load('level1', 'L1')).toBeNull();
+    expect(kv.data.has('level1')).toBe(false);
+  });
+
+  it('never writes a wall with no dirt left over a save: the one before it stays', async () => {
+    const store = new SaveStore(new MemoryKV(), BYTES);
+    await store.save('level1', state());
+    await store.save('level1', noDirtLeft());
+    await store.save('level1', { ...state(), mask: new Uint8Array(BYTES) });
+    expect(await store.load('level1', 'L1')).toEqual(state());
+  });
+
+  it('drops a save with no dirt left: it would bring back a clean wall and a finale nobody washed for', async () => {
+    const kv = new MemoryKV();
+    await kv.put('level1', encode(noDirtLeft()));
+    const store = new SaveStore(kv, BYTES);
     expect(await store.load('level1', 'L1')).toBeNull();
     expect(kv.data.has('level1')).toBe(false);
   });

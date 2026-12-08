@@ -297,20 +297,18 @@ function setPointer(e: PointerEvent): void {
 }
 canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
-// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it.
-// ?mute keeps the game silent (water, chimes and all), for checks that run in a browser nobody listens to.
-const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low');
-const silent = params.has('mute');
+// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it. ?mute: no sound at all (scripted checks).
+const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low', params.has('mute'));
 muteWhenAway(sound, window, document);
 // The water dips under each chime and the final chord, so they ring out over it.
 const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));
 window.addEventListener('pointerdown', (e) => {
-  if (!silent) sound.unlock();
+  sound.unlock();
   // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
   if (e.button === 0 && e.target instanceof Element && e.target.closest('.ui')) input.uiPress();
 });
 window.addEventListener('keydown', (e) => {
-  if (!silent) sound.unlock();
+  sound.unlock();
   // M: the water's sound off or on (the chimes stay), by the key's place so it works on any keyboard layout.
   if (e.code === 'KeyM' && !e.repeat) sound.toggleMute();
 });
@@ -519,6 +517,11 @@ const saver = new SaveScheduler(async () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saver.hidden();
 });
+// The dirt lives only in GPU memory. If the browser drops the WebGL context (a GPU reset, too many WebGL pages at once),
+// it's gone and the wall shows clean: no saves from then on, and once the context is back the page reloads, so the level
+// comes back from its last save.
+renderer.domElement.addEventListener('webglcontextlost', () => void saver.stop());
+renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 
 /** Puts a saved level back; gives up (and starts fresh) if it takes longer than `patience` ms. */
 async function restoreLevel(patience = 3000): Promise<void> {
