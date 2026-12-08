@@ -32,6 +32,18 @@ export class WashHistory {
     this.shares.push(share);
   }
 
+  /** What a save keeps: [wash time, percent] per reading kept. */
+  get samples(): [number, number][] {
+    return this.times.map((t, i) => [t, this.shares[i] * 100]);
+  }
+
+  /** A history picked up from a save. */
+  static from(samples: readonly (readonly [number, number])[]): WashHistory {
+    const h = new WashHistory();
+    for (const [t, p] of samples) h.record(t, p);
+    return h;
+  }
+
   /** The wash time by which `share` (0–1) of the cleaning was done. */
   timeAt(share: number): number {
     const n = this.shares.length;

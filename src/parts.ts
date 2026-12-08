@@ -90,6 +90,20 @@ export class PartTracker {
     return this.startTotal;
   }
 
+  /**
+   * Picks up a saved game after the first reading (the dirt as it started): the parts already done stay done, without
+   * a chime, and the chimes go on up the scale from there.
+   */
+  restore(done: readonly number[]): void {
+    for (const p of done) if (p >= 0 && p < this.partCount) this.finished[p] = true;
+    this.chimed = done.filter((p) => this.start[p] > 0).length;
+  }
+
+  /** The parts done so far, in part order. */
+  get doneParts(): number[] {
+    return this.finished.flatMap((f, p) => (f ? [p] : []));
+  }
+
   /** 0–1 of the part's starting dirt gone; 1 once it's done. */
   progress(part: number): number {
     return this.finished[part] ? 1 : this.now[part];

@@ -84,6 +84,17 @@ describe('Score', () => {
     expect(s.stars(base)).toBe(3);
   });
 
+  it('picks up a saved score and combo', () => {
+    const s = new Score();
+    run(s, 12, 1);
+    s.partDone();
+    const t = new Score();
+    t.restore(s.state);
+    expect(t.points).toBe(s.points);
+    expect(t.combo).toBe(s.combo);
+    expect(t.comboFill).toBeCloseTo(s.comboFill, 9);
+  });
+
   it("measures stars against all of the level's dirt at ×1 and every part's bonus", () => {
     expect(levelBase(1000, 13)).toBe(1000 * POINTS.perCm2 + 13 * POINTS.partBonus);
   });

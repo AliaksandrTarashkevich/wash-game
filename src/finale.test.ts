@@ -49,6 +49,16 @@ describe('the wash history', () => {
     expect(h.timeAt(0.4)).toBeCloseTo(8.5, 9);
   });
 
+  it('comes back the same from a save', () => {
+    const h = new WashHistory();
+    h.record(0, 0);
+    h.record(10, 50);
+    h.record(40, 90);
+    const back = WashHistory.from(h.samples);
+    expect(back.samples).toEqual(h.samples);
+    expect(back.timeAt(0.7)).toBeCloseTo(h.timeAt(0.7), 9);
+  });
+
   it('with no readings, the replay is all at once', () => {
     expect(new WashHistory().timeAt(0.5)).toBe(0);
   });

@@ -180,9 +180,11 @@ As built: the mask target has a second RGBA16F attachment (`REPLAY_OUT`): R the 
 **Files:** Create `src/save.ts`, `src/save.test.ts`. Modify `src/dirt/mask.ts` (export/import), `src/main.ts`.
 
 **Interfaces:** `export interface LevelState { layout: string; mask: Uint8Array /* RGBA8: mud, grime, moss, clean-time hi */; cleanLo: Uint8Array; score: number; combo: number; washTime: number; done: number[] }`; `encode(state): Blob`, `decode(blob, layout): LevelState | null`; `class SaveStore { load(key): Promise<LevelState | null>; save(key, state): Promise<void>; clear(key): Promise<void> }` (falls back to no saving when IndexedDB is unavailable).
-- [ ] **Step 1: Failing tests:** round trip keeps every byte; **`drops a save from another layout`**; **`a failed save keeps the previous one`** (one record per key, written in one put); the save scheduler fires 2 s after the spray stops and on `hidden`, never twice at once.
-- [ ] **Step 2:** Implement; restore at start before the first frame; finishing the level clears the half-washed state (best stars are kept for m6).
-- [ ] **Step 3:** Browser: wash a part, reload, the same dirt and score are back. Commit `Close the tab and come back: the dirt is where you left it`.
+- [x] **Step 1: Failing tests:** round trip keeps every byte; **`drops a save from another layout`**; **`a failed save keeps the previous one`** (one record per key, written in one put); the save scheduler fires 2 s after the spray stops and on `hidden`, never twice at once.
+- [x] **Step 2:** Implement; restore at start before the first frame; finishing the level clears the half-washed state (best stars are kept for m6).
+- [x] **Step 3:** Browser: wash a part, reload, the same dirt and score are back. Commit `Close the tab and come back: the dirt is where you left it`.
+
+As built: `LevelState` is `{ layout, mask, washTime, score: { total, level }, done, history }`. The mask is one RGBA8 texel per atlas texel (8 MB): mud, grime, moss, and the clean time as a share of the wash time in the alpha byte (0: not yet clean), packed and unpacked on the GPU (`DirtMask.exportState` / `importState`); the dirt each texel started with comes back from the init pass, and wetness isn't kept. The store sits on a small `KeyValue` (IndexedDB in the browser, a map in tests), so `encode`/`decode` work on plain records rather than Blobs. On restore the tracker first reads the dirt as it started, then the saved parts are marked done without chimes (`PartTracker.restore`), and the score and wash history come back (`Score.restore`, `WashHistory.from`). The first frame waits up to 3 s for it. Checked in the browser: after a reload the same dirt (to 1/255), percent, points, ticked parts and clean times were back; shot `m2/11-restored-after-reload.png`.
 
 ### Task 10: Free sounds
 

@@ -97,6 +97,17 @@ describe('PartTracker', () => {
     expect(t.removed).toBe(0);
   });
 
+  it('picks up a saved game: done parts stay done, silently, and the chimes go on up the scale', () => {
+    const t = new PartTracker(BLOCKS, 2);
+    t.read(reading([100, 100], [100, 100], [50, 50], [9, 9]));
+    t.restore([1]);
+    expect(t.done(1)).toBe(true);
+    expect(t.doneParts).toEqual([1]);
+    expect(t.read(reading([100, 100], [100, 100], [0, 50], [9, 9]))).toEqual([]);
+    expect(t.read(reading([0, 100], [0, 100], [0, 50], [9, 9]))).toEqual([{ kind: 'done', part: 0, order: 1 }]);
+    expect(t.allDone).toBe(true);
+  });
+
   it('a part that starts clean is done from the start, without a chime', () => {
     const t = new PartTracker(BLOCKS, 2);
     expect(t.read(reading([100, 100], [100, 100], [0, 50], [9, 9]))).toEqual([]);

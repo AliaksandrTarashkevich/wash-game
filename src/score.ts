@@ -50,6 +50,18 @@ export class Score {
     return this.combo >= POINTS.maxCombo ? 1 : Math.max(0, this.level - this.combo);
   }
 
+  /** What a save keeps: the points as counted, and the combo's level. */
+  get state(): { total: number; level: number } {
+    return { total: this.total, level: this.level };
+  }
+
+  /** Picks up a saved score; the combo starts its rest from now. */
+  restore(state: { total: number; level: number }): void {
+    this.total = Math.max(0, state.total);
+    this.level = Math.min(POINTS.maxCombo, Math.max(1, state.level));
+    this.idle = 0;
+  }
+
   /** `base`: the level's points with every bit of dirt washed off at ×1. */
   stars(base: number): 1 | 2 | 3 {
     return this.total >= STARS.three * base ? 3 : this.total >= STARS.two * base ? 2 : 1;

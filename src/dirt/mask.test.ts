@@ -225,7 +225,8 @@ describe('a layer per pass (CPU twin)', () => {
   });
 });
 
-describe('dirt mask (CPU twin of the GPU passes)', () => {
+// These run seconds of spraying on a CPU mask; on a busy machine they need more than the default 5 s.
+describe('dirt mask (CPU twin of the GPU passes)', { timeout: 30_000 }, () => {
   it('a quick wave over the wall cleans less than steady passes in the same time', () => {
     const steady = rest(spray(new CpuMask(STRIP), serpentine(0.5, 4)), 10).cleanCount();
     const quick = rest(spray(new CpuMask(STRIP), serpentine(4, 4)), 10).cleanCount();

@@ -482,6 +482,37 @@ void main() {
 }
 `;
 
+// A save packs the dirt into RGBA8: mud, grime, moss, and when the texel came clean (0: not yet; 1–255: that share
+// of the wash time). Wetness isn't kept: a level comes back dry.
+const PACK_FRAG = /* glsl */ `
+uniform sampler2D uMask;
+uniform sampler2D uReplay;
+uniform float uWashTime;
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  float ct = texelFetch(uReplay, t, 0).r;
+  float when = ct < 0.0 ? 0.0 : 1.0 + floor(clamp(ct / max(uWashTime, 1e-3), 0.0, 1.0) * 254.0 + 0.5);
+  gl_FragColor = vec4(clamp(texelFetch(uMask, t, 0).rgb, 0.0, 1.0), when / 255.0);
+}
+`;
+
+// And puts it back, over a fresh reset whose replay attachment already holds the dirt each texel started with.
+const UNPACK_FRAG = /* glsl */ `
+uniform sampler2D uData;
+uniform sampler2D uPrevReplay;
+uniform float uWashTime;
+${REPLAY_OUT}
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  vec4 d = texelFetch(uData, t, 0);
+  vec4 r = texelFetch(uPrevReplay, t, 0);
+  float when = floor(d.a * 255.0 + 0.5);
+  r.x = when < 0.5 ? -1.0 : (when - 1.0) / 254.0 * uWashTime;
+  gl_FragColor = vec4(d.rgb, 0.0);
+  oReplay = r;
+}
+`;
+
 /**
  * The dirt on everything washable, living on the GPU in the dirt atlas.
  * RGBA16F: R mud, G grime, B moss, A wetness; a second attachment keeps what the end of the level replays (REPLAY_OUT).
@@ -509,6 +540,9 @@ export class DirtMask {
   private partsTex: THREE.DataTexture | null = null;
   private peeking = false;
   private readonly peekBuf = new Uint16Array(4);
+  private readonly packMat: THREE.ShaderMaterial;
+  private readonly unpackMat: THREE.ShaderMaterial;
+  private packTarget: THREE.WebGLRenderTarget | null = null;
 
   /** `uniform` is the object the surface materials read the mask from; its value swaps every update. */
   constructor(
@@ -592,6 +626,20 @@ export class DirtMask {
       vertexShader: VERT,
       fragmentShader: MEASURE_FRAG,
       uniforms: { uMask: { value: null }, uNormal: { value: surfaces.normal }, uPattern: { value: surfaces.pattern } },
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.packMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: PACK_FRAG,
+      uniforms: { uMask: { value: null }, uReplay: { value: null }, uWashTime: { value: 0 } },
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.unpackMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: UNPACK_FRAG,
+      uniforms: { uData: { value: null }, uPrevReplay: { value: null }, uWashTime: { value: 0 } },
       depthTest: false,
       depthWrite: false,
     });
@@ -693,6 +741,49 @@ export class DirtMask {
     u.uWetMax.value = s.wetMax;
     this.draw(this.sprayMat, dst);
     this.swap();
+  }
+
+  /**
+   * The dirt packed for a save (PACK_FRAG), ATLAS.W × ATLAS.H RGBA8 texels row by row from the bottom, with the wash
+   * time it was packed at. Read back without stalling the GPU.
+   */
+  async exportState(): Promise<{ data: Uint8Array; washTime: number }> {
+    this.packTarget ??= new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
+      type: THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      depthBuffer: false,
+      stencilBuffer: false,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      generateMipmaps: false,
+    });
+    const src = this.targets[this.current];
+    const washTime = this.washTime;
+    this.packMat.uniforms.uMask.value = src.texture;
+    this.packMat.uniforms.uReplay.value = src.textures[1];
+    this.packMat.uniforms.uWashTime.value = washTime;
+    this.draw(this.packMat, this.packTarget);
+    const data = new Uint8Array(ATLAS.W * ATLAS.H * 4);
+    await this.renderer.readRenderTargetPixelsAsync(this.packTarget, 0, 0, ATLAS.W, ATLAS.H, data);
+    return { data, washTime };
+  }
+
+  /** Puts saved dirt back (exportState's data): call it right after reset(), which lays down the dirt it started from. */
+  importState(data: Uint8Array, washTime: number): void {
+    if (data.length !== ATLAS.W * ATLAS.H * 4) throw new Error('a save from another atlas');
+    const tex = new THREE.DataTexture(data, ATLAS.W, ATLAS.H, THREE.RGBAFormat, THREE.UnsignedByteType);
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.needsUpdate = true;
+    const src = this.targets[this.current];
+    this.unpackMat.uniforms.uData.value = tex;
+    this.unpackMat.uniforms.uPrevReplay.value = src.textures[1];
+    this.unpackMat.uniforms.uWashTime.value = washTime;
+    this.draw(this.unpackMat, this.targets[1 - this.current]);
+    this.swap();
+    tex.dispose();
+    this.washTime = washTime;
+    this.wetLeft = 0;
   }
 
   /** The target just written becomes the live one. */

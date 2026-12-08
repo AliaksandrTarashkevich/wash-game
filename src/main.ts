@@ -21,7 +21,7 @@ import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
 import { finaleOff, GLOW_LOOK, patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
-import { atlasUv } from './dirt/atlas';
+import { ATLAS, atlasUv } from './dirt/atlas';
 import { FRAME, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
@@ -37,6 +37,7 @@ import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
 import { GlowSwitch } from './glow';
 import { Finale, WashHistory } from './finale';
+import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { ResolutionGovernor } from './perf';
 
@@ -434,7 +435,6 @@ function readPercent(): void {
     })
     .catch(() => {});
 }
-readPercent();
 function measure(dt: number): void {
   if (finale.active) return;
   measureClock += dt;
@@ -449,6 +449,38 @@ function beginFinale(): void {
   scripted = false;
   hud.setPlaying(false);
   stars = score.stars(levelBase(parts.startAmount * 1e4, PARTS.length));
+  // The level is done: no half-washed state to come back to.
+  void saver.stop().then(() => store.clear(SAVE_KEY));
+}
+
+// Close the tab and come back: the dirt, the points and the parts done are saved 2 s after the spray stops and when
+// the page is hidden, and put back before the first frame. A save from another atlas layout is dropped.
+const SAVE_KEY = 'level1';
+const layout = layoutKey(atlas.patches.map((p) => [p.frame, p.axis, p.rect]), ATLAS.W, ATLAS.H);
+const store = new SaveStore(idbStore(), ATLAS.W * ATLAS.H * 4);
+const saver = new SaveScheduler(async () => {
+  if (finale.active) return;
+  const { data, washTime } = await mask.exportState();
+  await store.save(SAVE_KEY, { layout, mask: data, washTime, score: score.state, done: parts.doneParts, history: history.samples });
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saver.hidden();
+});
+
+/** Puts a saved level back; gives up (and starts fresh) if it takes longer than `patience` ms. */
+async function restoreLevel(patience = 3000): Promise<void> {
+  const deadline = performance.now() + patience;
+  const saved = await store.load(SAVE_KEY, layout);
+  if (!saved || performance.now() > deadline) return;
+  // The tracker's first reading is the dirt as it started, so progress counts from there.
+  const start = await mask.measure();
+  if (performance.now() > deadline) return;
+  parts.read(start);
+  parts.restore(saved.done);
+  mask.importState(saved.mask, saved.washTime);
+  score.restore(saved.score);
+  history = WashHistory.from(saved.history);
+  for (const p of saved.done) hud.tickPart(p);
 }
 
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -494,6 +526,7 @@ hud.onAgain = () => {
   hud.showCompare(null);
   hud.showCard(null);
   hud.setPlaying(true);
+  saver.resume();
   readPercent();
 };
 
@@ -525,7 +558,9 @@ function tick(dt: number, draw = true): void {
   time.value += dt;
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
-  mask.update(dt, spray(dt));
+  const stamp = spray(dt);
+  mask.update(dt, stamp);
+  saver.update(dt, stamp !== null);
   sparkles.setScale(mistScale);
   sparkles.update(dt);
   hud.setSpraying(input.active || scripted);
@@ -557,7 +592,14 @@ function frame(now: number): void {
   if (++framesDrawn === 45) (window as unknown as { __ready: boolean }).__ready = true;
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+// The first frame waits for a saved level to come back.
+void Promise.race([restoreLevel(), new Promise((r) => setTimeout(r, 3000))])
+  .catch(() => {})
+  .finally(() => {
+    readPercent();
+    last = performance.now();
+    requestAnimationFrame(frame);
+  });
 
 // Dev helpers exist only on the dev server (npm run dev), never in a build.
 if (import.meta.env.DEV) {
@@ -684,6 +726,17 @@ if (import.meta.env.DEV) {
       },
       /** The end card's buttons. */
       washAgain: () => hud.onAgain?.(),
+      /** Saves the level now, as a pause in the spray would. */
+      saveNow: () => {
+        saver.update(0, true);
+        saver.hidden();
+      },
+      /** The saved level, in short; and a way to forget it. */
+      saved: async () => {
+        const s = await store.load(SAVE_KEY, layout);
+        return s && { washTime: s.washTime, points: Math.floor(s.score.total), done: s.done, readings: s.history.length };
+      },
+      clearSave: () => store.clear(SAVE_KEY),
       glowLook: GLOW_LOOK,
       /** Washes a part clean at once, as if the player had; the next reading ticks it off. */
       snap: (part: number) => mask.snap(part),
