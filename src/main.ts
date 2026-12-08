@@ -24,7 +24,7 @@ import { levelFor } from './levels';
 import type { DevKit } from './levels/level';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
-import { aim, type Hit } from './spray/aim';
+import { waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
@@ -313,13 +313,16 @@ const tracker = new StrokeTracker();
 // The aim trails the cursor by ~30 ms, like a lance in a hand, and smooths out trackpad jitter.
 const aimNdc = new THREE.Vector2();
 
-/** Where the aim's ray lands this frame, in turntable space. */
-function aimNow(): Hit {
+/** Where the water lands this frame, in turntable space: from the nozzle toward what the aim points at. */
+function aimNow(): Landing {
   camera.updateMatrixWorld();
   turntable.updateMatrixWorld();
   raycaster.setFromCamera(aimNdc, camera);
-  const ray = raycaster.ray.clone().applyMatrix4(toTable.copy(turntable.matrixWorld).invert());
-  return aim(ray, proxies, TABLE.topR, footing);
+  toTable.copy(turntable.matrixWorld).invert();
+  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
+  const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
+  const ray = raycaster.ray.clone().applyMatrix4(toTable);
+  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing);
 }
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
@@ -334,7 +337,7 @@ const nozzle = new THREE.Vector3();
 const target = new THREE.Vector3();
 const hitNormal = new THREE.Vector3();
 const incoming = new THREE.Vector3();
-const flight = new THREE.Vector3();
+const splashAt = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
@@ -347,24 +350,18 @@ function spray(dt: number): SprayStamp | null {
     return null;
   }
   const hit = aimNow();
-  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   const open = hit.kind === 'none';
-  if (open) {
-    target.copy(raycaster.ray.direction).multiplyScalar(controls.dist + 2.5).add(raycaster.ray.origin);
-  } else {
-    target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
-    hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
-  }
+  target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
+  if (!open) hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
   stream.update(dt, nozzle, target, on, open);
   const landing = stream.connected && !open;
   sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
-  const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
-  splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming), reach } : null);
+  // Only the part of the strip that meets something splashes.
+  splashAt.copy(hit.splash.point).applyMatrix4(turntable.matrixWorld);
+  splash.update(dt, landing ? { point: splashAt, normal: hitNormal, incoming: stream.incoming(incoming), reach: hit.splash.reach } : null);
   if (landing && hit.kind === 'wash') {
-    // The way the water flies, in turntable space: from the nozzle to where it lands.
-    flight.copy(nozzle).applyMatrix4(toTable).negate().add(hit.point).normalize();
-    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, tool);
-    if (stamp) peekDirt(stamp, hit.normal);
+    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool);
+    if (stamp) peekDirt(stamp, hit.contact, hit.normal);
     return stamp;
   }
   splash.setDirt(null);
@@ -379,8 +376,8 @@ function spray(dt: number): SprayStamp | null {
  */
 const ahead = new THREE.Vector3();
 const showing = (m: number[], l: number) => Math.min(1, Math.max(0, (m[l] - LOW[l]) / (0.8 - LOW[l])));
-function peekDirt(stamp: SprayStamp, normal: THREE.Vector3): void {
-  ahead.copy(stamp.b).sub(stamp.a).clampLength(0, 0.03).add(stamp.b);
+function peekDirt(stamp: SprayStamp, at: THREE.Vector3, normal: THREE.Vector3): void {
+  ahead.copy(stamp.b).sub(stamp.a).clampLength(0, 0.03).add(at);
   let uv: THREE.Vector2;
   try {
     uv = atlasUv(frames, atlas.patches, stamp.frame, ahead, normal);
