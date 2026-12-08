@@ -22,7 +22,7 @@ import { finaleOff, GLOW_LOOK, type DirtLook } from './dirt/material';
 import { ATLAS } from './dirt/atlas';
 import { MeshAtlas } from './dirt/meshAtlas';
 import type { MeshDirtLook } from './dirt/meshMaterial';
-import { levelFor } from './levels';
+import { LEVELS, levelFor } from './levels';
 import type { DevKit } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
@@ -44,6 +44,9 @@ import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
 import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
+import { Hub, flightPose, shelfOpacity, smootherstep } from './shelf/hub';
+import { Shelf } from './shelf/shelf';
+import { figurineScale, shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
 
 // One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -53,6 +56,9 @@ const SHOT_W = sizeParam ? Number(sizeParam[1]) : 1536;
 const SHOT_H = sizeParam ? Number(sizeParam[2]) : 1024;
 const fixedSize = params.has('shot') || Boolean(sizeParam);
 const level = levelFor(location.search);
+// The game opens on the shelf (src/shelf/), the title screen and hub, unless the address names a level or asks for a
+// fixed-size frame; a click on the level's figurine flies it to the table, Esc flies it back.
+const hub = new Hub(startsOnShelf(location.search) ? 'shelf' : 'play');
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.setPixelRatio(fixedSize ? 1 : Math.min(window.devicePixelRatio, 2));
@@ -117,14 +123,28 @@ const look = diorama.view.look.clone();
 const camAzim = diorama.view.azim;
 // Swipe to turn and tilt, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
 const controls = new TurntableControls(renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
+/** The view of the shelf: the whole plank, from a little higher than the table's. */
+const SHELF_VIEW = { look: new THREE.Vector3(-0.04, 0.6, -0.3), dist: 4.15, elev: THREE.MathUtils.degToRad(14), azim: THREE.MathUtils.degToRad(4) };
+const viewLook = new THREE.Vector3();
 function placeCamera(): void {
   const { dist, elev } = controls;
-  camera.position.set(
-    look.x + dist * Math.cos(elev) * Math.sin(camAzim),
-    look.y + dist * Math.sin(elev),
-    look.z + dist * Math.cos(elev) * Math.cos(camAzim),
-  );
-  camera.lookAt(look);
+  if (hub.mode === 'play') {
+    camera.position.set(
+      look.x + dist * Math.cos(elev) * Math.sin(camAzim),
+      look.y + dist * Math.sin(elev),
+      look.z + dist * Math.cos(elev) * Math.cos(camAzim),
+    );
+    camera.lookAt(look);
+    return;
+  }
+  // On the shelf, or flying between it and the table: the view eases from the one to the other.
+  const k = smootherstep(hub.t);
+  const d = THREE.MathUtils.lerp(SHELF_VIEW.dist, dist, k);
+  const e = THREE.MathUtils.lerp(SHELF_VIEW.elev, elev, k);
+  const a = THREE.MathUtils.lerp(SHELF_VIEW.azim, camAzim, k);
+  viewLook.lerpVectors(SHELF_VIEW.look, look, k);
+  camera.position.set(viewLook.x + d * Math.cos(e) * Math.sin(a), viewLook.y + d * Math.sin(e), viewLook.z + d * Math.cos(e) * Math.cos(a));
+  camera.lookAt(viewLook);
 }
 placeCamera();
 
@@ -155,6 +175,27 @@ const turntable = new THREE.Group();
 turntable.position.y = LIFT;
 turntable.add(diorama.root);
 scene.add(turntable);
+// The shelf on the desk, where the diorama is washed: it fades away while one flies down to the table. The level on
+// this page stands on it as a figurine (the turntable itself moves there, scaled down); every other spot is covered.
+const spots = shelfSpots(LEVELS, level.id);
+const shelf = new Shelf(spots, () => 0);
+scene.add(shelf.group);
+const liveSpot = spots.findIndex((s) => s.kind === 'live');
+const figure = figurineScale(new THREE.Box3().setFromObject(diorama.root).getSize(new THREE.Vector3()));
+/** Where the turntable is: at the table, on the shelf, or flying between them. */
+function placeTurntable(): void {
+  if (hub.mode === 'play') {
+    turntable.position.set(0, LIFT, 0);
+    turntable.scale.setScalar(1);
+    turntable.rotation.y = controls.spin + finale.spin;
+    return;
+  }
+  const onShelf = shelf.pose(liveSpot, figure, LIFT);
+  const p = hub.mode === 'shelf' ? onShelf : flightPose(onShelf, { x: 0, y: LIFT, z: 0, scale: 1, yaw: controls.spin }, hub.t);
+  turntable.position.set(p.x, p.y, p.z);
+  turntable.scale.setScalar(p.scale);
+  turntable.rotation.y = p.yaw;
+}
 // Near the end the leftover dirt glows, so the last bits are easy to find; it breathes in play (glow.ts).
 let glow = new GlowSwitch();
 const breath = new Breath();
@@ -261,13 +302,17 @@ let hasPointer = false;
 let scripted = false;
 const hud = new Hud(level.title);
 hud.setParts(PARTS);
+hud.setShelf(hub.mode !== 'play');
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   hasPointer = true;
   hud.moveReticle(e.clientX, e.clientY);
 }
-canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
+canvas.addEventListener('pointerleave', () => {
+  hud.moveReticle(null);
+  if (hub.mode === 'shelf') hoverShelf(null);
+});
 // Browsers allow sound only after a gesture: the first click or key starts it.
 // Two kinds of wash to compare: ?water=patter adds soft drops drumming in it. ?mute: no sound at all (scripted checks).
 const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low', params.has('mute'));
@@ -288,6 +333,10 @@ window.addEventListener('keydown', (e) => {
 // as a move (or as the other button's pointerup), so the hold follows e.buttons.
 canvas.addEventListener('pointerdown', (e) => {
   setPointer(e);
+  if (hub.mode !== 'play') {
+    if (e.button === 0 && hub.mode === 'shelf') clickShelf(spotUnderPointer());
+    return;
+  }
   if (e.button !== 0 || finale.active) return;
   capture(canvas, e.pointerId);
   input.pointerDown(e.timeStamp);
@@ -295,6 +344,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   setPointer(e);
   input.syncButtons(e.buttons, e.timeStamp);
+  if (hub.mode === 'shelf') hoverShelf(spotUnderPointer());
 });
 canvas.addEventListener('pointerup', (e) => input.syncButtons(e.buttons, e.timeStamp));
 canvas.addEventListener('pointercancel', () => input.cancel());
@@ -302,7 +352,7 @@ window.addEventListener('blur', () => input.cancel());
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Space') return;
   e.preventDefault();
-  if (!e.repeat && !finale.active) input.keyDown();
+  if (!e.repeat && !finale.active && hub.mode === 'play') input.keyDown();
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') input.keyUp();
@@ -317,7 +367,7 @@ function pickNozzle(n: Nozzle): void {
 }
 hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
-  if (finale.active) return;
+  if (finale.active || hub.mode !== 'play') return;
   const n = nozzleForKey(e.key);
   if (n && !e.repeat) pickNozzle(n);
   // By the key's place, not its letter, so it works on any keyboard layout.
@@ -358,7 +408,7 @@ const splashAt = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
-  const on = (input.active || scripted) && hasPointer && !finale.active;
+  const on = (input.active || scripted) && hasPointer && !finale.active && hub.mode === 'play';
   splash.setPointScale(mistScale);
   if (!on && !stream.visible) {
     tracker.reset();
@@ -456,7 +506,7 @@ function readPercent(): void {
     .catch(() => {});
 }
 function measure(dt: number): void {
-  if (finale.active) return;
+  if (finale.active || hub.mode !== 'play') return;
   measureClock += dt;
   if (measureClock < 0.25) return;
   measureClock = 0;
@@ -535,7 +585,8 @@ hud.onCompare = (x) => {
 };
 
 /** "Wash again": fresh dirt, a fresh score, the level's reaction undone (the lamp off). */
-hud.onAgain = () => {
+hud.onAgain = () => freshLevel();
+function freshLevel(): void {
   mask.reset();
   parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
   score = new Score();
@@ -557,7 +608,65 @@ hud.onAgain = () => {
   saver.resume();
   readPercent();
   wake();
-};
+}
+
+/** The spot of the shelf under the pointer, or null. */
+function spotUnderPointer(): number | null {
+  if (!hasPointer) return null;
+  raycaster.setFromCamera(pointer, camera);
+  return spotAt(raycaster.ray, spots);
+}
+let hoverSpot: number | null = null;
+/** The pointer moved over the shelf: the spot under it rises, and the cursor says it can be clicked. */
+function hoverShelf(i: number | null): void {
+  if (i === hoverSpot) return;
+  hoverSpot = i;
+  shelf.hover(i);
+  hud.setShelf(true, i !== null);
+  wake();
+}
+/** A click on the shelf: the live level flies to the table; another level opens on its own page; one not built yet shivers. */
+function clickShelf(i: number | null): void {
+  if (i === null || hub.mode !== 'shelf') return;
+  const spot = spots[i];
+  if (spot.kind === 'soon') {
+    shelf.wiggle(i);
+    hud.showHint('Coming soon');
+  } else if (spot.kind === 'elsewhere') {
+    const p = new URLSearchParams(location.search);
+    p.delete('shelf');
+    p.set('level', spot.id);
+    location.search = p.toString();
+  } else {
+    controls.spin = 0;
+    controls.spinVel = 0;
+    controls.dist = diorama.view.dist;
+    controls.elev = diorama.view.elev;
+    hoverShelf(null);
+    hud.setShelf(true);
+    hub.play();
+  }
+  wake();
+}
+/** Back to the shelf mid-wash: the level is saved first. */
+function goShelf(): void {
+  if (hub.mode !== 'play' || finale.active) return;
+  saver.hidden();
+  input.cancel();
+  scripted = false;
+  hud.setShelf(true);
+  hub.shelf();
+  wake();
+}
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !e.repeat) goShelf();
+});
+/** A flight has landed: at the table the washing HUD comes back. */
+function arrive(at: 'play' | 'shelf'): void {
+  if (at !== 'play') return;
+  hud.setShelf(false);
+  readPercent();
+}
 
 /** "Save photo": the view as it is (with the before/after line, if it shows) as a PNG. */
 hud.onPhoto = () => {
@@ -582,8 +691,12 @@ hud.onPhoto = () => {
 
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
-  controls.update(dt);
-  turntable.rotation.y = controls.spin + finale.spin;
+  if (hub.mode === 'play') controls.update(dt);
+  const arrived = hub.update(dt);
+  shelf.setOpacity(shelfOpacity(hub.t));
+  shelf.update(dt);
+  placeTurntable();
+  if (arrived) arrive(arrived);
   time.value += dt;
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
@@ -615,7 +728,9 @@ function stillMoving(): string[] {
   return restless({
     warmup: framesDrawn < WARMUP,
     spray: input.active || scripted || stream.visible,
-    turn: controls.moving,
+    turn: hub.mode === 'play' && controls.moving,
+    flight: hub.flying,
+    shelf: shelf.busy,
     splash: splash.busy,
     sparkles: sparkles.busy,
     wet: mask.settling,
@@ -709,7 +824,8 @@ THREE.DefaultLoadingManager.onProgress = wake;
 void Promise.race([restoreLevel(), new Promise((r) => setTimeout(r, 3000))])
   .catch(() => {})
   .finally(() => {
-    readPercent();
+    // On the shelf the parts are read once the level reaches the table.
+    if (hub.mode === 'play') readPercent();
     playing = true;
     loop.start();
   });
@@ -846,6 +962,16 @@ if (import.meta.env.DEV) {
       },
       /** The end card's buttons. */
       washAgain: () => hud.onAgain?.(),
+      /** Where the game is: on the shelf, at the table, or flying (t: 0 shelf … 1 table). */
+      get hub(): { mode: string; t: number } {
+        return { mode: hub.mode, t: hub.t };
+      },
+      /** The shelf's spots, left to right. */
+      get shelfSpots(): { id: string; kind: string }[] {
+        return spots.map((s) => ({ id: s.id, kind: s.kind }));
+      },
+      /** Clicks spot i of the shelf, as the player would. */
+      pickSpot: (i: number) => clickShelf(i),
       /** Saves the level now, as a pause in the spray would. */
       saveNow: () => {
         saver.update(0, true);

@@ -199,6 +199,12 @@ export class Hud {
     this.hintTimer = window.setTimeout(() => this.hint.classList.remove('on'), HINT_MS);
   }
 
+  /** On the shelf (the title screen and hub) the washing HUD steps aside; `pick` shows a pointer over something to click. */
+  setShelf(on: boolean, pick = false): void {
+    document.body.classList.toggle('shelf', on);
+    document.body.classList.toggle('pick', on && pick);
+  }
+
   /** While the level ends, the nozzle bar and the reticle step aside and the cursor comes back. */
   setPlaying(on: boolean): void {
     document.body.classList.toggle('ending', !on);
@@ -291,6 +297,11 @@ export class Hud {
 
   /** Paints the card and the nozzle bar into a 2D canvas, for screenshots of the WebGL canvas (which can't see the HTML layer). */
   drawInto(ctx: CanvasRenderingContext2D, scale: number): void {
+    // On the shelf only a hint may show: the plaques are part of the 3D picture.
+    if (document.body.classList.contains('shelf')) {
+      this.drawHint(ctx, scale);
+      return;
+    }
     this.drawCard(ctx, scale);
     this.drawScore(ctx, scale);
     this.drawParts(ctx, scale);

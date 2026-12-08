@@ -128,6 +128,14 @@
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes rise-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   @keyframes star-pop { 0% { transform: scale(0.3); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+  /* The shelf: the title screen and hub. The washing HUD steps aside; the plaques are in the 3D picture. */
+  .hud, .parts, .score, .nozzles { transition: opacity 0.4s; }
+  body.shelf .hud, body.shelf .parts, body.shelf .score, body.shelf .nozzles, body.shelf .reticle, body.shelf .compare,
+  body.shelf .end { opacity: 0; pointer-events: none; }
+  body.shelf canvas { cursor: default; }
+  body.shelf.pick canvas { cursor: pointer; }
+  #hint .shelf-keys, body.shelf #hint .play-keys { display: none; }
+  body.shelf #hint .shelf-keys { display: inline; }
   .toast {
     position: fixed; left: 50%; top: 18px; transform: translate(-50%, -6px); padding: 0 18px; height: 40px;
     display: flex; align-items: center; white-space: nowrap; border-radius: 20px; background: rgba(255, 248, 238, 0.92);
@@ -142,7 +150,7 @@
 </style>
 </head>
 <body>
-<div id="hint">click to spray, click again to stop · hold the click or Space to spray while held · 1 / 2: nozzle · G: glow · M: water sound · <span id="fps">F: 30 fps</span> · Q / E: turn · W / S: tilt · two fingers: swipe to turn and tilt, pinch to zoom</div>
+<div id="hint"><span class="shelf-keys">click a diorama to wash it · </span><span class="play-keys">click to spray, click again to stop · hold the click or Space to spray while held · 1 / 2: nozzle · G: glow · M: water sound · </span><span id="fps">F: 30 fps</span><span class="play-keys"> · Q / E: turn · W / S: tilt · two fingers: swipe to turn and tilt, pinch to zoom · Esc: shelf</span></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
