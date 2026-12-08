@@ -1,5 +1,36 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { PartTracker, SNAP } from './parts';
+import { ATLAS, layoutAtlas, type Frame } from './dirt/atlas';
+import { PartTracker, SNAP, blockArea, blockParts } from './parts';
+
+describe('blocks of the atlas', () => {
+  // One frame with only its front face (axis 4): 0.2 × 0.1 m at 1 cm texels. With the gutter that is 24 × 14 texels,
+  // rounded up to 32 × 16: two blocks side by side in the atlas's bottom-left corner.
+  const box: Frame = { id: 0, name: 'box', min: new THREE.Vector3(0, 0, 0), max: new THREE.Vector3(0.2, 0.1, 0.05), texel: 0.01, axes: [4], topMin: 1 };
+  const patches = layoutAtlas([box]);
+  const blocks = (ATLAS.W / ATLAS.block) * (ATLAS.H / ATLAS.block);
+
+  it('gives each block of a patch the part the level puts at its centre, and blocks outside every patch none', () => {
+    const seen: Frame[] = [];
+    const parts = blockParts([box], patches, (frame, patch, u) => {
+      seen.push(frame);
+      expect(patch).toBe(patches[0]);
+      return u < 0.5 ? 3 : 7;
+    });
+    expect(parts.length).toBe(blocks);
+    expect([parts[0], parts[1]]).toEqual([3, 7]);
+    expect(parts.filter((p) => p === -1).length).toBe(blocks - 2);
+    expect(seen).toEqual([box, box]);
+  });
+
+  it('weighs each block by the square meters of one of its texels, outside the patches by nothing', () => {
+    const area = blockArea(patches);
+    // The patch's 32 × 16 texels hold the face's 0.2 × 0.1 m inside a 2-texel gutter.
+    expect(area[0] / ((0.2 / 28) * (0.1 / 12))).toBeCloseTo(1, 6);
+    expect(area[1]).toBe(area[0]);
+    expect(area.filter((a) => a === 0).length).toBe(blocks - 2);
+  });
+});
 
 // Four blocks: part 0 owns blocks 0 and 1, part 1 owns block 2, block 3 belongs to no part.
 const BLOCKS = Int16Array.from([0, 0, 1, -1]);

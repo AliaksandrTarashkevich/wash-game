@@ -1,3 +1,5 @@
+import { ATLAS, type Frame, type Patch } from './dirt/atlas';
+
 /** A part snaps clean once this share of its starting dirt is gone: nobody scrubs at specks they can't see. */
 export const SNAP = 0.97;
 
@@ -127,4 +129,41 @@ export class PartTracker {
     }
     return total > 0 ? (100 * sum) / total : 0;
   }
+}
+
+/** Which part a point of a patch belongs to: u runs 0–1 across the patch, v 0–1 up it. Each level has its own. */
+export type PartAt = (frame: Frame, patch: Patch, u: number, v: number) => number;
+
+/** Calls fn for every block of every patch, with the block's index and its centre as u, v across the patch. */
+function eachBlock(patches: Patch[], fn: (p: Patch, block: number, u: number, v: number) => void): void {
+  const bw = ATLAS.W / ATLAS.block;
+  const g = ATLAS.gutter;
+  for (const p of patches) {
+    for (let by = p.rect.y / ATLAS.block; by < (p.rect.y + p.rect.h) / ATLAS.block; by++) {
+      for (let bx = p.rect.x / ATLAS.block; bx < (p.rect.x + p.rect.w) / ATLAS.block; bx++) {
+        const u = ((bx + 0.5) * ATLAS.block - p.rect.x - g) / (p.rect.w - 2 * g);
+        const v = ((by + 0.5) * ATLAS.block - p.rect.y - g) / (p.rect.h - 2 * g);
+        fn(p, by * bw + bx, u, v);
+      }
+    }
+  }
+}
+
+/** The part of each atlas block, from the block's centre (−1 where no patch is), row-major from the atlas's bottom. */
+export function blockParts(frames: Frame[], patches: Patch[], partAt: PartAt): Int16Array {
+  const out = new Int16Array((ATLAS.W / ATLAS.block) * (ATLAS.H / ATLAS.block)).fill(-1);
+  eachBlock(patches, (p, b, u, v) => {
+    out[b] = partAt(frames[p.frame], p, u, v);
+  });
+  return out;
+}
+
+/** Square meters per texel of each block (0 where no patch is): the mural's texels are finer than the back's. */
+export function blockArea(patches: Patch[]): Float32Array {
+  const out = new Float32Array((ATLAS.W / ATLAS.block) * (ATLAS.H / ATLAS.block));
+  const g = ATLAS.gutter;
+  eachBlock(patches, (p, b) => {
+    out[b] = (p.size.x / (p.rect.w - 2 * g)) * (p.size.y / (p.rect.h - 2 * g));
+  });
+  return out;
 }
