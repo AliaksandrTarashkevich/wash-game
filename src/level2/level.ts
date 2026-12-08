@@ -5,7 +5,6 @@ import type { Diorama, Level, LevelKit } from '../levels/level';
 import { buildSoilBase } from '../look/base-soil';
 import { TABLE } from '../props';
 import { MeshHit } from '../spray/meshHit';
-import { softDotTexture } from '../textures';
 import { PART_ORDER, PIG_PAINT, pigStart } from './look';
 import { OinkVoice } from './oink';
 import { Droplets, flingDrops, loadPig, PIG } from './pig';
@@ -90,8 +89,8 @@ async function build(kit: LevelKit): Promise<Diorama> {
   const tail = meshes.find((m) => m.userData.washPart === 'tail');
   const tailRest = tail ? tail.rotation.clone() : new THREE.Euler();
   const ahead = new THREE.Vector3(Math.sin(PIG.turn), 0, Math.cos(PIG.turn));
-  const drops = new Droplets(flingDrops(meshes, { point: shaker.position.clone(), dir: ahead }, TABLE.H + 0.3), softDotTexture());
-  root.add(drops.points);
+  const drops = new Droplets(flingDrops(meshes, { point: shaker.position.clone(), dir: ahead }, TABLE.H + 0.3));
+  root.add(drops.mesh);
   const voice = new OinkVoice(() => kit.audio());
   let oinked = false;
   const rest = () => {

@@ -82,52 +82,55 @@ export function flingDrops(meshes: THREE.Mesh[], axis: { point: THREE.Vector3; d
   return drops;
 }
 
-/** The drops as points: they show only while they fly. */
+/** How big the drops are: a radius in meters, each between these, shrinking as it fades. */
+const DROP_R = [0.006, 0.012] as const;
+
+/**
+ * The drops as little balls of water, lit like the rest of the scene, so they catch the light against the bright pink
+ * and the lawn (soft white dots were lost there). Only the drops in the air are drawn.
+ */
 export class Droplets {
-  readonly points: THREE.Points;
-  private readonly position: THREE.BufferAttribute;
-  private readonly color: THREE.BufferAttribute;
+  readonly mesh: THREE.InstancedMesh;
+  private readonly radius: number[];
+  private readonly m = new THREE.Matrix4();
 
   constructor(
     private readonly drops: Drop[],
-    texture: THREE.Texture,
+    seed = 11,
   ) {
-    const g = new THREE.BufferGeometry();
-    this.position = new THREE.BufferAttribute(new Float32Array(drops.length * 3), 3);
-    this.color = new THREE.BufferAttribute(new Float32Array(drops.length * 4), 4);
-    g.setAttribute('position', this.position);
-    g.setAttribute('color', this.color);
-    const mat = new THREE.PointsMaterial({
-      size: 0.018,
-      map: texture,
-      vertexColors: true,
+    const rnd = random(seed);
+    this.radius = drops.map(() => DROP_R[0] + (DROP_R[1] - DROP_R[0]) * rnd());
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0.8, 0.9, 1.0),
+      roughness: 0.05,
+      metalness: 0,
       transparent: true,
-      depthWrite: false,
-      color: new THREE.Color(0.92, 0.97, 1.0),
+      opacity: 0.8,
     });
-    this.points = new THREE.Points(g, mat);
-    this.points.frustumCulled = false;
-    this.points.visible = false;
+    this.mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), mat, Math.max(1, drops.length));
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 
   /** Places the drops as they fly `t` seconds into the finale; returns whether any is still in the air. */
   show(t: number): boolean {
-    let flying = false;
+    let n = 0;
     this.drops.forEach((d, i) => {
       const at = droplet(d, t);
-      if (at) {
-        flying = true;
-        this.position.setXYZ(i, at.position[0], at.position[1], at.position[2]);
-      }
-      this.color.setXYZW(i, 1, 1, 1, at ? at.alpha : 0);
+      if (!at) return;
+      const r = this.radius[i] * (0.4 + 0.6 * at.alpha);
+      this.m.makeScale(r, r, r).setPosition(at.position[0], at.position[1], at.position[2]);
+      this.mesh.setMatrixAt(n++, this.m);
     });
-    this.position.needsUpdate = true;
-    this.color.needsUpdate = true;
-    this.points.visible = flying;
-    return flying;
+    this.mesh.count = n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.visible = n > 0;
+    return n > 0;
   }
 
   hide(): void {
-    this.points.visible = false;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 }
