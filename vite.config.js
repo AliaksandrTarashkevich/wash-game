@@ -23,7 +23,8 @@ export default defineConfig({
             const { name, data, dir = 'look-test' } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             const file = path.basename(String(name)).replace(/[^\w.-]/g, '_');
             if (!file.endsWith('.png')) throw new Error('png only');
-            if (!/^[\w-]+$/.test(String(dir))) throw new Error('bad dir');
+            // A plain folder name; dots only between words (m2.5), so never '..'.
+            if (!/^[\w-]+(?:\.[\w-]+)*$/.test(String(dir))) throw new Error('bad dir');
             const out = path.join(MEDIA_DIR, String(dir));
             fs.mkdirSync(out, { recursive: true });
             fs.writeFileSync(path.join(out, file), Buffer.from(String(data).split(',')[1], 'base64'));

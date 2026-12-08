@@ -277,17 +277,19 @@ function setPointer(e: PointerEvent): void {
 canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
 // Two kinds of wash to compare: ?water=patter adds soft drops drumming in it.
+// ?mute keeps the game silent (water, chimes and all), for checks that run in a browser nobody listens to.
 const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low');
+const silent = params.has('mute');
 muteWhenAway(sound, window, document);
 // The water dips under each chime and the final chord, so they ring out over it.
 const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));
 window.addEventListener('pointerdown', (e) => {
-  sound.unlock();
+  if (!silent) sound.unlock();
   // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
   if (e.button === 0 && e.target instanceof Element && e.target.closest('.ui')) input.uiPress();
 });
 window.addEventListener('keydown', (e) => {
-  sound.unlock();
+  if (!silent) sound.unlock();
   // M: the water's sound off or on (the chimes stay), by the key's place so it works on any keyboard layout.
   if (e.code === 'KeyM' && !e.repeat) sound.toggleMute();
 });
