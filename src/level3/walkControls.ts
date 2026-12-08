@@ -19,6 +19,9 @@ const MAC_WHEEL_STEP = 4.000244140625;
 /** A pause (ms) that ends a scroll: the next one may come from the other device. */
 const SCROLL_PAUSE = 300;
 
+/** What the keys and the trackpad do here, for the line of keys under the game (in place of the turntable's). */
+export const WALK_HINT = 'WASD / arrows: walk · Q / E: turn · two fingers: swipe to turn and tilt, pinch to zoom';
+
 const WALK_KEYS: Record<string, [number, number]> = {
   KeyW: [1, 0],
   ArrowUp: [1, 0],

@@ -77,6 +77,14 @@ describe('CottageWalk', () => {
     expect(g.walk.walker.pos.distanceTo(at)).toBeGreaterThan(0.02);
   });
 
+  it('tells the player in the line of keys that WASD walks him, not tilts the view', () => {
+    const { walk, camera } = garden();
+    expect(walk.keys).toContain('WASD / arrows: walk');
+    expect(walk.keys).toContain('Q / E: turn');
+    expect(walk.keys).not.toContain('W / S: tilt');
+    walk.release(camera);
+  });
+
   it('puts the camera behind him in world space, wherever the table stands', () => {
     const g = garden();
     settle(g);

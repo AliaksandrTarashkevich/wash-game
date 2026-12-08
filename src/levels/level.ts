@@ -118,4 +118,6 @@ export interface Walk {
   nozzles: Record<Nozzle['id'], Nozzle>;
   /** How much smaller than the wall's the splash is drawn. */
   splash: number;
+  /** How he walks and looks, for the line of keys under the game, in place of the turntable's turn and tilt. */
+  readonly keys: string;
 }

@@ -326,6 +326,7 @@ let scripted = false;
 const hud = new Hud(level.title);
 hud.setParts(PARTS);
 hud.setShelf(hub.mode !== 'play');
+if (walk) hud.setViewKeys(walk.keys);
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);

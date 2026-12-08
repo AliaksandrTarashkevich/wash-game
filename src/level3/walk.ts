@@ -7,7 +7,7 @@ import { Gait } from './gait';
 import { buildLance, WALK_NOZZLES } from './lance';
 import { lobTo, type Lob } from './lob';
 import { Walker } from './walker';
-import { WalkControls } from './walkControls';
+import { WALK_HINT, WalkControls } from './walkControls';
 
 const deg = THREE.MathUtils.degToRad;
 
@@ -57,6 +57,7 @@ export class CottageWalk {
   readonly focus = new THREE.Vector3();
   readonly nozzles: Record<Nozzle['id'], Nozzle> = WALK_NOZZLES;
   readonly splash = WALK_VIEW.splash;
+  readonly keys = WALK_HINT;
   /** Scripted walking for checks: the stick held at [fwd, side] instead of the keys. */
   stick: [number, number] | null = null;
   private controls: WalkControls | null = null;
