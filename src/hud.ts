@@ -185,6 +185,12 @@ export class Hud {
     return this.shownPoints !== this.points;
   }
 
+  /** The frame rate, in the line of keys at the bottom (F switches it). */
+  setFps(fps: number): void {
+    const el = document.getElementById('fps');
+    if (el) el.textContent = `F: ${fps} fps`;
+  }
+
   /** Shows a one-line hint at the top for a few seconds. */
   showHint(text: string): void {
     this.hint.textContent = text;

@@ -42,7 +42,7 @@ import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
-import { FrameLoop, restless } from './loop';
+import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
 
 // Level 1: the grimy garden wall on its turntable, with a mural under the grime.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -675,21 +675,41 @@ function applyQuality(q: Quality): void {
 }
 /** A rung held from the console (dev helper); null lets the governor choose. */
 let heldLevel: number | null = null;
-let last = performance.now();
 let framesDrawn = 0;
-/** One frame; returns whether anything still moves. */
+
+// 30 or 60 frames a second: F switches, and the choice is kept for the next visit. 30 at first: half the frames to
+// draw, so a fanless laptop stays cool. The governor still keeps every frame fit for 60 (FramePacer).
+const storage = (() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
+const pacer = new FramePacer(storedFps(storage));
+hud.setFps(pacer.fps);
+window.addEventListener('keydown', (e) => {
+  // By the key's place, so it works on any keyboard layout; Cmd+F stays the browser's find.
+  if (e.code !== 'KeyF' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  pacer.fps = pacer.fps === 30 ? 60 : 30;
+  storeFps(storage, pacer.fps);
+  hud.setFps(pacer.fps);
+  hud.showHint(pacer.fps === 30 ? '30 fps, easy on the laptop · F: 60 fps' : '60 fps, the smoothest · F: 30 fps');
+});
+
+/** One tick of the browser's frame clock; returns whether anything still moves. */
 function frame(now: number, woke: boolean): boolean {
-  const interval = now - last;
-  last = now;
-  // The first frame after a sleep steps one frame's time: the sleep is no frame, and says nothing of the speed.
-  const dt = woke ? 1 / 60 : Math.min(0.05, interval / 1000);
-  if (!woke && !fixedSize && heldLevel === null) {
-    const q = governor.frame(interval);
+  // The first frame after a sleep draws at once and steps one frame: the sleep is no frame, and says nothing of speed.
+  const pace = pacer.tick(now, woke);
+  if (pace.sample !== null && !fixedSize && heldLevel === null) {
+    const q = governor.frame(pace.sample);
     if (q) applyQuality(q);
   }
+  // Between frames at 30 fps: nothing to draw yet. Only a drawn frame decides that the picture has come to rest.
+  if (!pace.draw) return true;
   // The pointer may have moved while the game slept: the aim starts where it points, not where it was.
   if (woke) aimNdc.copy(pointer);
-  tick(dt);
+  tick(pace.dt);
   if (++framesDrawn === WARMUP) (window as unknown as { __ready: boolean }).__ready = true;
   return moving.length > 0;
 }
@@ -715,7 +735,6 @@ void Promise.race([restoreLevel(), new Promise((r) => setTimeout(r, 3000))])
   .catch(() => {})
   .finally(() => {
     readPercent();
-    last = performance.now();
     playing = true;
     loop.start();
   });
@@ -912,6 +931,10 @@ if (import.meta.env.DEV) {
       },
       get spraying(): boolean {
         return input.active || scripted;
+      },
+      /** The frame rate F chose: 30 or 60. */
+      get fps(): number {
+        return pacer.fps;
       },
       /** Whether the frame loop sleeps, what still moves, and how many frames it has drawn. */
       get sleep(): { asleep: boolean; moving: string[]; framesDrawn: number } {

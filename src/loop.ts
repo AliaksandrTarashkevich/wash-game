@@ -61,3 +61,58 @@ export class FrameLoop {
 export function restless(reasons: Record<string, boolean>): string[] {
   return Object.keys(reasons).filter((k) => reasons[k]);
 }
+
+/** The frame rates F switches between. */
+export type Fps = 30 | 60;
+/** 30 at first: half the frames to draw, so a fanless laptop stays cool. The player's choice is kept under `key`. */
+export const FPS = { initial: 30 as Fps, key: 'wash-game.fps' } as const;
+
+/** The frame rate F chose last time, or 30; a browser that keeps nothing (or refuses) gets 30. */
+export function storedFps(storage: Pick<Storage, 'getItem'> | null): Fps {
+  try {
+    return storage?.getItem(FPS.key) === '60' ? 60 : FPS.initial;
+  } catch {
+    return FPS.initial;
+  }
+}
+
+/** Keeps the frame rate for the next visit, where the browser allows it. */
+export function storeFps(storage: Pick<Storage, 'setItem'> | null, fps: Fps): void {
+  try {
+    storage?.setItem(FPS.key, String(fps));
+  } catch {
+    // Private browsing or storage turned off: the choice lasts this visit only.
+  }
+}
+
+/** A tick draws once a frame's time has passed, less this much for the clock's jitter (ms). */
+const SLACK_MS = 4;
+
+/**
+ * Paces drawing to 30 or 60 frames a second on any display (60 Hz, 120 Hz) by skipping ticks of its frame clock. A
+ * drawn frame steps the time since the one before. The quality governor hears only the time from a drawn tick to the
+ * next tick: how long a frame takes, as at 60 fps. So at 30 it still keeps frames fit for 60, and never reads the
+ * skipped ticks as slow frames.
+ */
+export class FramePacer {
+  private lastDraw = 0;
+  private lastTick = 0;
+  private drewLast = false;
+
+  constructor(public fps: Fps) {}
+
+  /**
+   * A tick of the frame clock at `now` (ms); `woke`: the first after a sleep, which draws at once. Returns whether
+   * to draw, the seconds to step if so, and the interval for the governor (or null).
+   */
+  tick(now: number, woke: boolean): { draw: boolean; dt: number; sample: number | null } {
+    const sample = this.drewLast && !woke ? now - this.lastTick : null;
+    this.lastTick = now;
+    const since = now - this.lastDraw;
+    const draw = woke || since >= 1000 / this.fps - SLACK_MS;
+    this.drewLast = draw;
+    if (!draw) return { draw, dt: 0, sample };
+    this.lastDraw = now;
+    return { draw, dt: woke ? 1 / this.fps : Math.min(0.05, since / 1000), sample };
+  }
+}
