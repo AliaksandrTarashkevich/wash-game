@@ -79,6 +79,32 @@ describe('FollowCam', () => {
     expect(cam.tooClose).toBe(false);
   });
 
+  it('dips below his chest to look up at the roof over him, held above the ground', () => {
+    const ground = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 4));
+    ground.position.set(0, 0.08, 0);
+    ground.updateMatrixWorld(true);
+    const hits = new MeshHit([{ mesh: ground, key: null }]);
+    const cam = new FollowCam({ yaw: 0, pitch: -0.4, dist: 0.6 });
+    expect(cam.pitch).toBeCloseTo(-0.4, 9);
+    const feet = new THREE.Vector3(0, 0.13, 0);
+    settle(cam, feet, hits);
+    // Lower than his chest, so it looks up past him...
+    expect(cam.position.y).toBeLessThan(feet.y + CAM.lift - 0.03);
+    // ...but the ground holds it up.
+    expect(cam.position.y).toBeGreaterThan(0.13);
+  });
+
+  it('never dips below the floor past the garden, where no mesh holds it up', () => {
+    // At the edge of the garden, looking up at the house: behind him is only the base's rim, not in the hit test.
+    const cam = new FollowCam({ yaw: 0, pitch: -0.2, dist: 0.9, floor: 0.13 });
+    const feet = new THREE.Vector3(0, 0.13, 0);
+    settle(cam, feet, empty);
+    // A little above it, not skimming it: a lens on the ground sees a blur of grass or rim.
+    expect(cam.position.y).toBeGreaterThanOrEqual(0.13 + CAM.floorClear);
+    expect(cam.position.y).toBeLessThan(feet.y + CAM.lift - 0.03);
+    expect(cam.arm).toBeLessThan(0.5);
+  });
+
   it('keeps its pitch and distance within limits', () => {
     const cam = new FollowCam({ yaw: 0, pitch: 3, dist: 9 });
     expect(cam.pitch).toBeLessThanOrEqual(CAM.pitchMax);

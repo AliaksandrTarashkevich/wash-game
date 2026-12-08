@@ -72,6 +72,7 @@ async function build(kit: LevelKit): Promise<Diorama> {
     cleaner: c.cleaner,
     start: COTTAGE.start,
     yaw: COTTAGE.startYaw,
+    ground: COTTAGE.tableY,
   });
   const lantern = lanternLight(c.parts.get('lantern')?.mesh);
   root.add(lantern.group);

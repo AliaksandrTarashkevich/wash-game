@@ -134,7 +134,7 @@ let faceYaw = COTTAGE.startYaw;
 
 const walker = new Walker({ hits: c.hits, solid: c.solid, edge: COTTAGE.edge }, COTTAGE.start);
 walker.heading = COTTAGE.startYaw;
-const cam = new FollowCam({ yaw: COTTAGE.startYaw, pitch: deg(20), dist: 0.42 });
+const cam = new FollowCam({ yaw: COTTAGE.startYaw, pitch: deg(20), dist: 0.42, floor: COTTAGE.tableY });
 const controls = new WalkControls(renderer.domElement);
 const gait = new Gait();
 

@@ -12,7 +12,7 @@ import { WalkControls } from './walkControls';
 const deg = THREE.MathUtils.degToRad;
 
 /** The lens and the first view for a world a hand tall, and how much smaller the splash is drawn there. */
-export const WALK_VIEW = { fov: 40, near: 0.005, pitch: deg(20), dist: 0.42, splash: 0.3 };
+export const WALK_VIEW = { fov: 50, near: 0.005, pitch: deg(20), dist: 0.42, splash: 0.3 };
 /** How fast he turns to face his water, or the way he walks, per second. */
 const FACE = 12;
 /** Where the lance sits on him: his right hand (he faces +z, so his right is -x), at the height of his hands. */
@@ -39,6 +39,8 @@ export interface WalkSetup {
   start: THREE.Vector3;
   /** The way he and the camera face at the start: 0 looks toward +z. */
   yaw: number;
+  /** The garden's ground height: the camera never dips below it, even past the garden's edge. */
+  ground?: number;
 }
 
 /**
@@ -73,7 +75,7 @@ export class CottageWalk {
     this.walker = new Walker({ hits: s.hits, solid: s.solid, edge: s.edge }, s.start);
     this.walker.heading = s.yaw;
     this.face = s.yaw;
-    this.cam = new FollowCam({ yaw: s.yaw, pitch: WALK_VIEW.pitch, dist: WALK_VIEW.dist });
+    this.cam = new FollowCam({ yaw: s.yaw, pitch: WALK_VIEW.pitch, dist: WALK_VIEW.dist, floor: s.ground });
     this.figure.rotation.order = 'YXZ';
     this.figure.add(s.cleaner);
     this.lance.group.position.copy(HAND);

@@ -8,11 +8,15 @@ export const CAM = {
   /** It looks at this point above his feet: his chest, on a 10 cm figure. */
   lift: 0.08,
   distMin: 0.15,
-  distMax: 1.2,
-  pitchMin: deg(4),
+  /** Far enough back to see the whole roof over the house from the garden. */
+  distMax: 1.6,
+  /** Below his chest it looks up, at the eaves and the ridge over him; the ground holds it up. */
+  pitchMin: deg(-30),
   pitchMax: deg(70),
   /** Stays this far in front of a surface it pulled in against. */
   pad: 0.012,
+  /** Stays this far above the floor it is given: a lens skimming the ground sees a blur of grass or the base's rim. */
+  floorClear: 0.025,
   /** Shortest arm. Never through a wall comes first, so this is tiny. */
   armMin: 0.01,
   /** Below this arm the camera is inside his silhouette: the level fades him out. */
@@ -39,9 +43,28 @@ export function walkDir(yaw: number, fwd: number, side: number): [number, number
   return [x, z];
 }
 
+/** Unit vector from the camera's look point back to the camera, for a yaw (0 looks toward +z) and a pitch. */
+export function camBack(yaw: number, pitch: number, out = new THREE.Vector3()): THREE.Vector3 {
+  const c = Math.cos(pitch);
+  return out.set(-Math.sin(yaw) * c, Math.sin(pitch), -Math.cos(yaw) * c);
+}
+
 /**
- * A third-person camera on an arm behind and above the cleaner. The arm pulls in at once when something comes between
- * him and the camera, so it never looks through a wall, and eases back out when the way is clear.
+ * How long the arm can be along `ray` (from the look point back toward the camera) when it wants `dist`: up to what is
+ * solid, and never down to `floor`, the garden's ground height, which goes on past the garden's edge where no mesh is.
+ */
+export function armRoom(hits: MeshHit, solid: SourceFilter, ray: THREE.Ray, dist: number, floor = -Infinity): number {
+  const hit = hits.raycast(ray, dist + CAM.pad, solid);
+  let d = hit ? hit.distance : Infinity;
+  if (ray.direction.y < 0) d = Math.min(d, Math.max(0, (floor + CAM.floorClear - ray.origin.y) / ray.direction.y));
+  // Right against a wall, halfway to it beats the minimum arm: never through the wall comes first.
+  return d <= dist + CAM.pad ? Math.max(Math.min(CAM.armMin, d / 2), d - CAM.pad) : dist;
+}
+
+/**
+ * A third-person camera on an arm behind the cleaner, above him or below his chest looking up. The arm pulls in at once
+ * when something comes between him and the camera, so it never looks through a wall, and eases back out when the way
+ * is clear.
  */
 export class FollowCam {
   /** Where the camera looks, 0 toward +z, a quarter turn toward +x. */
@@ -55,15 +78,18 @@ export class FollowCam {
   private distValue = 0;
   private started = false;
   private readonly ray = new THREE.Ray();
+  /** The garden's ground height: the camera never dips below it, even past the garden's edge. */
+  private readonly floor: number;
 
-  constructor(init: { yaw: number; pitch: number; dist: number }) {
+  constructor(init: { yaw: number; pitch: number; dist: number; floor?: number }) {
     this.yaw = init.yaw;
     this.pitch = init.pitch;
     this.dist = init.dist;
     this.arm = this.dist;
+    this.floor = init.floor ?? -Infinity;
   }
 
-  /** How far it looks down on him. */
+  /** How far it looks down on him (below 0: up past him). */
   get pitch(): number {
     return this.pitchValue;
   }
@@ -85,8 +111,7 @@ export class FollowCam {
 
   /** Unit vector from the target back to the camera. */
   back(out = new THREE.Vector3()): THREE.Vector3 {
-    const c = Math.cos(this.pitch);
-    return out.set(-Math.sin(this.yaw) * c, Math.sin(this.pitch), -Math.cos(this.yaw) * c);
+    return camBack(this.yaw, this.pitch, out);
   }
 
   update(dt: number, feet: THREE.Vector3, hits: MeshHit, solid: SourceFilter): void {
@@ -103,9 +128,7 @@ export class FollowCam {
     }
     this.ray.origin.copy(this.target);
     this.back(this.ray.direction);
-    const hit = hits.raycast(this.ray, this.dist + CAM.pad, solid);
-    // Right against a wall, halfway to it beats the minimum arm: never through the wall comes first.
-    const room = hit ? Math.max(Math.min(CAM.armMin, hit.distance / 2), hit.distance - CAM.pad) : this.dist;
+    const room = armRoom(hits, solid, this.ray, this.dist, this.floor);
     if (room < this.arm) this.arm = room;
     else this.arm += (room - this.arm) * (1 - Math.exp(-CAM.easeOut * Math.max(dt, 0)));
     this.position.copy(this.target).addScaledVector(this.ray.direction, this.arm);
