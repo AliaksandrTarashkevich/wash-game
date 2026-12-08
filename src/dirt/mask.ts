@@ -1,17 +1,24 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { WALL, wallHeight } from '../wall';
-import { FLAKE_GLSL, NOISE_GLSL } from './glsl';
-import { averageR } from '../progress';
+import { TABLE } from '../props';
+import { ATLAS } from './atlas';
+import { NOISE_GLSL } from './glsl';
 import { SPRAY } from './stamp';
+import type { SurfaceAtlas } from './surfaces';
 
-/** The wall's front face in meters. The mask covers exactly this rectangle. */
+/** The wall's front face in meters: the front patch of the wall frame spans it. */
 export const FACE = { W: WALL.W, H: wallHeight() };
 
-/** One frame of spraying: the segment the spot swept, in face meters from the lower-left corner. */
+/** One frame of spraying: the segment the spot swept, on the table, and the way the water flew. */
 export interface SprayStamp {
-  a: THREE.Vector2;
-  b: THREE.Vector2;
+  /** Ends of the swept segment, in turntable space. */
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  /** Direction the water travels, turntable space, unit length. */
+  dir: THREE.Vector3;
+  /** The frame the spot is on. */
+  frame: number;
   dose: number;
   wet: boolean;
 }
@@ -24,16 +31,31 @@ void main() {
 }
 `;
 
-// Starting dirt: everywhere, heavier along the bottom (splash-back) and under the top (runoff).
-const INIT_FRAG = /* glsl */ `
-uniform vec2 uFace;
-varying vec2 vUv;
+/** Atlas texel of the fragment, its surface, and its patch. Needs uPos, uNormal, uBlocks. */
+const TEXEL_GLSL = /* glsl */ `
+uniform sampler2D uPos;
+uniform sampler2D uNormal;
+uniform sampler2D uBlocks;
+int w_blockPatch(ivec2 t) {
+  return int(texelFetch(uBlocks, t / ${ATLAS.block}, 0).r + 0.5);
+}
+`;
+
+// Starting dirt: everywhere, heavier along the foot of every object (splash-back from the table).
+const INIT_FRAG = (glsl: string) => /* glsl */ `
+uniform float uTableH;
+${glsl}
+${TEXEL_GLSL}
 ${NOISE_GLSL}
 void main() {
-  vec2 p = vUv * uFace;
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  vec4 nrm = texelFetch(uNormal, t, 0);
+  if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); return; }
+  vec3 P = texelFetch(uPos, t, 0).xyz;
+  int pi = w_blockPatch(t);
+  vec2 p = w_texelCoords(pi, vec2(t)) * uPS[pi].xy + w_seed(pi);
   float g = 0.86 + 0.08 * w_fbm(p * 9.0);
-  g += 0.06 * (1.0 - smoothstep(0.04, 0.12, p.y));
-  g += 0.04 * smoothstep(uFace.y - 0.06, uFace.y - 0.01, p.y);
+  g += 0.06 * (1.0 - smoothstep(0.04, 0.12, P.y - uTableH));
   gl_FragColor = vec4(0.0, clamp(g, 0.82, 1.0), 0.0, 0.0);
 }
 `;
@@ -52,7 +74,8 @@ export const RUNOFF = { soak: 4, max: 2, drain: 2, rinse: 2 };
 /** Seconds the spray pass keeps running after the last spray: the runoff drains, then the wall dries. */
 export const SETTLE = WET.dryTime + RUNOFF.max / RUNOFF.drain + 1;
 
-const OFF = new THREE.Vector2(-10, -10);
+const OFF = new THREE.Vector3(100, 100, 100);
+const DOWN = new THREE.Vector3(0, -1, 0);
 
 /** The spray pass's inputs for one frame. Shared with the CPU twin of the pass that the tests run. */
 export function sprayInputs(dt: number, stamp: SprayStamp | null) {
@@ -60,10 +83,12 @@ export function sprayInputs(dt: number, stamp: SprayStamp | null) {
   return {
     a: stamp ? stamp.a : OFF,
     b: stamp ? stamp.b : OFF,
+    dir: stamp ? stamp.dir : DOWN,
     dose: stamp ? stamp.dose : 0,
     wetOn: stamp?.wet ? 1 : 0,
     dry: dt / WET.dryTime,
-    dripUv: drip / FACE.H,
+    /** Meters the running water travels this frame. */
+    drip,
     dripKeep: Math.exp(-DRIP.fade * drip),
     water: (stamp ? stamp.dose : 0) * RUNOFF.soak,
     drain: RUNOFF.drain * dt,
@@ -72,49 +97,70 @@ export function sprayInputs(dt: number, stamp: SprayStamp | null) {
   };
 }
 
-// One frame: dirt comes off along the swept segment, strongest in the middle of the spot;
-// the spray soaks a wider spot, water runs down in a few thin rivulets, and everything slowly dries.
-const SPRAY_FRAG = /* glsl */ `
+/** How squarely the water meets a surface, from the cosine between the surface normal and the incoming water. */
+export const facing = (cos: number) => smoothstep(0, 0.35, cos);
+/** Water soaks only surfaces that face the spray at all. */
+export const soaking = (cos: number) => smoothstep(-0.05, 0.15, cos);
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+// One frame: dirt comes off along the swept segment, strongest in the middle of the spot and on surfaces that face
+// the water; the spray soaks a wider spot, water runs down the side faces in a few thin rivulets, everything dries.
+const SPRAY_FRAG = (glsl: string) => /* glsl */ `
 uniform sampler2D uPrev;
-uniform vec2 uFace;
-uniform vec2 uA;
-uniform vec2 uB;
+uniform vec3 uA;
+uniform vec3 uB;
+uniform vec3 uDir;
 uniform float uRadius;
 uniform float uDose;
 uniform float uWetRadius;
 uniform float uWetOn;
 uniform float uDry;
-uniform float uDripUv;
+uniform float uDrip;
 uniform float uDripKeep;
 uniform float uWater;
 uniform float uDrain;
 uniform float uRinse;
 uniform float uWetMax;
-varying vec2 vUv;
+${glsl}
+${TEXEL_GLSL}
 ${NOISE_GLSL}
-float segDist(vec2 p, vec2 a, vec2 b) {
-  vec2 ab = b - a;
+float segDist(vec3 p, vec3 a, vec3 b) {
+  vec3 ab = b - a;
   float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
   return length(p - a - ab * t);
 }
 void main() {
-  vec4 m = texture2D(uPrev, vUv);
-  vec2 p = vUv * uFace;
-  float d = segDist(p, uA, uB);
-  float k = 1.0 - smoothstep(0.2, 1.0, d / uRadius);
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  vec4 nrm = texelFetch(uNormal, t, 0);
+  if (nrm.w == 0.0) { gl_FragColor = vec4(0.0); return; }
+  vec4 m = texelFetch(uPrev, t, 0);
+  vec3 P = texelFetch(uPos, t, 0).xyz;
+  int pi = w_blockPatch(t);
+  vec4 S = uPS[pi];
+  float cosIn = dot(nrm.xyz, -uDir);
+  float d = segDist(P, uA, uB);
+  float k = (1.0 - smoothstep(0.2, 1.0, d / uRadius)) * smoothstep(0.0, 0.35, cosIn);
   m.rgb = max(m.rgb - uDose * k, 0.0);
-  float above = texture2D(uPrev, vUv + vec2(0.0, uDripUv)).a;
+  // Water arriving from the texel above (side faces only), along a few lanes.
+  vec2 up = (vec2(t) + 0.5 + vec2(0.0, uDrip / S.z)) / W_ATLAS;
+  up.y = min(up.y, uPR[pi].w - 0.5 / W_ATLAS.y);
+  float above = texture2D(uPrev, up).a * S.w;
+  vec2 p = w_texelCoords(pi, vec2(t)) * S.xy + w_seed(pi);
   float lane = smoothstep(0.62, 0.82, w_noise(vec2(p.x * 160.0, 0.5)));
   float carried = above * uDripKeep * lane;
   // Only running water (wetness above 1) rinses grime off: clean drip trails grow under thoroughly washed spots,
   // never under a quick wave.
   m.rgb = max(m.rgb - max(carried - 1.0, 0.0) * uRinse, 0.0);
-  // Runoff drains away where it was poured; water arriving from above keeps running. Below 1 the wall dries as before.
+  // Runoff drains away where it was poured; water arriving from above keeps running. Below 1 the surface dries.
   float own = m.a > 1.0 ? max(m.a - uDrain, 1.0) : m.a;
   float wet = max(own, carried);
   if (wet <= 1.0) wet = max(wet - uDry, 0.0);
-  // The spray wets its spot at once; where the wall is already soaked, the water it pours becomes runoff.
-  float film = uWetOn * (1.0 - smoothstep(0.5, 1.0, d / uWetRadius));
+  // The spray wets its spot at once; where the surface is already soaked, the water it pours becomes runoff.
+  float film = uWetOn * (1.0 - smoothstep(0.5, 1.0, d / uWetRadius)) * smoothstep(-0.05, 0.15, cosIn);
   wet = max(wet, film);
   if (wet >= 1.0) wet = min(wet + film * uWater, uWetMax);
   m.a = wet;
@@ -123,38 +169,42 @@ void main() {
 `;
 
 /**
- * The progress readout: each texel of a small target averages how much dirt shows in its block of the mask.
+ * The progress readout: one texel per 16×16 block of the atlas, each block inside one patch.
+ * R: texels that show dirt, G: texels that count, B: grime summed over them.
  * The target is 32-bit float: Firefox can't read half floats back and returns zeros.
  */
-const STATS = { w: 64, h: 32 };
+export const STATS = { w: ATLAS.W / ATLAS.block, h: ATLAS.H / ATLAS.block };
 
-// Counts dirt exactly as the wall shader draws it (same flake threshold, hard edge), so "looks clean" means "counts as clean".
+// Counts dirt exactly as the surface shader draws it (same flake threshold, hard edge), so "looks clean" means
+// "counts as clean". The flake threshold of each texel was stored with its surface.
 const MEASURE_FRAG = /* glsl */ `
 uniform sampler2D uMask;
-uniform vec2 uFace;
-uniform ivec2 uBlock;
-${NOISE_GLSL}
-${FLAKE_GLSL}
+uniform sampler2D uPos;
+uniform sampler2D uNormal;
 void main() {
-  ivec2 size = textureSize(uMask, 0);
-  ivec2 origin = ivec2(gl_FragCoord.xy) * uBlock;
-  float sum = 0.0;
-  for (int y = 0; y < uBlock.y; y++) {
-    for (int x = 0; x < uBlock.x; x++) {
+  ivec2 origin = ivec2(gl_FragCoord.xy) * ${ATLAS.block};
+  float dirty = 0.0;
+  float used = 0.0;
+  float grime = 0.0;
+  for (int y = 0; y < ${ATLAS.block}; y++) {
+    for (int x = 0; x < ${ATLAS.block}; x++) {
       ivec2 tc = origin + ivec2(x, y);
-      vec2 p = (vec2(tc) + 0.5) / vec2(size) * uFace;
-      sum += dirtVisibility(texelFetch(uMask, tc, 0).g, p, 0.0);
+      if (texelFetch(uNormal, tc, 0).w < 0.75) continue;
+      float g = texelFetch(uMask, tc, 0).g;
+      used += 1.0;
+      grime += g;
+      dirty += step(0.5, g + (texelFetch(uPos, tc, 0).w - 0.5) * 0.55);
     }
   }
-  gl_FragColor = vec4(sum / float(uBlock.x * uBlock.y), 0.0, 0.0, 1.0);
+  gl_FragColor = vec4(dirty, used, grime, 0.0);
 }
 `;
 
 /**
- * The dirt on the wall's front face, living on the GPU.
- * RGBA16F: R mud, G grime, B moss, A wetness (m1 uses G and, later, A).
+ * The dirt on everything washable, living on the GPU in the dirt atlas.
+ * RGBA16F: R mud, G grime, B moss, A wetness (m2 step 2 uses G and A).
  * Two render targets take turns: each update reads one and writes the other.
- * One texture holds the whole state, so saving a half-washed wall later is a single readback.
+ * One texture holds the whole state, so saving a half-washed level is a single readback.
  */
 export class DirtMask {
   readonly uniform: { value: THREE.Texture };
@@ -169,12 +219,13 @@ export class DirtMask {
   private readonly stats: THREE.WebGLRenderTarget;
   private readonly statsBuf = new Float32Array(STATS.w * STATS.h * 4);
   private readonly measureMat: THREE.ShaderMaterial;
-  private measuring: Promise<number> | null = null;
+  private measuring: Promise<Float32Array> | null = null;
 
-  constructor(renderer: THREE.WebGLRenderer, size = { w: 1024, h: 672 }) {
+  /** `uniform` is the object the surface materials read the mask from; its value swaps every update. */
+  constructor(renderer: THREE.WebGLRenderer, surfaces: SurfaceAtlas, uniform: { value: THREE.Texture | null } = { value: null }) {
     this.renderer = renderer;
     const make = () =>
-      new THREE.WebGLRenderTarget(size.w, size.h, {
+      new THREE.WebGLRenderTarget(ATLAS.W, ATLAS.H, {
         type: THREE.HalfFloatType,
         format: THREE.RGBAFormat,
         depthBuffer: false,
@@ -186,28 +237,37 @@ export class DirtMask {
         generateMipmaps: false,
       });
     this.targets = [make(), make()];
-    this.uniform = { value: this.targets[0].texture };
+    uniform.value = this.targets[0].texture;
+    this.uniform = uniform as { value: THREE.Texture };
+    const glsl = surfaces.glsl();
+    const surfaceUniforms = () => ({
+      ...surfaces.uniforms,
+      uPos: { value: surfaces.position },
+      uNormal: { value: surfaces.normal },
+      uBlocks: { value: surfaces.blocks },
+    });
     this.initMat = new THREE.ShaderMaterial({
       vertexShader: VERT,
-      fragmentShader: INIT_FRAG,
-      uniforms: { uFace: { value: new THREE.Vector2(FACE.W, FACE.H) } },
+      fragmentShader: INIT_FRAG(glsl),
+      uniforms: { ...surfaceUniforms(), uTableH: { value: TABLE.H } },
       depthTest: false,
       depthWrite: false,
     });
     this.sprayMat = new THREE.ShaderMaterial({
       vertexShader: VERT,
-      fragmentShader: SPRAY_FRAG,
+      fragmentShader: SPRAY_FRAG(glsl),
       uniforms: {
+        ...surfaceUniforms(),
         uPrev: { value: null },
-        uFace: { value: new THREE.Vector2(FACE.W, FACE.H) },
-        uA: { value: new THREE.Vector2() },
-        uB: { value: new THREE.Vector2() },
+        uA: { value: new THREE.Vector3() },
+        uB: { value: new THREE.Vector3() },
+        uDir: { value: new THREE.Vector3(0, -1, 0) },
         uRadius: { value: SPRAY.radius },
         uDose: { value: 0 },
         uWetRadius: { value: WET.radius },
         uWetOn: { value: 0 },
         uDry: { value: 0 },
-        uDripUv: { value: 0 },
+        uDrip: { value: 0 },
         uDripKeep: { value: 1 },
         uWater: { value: 0 },
         uDrain: { value: 0 },
@@ -229,38 +289,35 @@ export class DirtMask {
     this.measureMat = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: MEASURE_FRAG,
-      uniforms: {
-        uMask: { value: null },
-        uFace: { value: new THREE.Vector2(FACE.W, FACE.H) },
-        uBlock: { value: new THREE.Vector2(size.w / STATS.w, size.h / STATS.h) },
-      },
+      uniforms: { uMask: { value: null }, uPos: { value: surfaces.position }, uNormal: { value: surfaces.normal } },
       depthTest: false,
       depthWrite: false,
     });
   }
 
   /**
-   * How much dirt still shows, 0–1, averaged over the whole face. Asynchronous: the GPU is never stalled,
-   * and while a reading is on its way, asking again returns that same reading.
+   * Dirt per atlas block, read back from the GPU: STATS.w × STATS.h texels of [dirty, counted, grime, 0], row by
+   * row from the atlas's bottom. Asynchronous: the GPU is never stalled, and while a reading is on its way, asking
+   * again returns that same reading. The buffer is reused by the next reading.
    */
-  measure(): Promise<number> {
+  measure(): Promise<Float32Array> {
     if (this.measuring) return this.measuring;
     this.measureMat.uniforms.uMask.value = this.targets[this.current].texture;
     this.draw(this.measureMat, this.stats);
     this.measuring = this.renderer
       .readRenderTargetPixelsAsync(this.stats, 0, 0, STATS.w, STATS.h, this.statsBuf)
-      .then((buf) => averageR(buf as Float32Array))
+      .then((buf) => buf as Float32Array)
       .finally(() => {
         this.measuring = null;
       });
     return this.measuring;
   }
 
-  /** Covers the whole face with fresh dirt. Also compiles the spray pass, so the first stroke doesn't stall. */
+  /** Covers everything with fresh dirt. Also compiles the spray pass, so the first stroke doesn't stall. */
   reset(): void {
     this.draw(this.initMat, this.targets[this.current]);
     this.wetLeft = 0;
-    this.update(0, { a: new THREE.Vector2(), b: new THREE.Vector2(), dose: 0, wet: false });
+    this.update(0, { a: OFF.clone(), b: OFF.clone(), dir: DOWN.clone(), frame: 0, dose: 0, wet: false });
   }
 
   /** One frame: spraying (if there is a stamp), running water and drying. */
@@ -275,10 +332,11 @@ export class DirtMask {
     u.uPrev.value = src.texture;
     u.uA.value.copy(s.a);
     u.uB.value.copy(s.b);
+    u.uDir.value.copy(s.dir);
     u.uDose.value = s.dose;
     u.uWetOn.value = s.wetOn;
     u.uDry.value = s.dry;
-    u.uDripUv.value = s.dripUv;
+    u.uDrip.value = s.drip;
     u.uDripKeep.value = s.dripKeep;
     u.uWater.value = s.water;
     u.uDrain.value = s.drain;
@@ -289,11 +347,11 @@ export class DirtMask {
     this.uniform.value = dst.texture;
   }
 
-  /** The mask texel [mud, grime, moss, wet] at a point of the face, read back synchronously. Dev checks only: it stalls the GPU. */
-  sample(x: number, y: number): number[] {
+  /** The mask texel [mud, grime, moss, wet] at an atlas uv, read back synchronously. Dev checks only: it stalls the GPU. */
+  sample(uv: THREE.Vector2): number[] {
     const t = this.targets[this.current];
-    const px = Math.min(t.width - 1, Math.max(0, Math.floor((x / FACE.W) * t.width)));
-    const py = Math.min(t.height - 1, Math.max(0, Math.floor((y / FACE.H) * t.height)));
+    const px = Math.min(t.width - 1, Math.max(0, Math.floor(uv.x * t.width)));
+    const py = Math.min(t.height - 1, Math.max(0, Math.floor(uv.y * t.height)));
     const buf = new Uint16Array(4);
     this.renderer.readRenderTargetPixels(t, px, py, 1, 1, buf);
     return Array.from(buf, (h) => THREE.DataUtils.fromHalfFloat(h));

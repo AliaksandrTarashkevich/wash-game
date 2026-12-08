@@ -19,6 +19,10 @@ import { buildWall, WALL, wallHeight } from './wall';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, TABLE } from './props';
 import { DirtMask, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
+import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
+import { patchDirtMaterial, type DirtLook } from './dirt/material';
+import { atlasUv } from './dirt/atlas';
+import { FRAME, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
 import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
@@ -26,7 +30,7 @@ import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
 import { muteWhenAway, WaterSound } from './audio';
 import { Hud } from './hud';
-import { CleanMeter } from './progress';
+import { CleanMeter, dirtShare } from './progress';
 import { ResolutionGovernor } from './perf';
 
 // Level 1: the grimy garden wall on its turntable, with a mural under the grime.
@@ -108,21 +112,37 @@ const turntable = buildTurntable([
   { x: 0.6, z: frontZ + 0.16, r: 0.07 },
 ]);
 scene.add(turntable);
-// The dirt on the wall's front face lives on the GPU and starts fully grimy.
-const mask = new DirtMask(renderer);
-mask.reset();
+// Everything on the table washes: the wall, its pillars, the bench and the lamp. Their dirt lives on the GPU in one
+// atlas, and starts fully grimy.
 const time = { value: 0 };
-const wall = buildWall({ mural: loadTexture('mural.webp'), moss: mossMaskTexture(), mask: mask.uniform, time });
-wall.position.set(0, TABLE.H, wallZ);
-wall.add(buildMoss(), buildIvy());
-turntable.add(wall);
 const bench = buildBench();
 bench.position.set(-0.33, TABLE.H, frontZ + 0.13);
 bench.rotation.y = 0.04;
-turntable.add(bench);
 const lamp = buildLamp();
 lamp.position.set(-0.6, TABLE.H, frontZ + 0.07);
-turntable.add(lamp);
+const frames = levelFrames(bench, lamp);
+const atlas = new SurfaceAtlas(frames);
+const maskUniform: { value: THREE.Texture | null } = { value: null };
+const dirt: DirtLook = { mask: maskUniform, atlas, time };
+const wall = buildWall({ mural: loadTexture('mural.webp'), moss: mossMaskTexture(), dirt });
+wall.position.set(0, TABLE.H, wallZ);
+const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
+for (const [root, frame] of [[bench, FRAME.bench], [lamp, FRAME.lamp]] as const) {
+  for (const m of washable(root)) patchDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { frame });
+}
+const wallMeshes = washable(wall);
+wall.add(buildMoss(), buildIvy());
+turntable.add(wall, bench, lamp);
+const occluders = frameOccluders(wallZ);
+const sources: FrameSource[] = frames.map((frame) => ({
+  frame,
+  root: frame.id === FRAME.bench ? bench : frame.id === FRAME.lamp ? lamp : wall,
+  meshes: frame.id === FRAME.bench ? washable(bench) : frame.id === FRAME.lamp ? washable(lamp) : wallMeshes,
+  occluders: occluders[frame.id],
+}));
+atlas.render(renderer, sources);
+const mask = new DirtMask(renderer, atlas, maskUniform);
+mask.reset();
 turntable.add(
   buildGrass([
     [-0.63, frontZ + 0.03], [-0.55, frontZ + 0.1], [-0.18, frontZ + 0.02], [0.05, frontZ + 0.03], [0.7, frontZ + 0.04],
@@ -133,7 +153,7 @@ turntable.add(
   ]),
 );
 // What the stream can hit, as boxes in turntable space (measured while the table is unturned).
-const proxies = [...wallProxies(wallZ), ...propProxies([bench, lamp])];
+const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench), ...propProxies([lamp], FRAME.lamp)];
 
 // Post: ambient occlusion, tilt-shift depth of field, bloom, filmic tone, vignette, anti-aliasing.
 const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
@@ -256,8 +276,9 @@ const nozzle = new THREE.Vector3();
 const target = new THREE.Vector3();
 const hitNormal = new THREE.Vector3();
 const incoming = new THREE.Vector3();
+const flight = new THREE.Vector3();
 
-/** Moves the stream and the splashes, and returns this frame's stamp on the wall (or null). */
+/** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
   const on = (input.active || scripted) && hasPointer;
   splash.setPointScale(mistScale);
@@ -280,12 +301,16 @@ function spray(dt: number): SprayStamp | null {
   sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target) });
   const landing = stream.connected && !open;
   splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming) } : null);
-  if (landing && hit.kind === 'wall') return tracker.next(hit.face, dt);
+  if (landing && hit.kind === 'wash') {
+    // The way the water flies, in turntable space: from the nozzle to where it lands.
+    flight.copy(nozzle).applyMatrix4(toTable).negate().add(hit.point).normalize();
+    return tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, dt);
+  }
   tracker.reset();
   return null;
 }
 
-// How clean the wall is: measured on the GPU a few times a second, against the dirt it started with.
+// How clean everything is: measured on the GPU a few times a second, against the dirt it started with.
 // A failed readback is skipped; the next one tries again.
 const meter = new CleanMeter();
 let percent = 0;
@@ -293,8 +318,8 @@ let measureClock = 0;
 function readPercent(): void {
   mask
     .measure()
-    .then((d) => {
-      const p = meter.read(d);
+    .then((stats) => {
+      const p = meter.read(dirtShare(stats));
       if (p === null) return;
       percent = p;
       hud.setPercent(percent);
@@ -325,7 +350,7 @@ function tick(dt: number, draw = true): void {
 // Keep ~60 fps: if frames run slow, render fewer pixels (the HTML layer stays sharp). Fixed-size shots don't adapt.
 const governor = new ResolutionGovernor(renderer.getPixelRatio());
 let last = performance.now();
-let frames = 0;
+let framesDrawn = 0;
 function frame(now: number): void {
   const interval = now - last;
   const dt = Math.min(0.05, interval / 1000);
@@ -338,7 +363,7 @@ function frame(now: number): void {
     }
   }
   tick(dt);
-  if (++frames === 45) (window as unknown as { __ready: boolean }).__ready = true;
+  if (++framesDrawn === 45) (window as unknown as { __ready: boolean }).__ready = true;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -369,14 +394,29 @@ if (import.meta.env.DEV) {
     return res.text();
   };
 
-  // Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner) and spray.
+  // Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner), or at any
+  // point on the table, and spray.
+  const frontUv = (x: number, y: number) => atlasUv(frames, atlas.patches, FRAME.wall, new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2), new THREE.Vector3(0, 0, 1));
+  const aimAtWorld = (p: THREE.Vector3): void => {
+    p.project(camera);
+    pointer.set(p.x, p.y);
+    hasPointer = true;
+  };
   Object.assign(window, {
     __game: {
       aimAtFace(x: number, y: number): void {
-        const p = new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld).project(camera);
-        pointer.set(p.x, p.y);
-        hasPointer = true;
+        aimAtWorld(new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld));
       },
+      /** Aims at a point in turntable space. */
+      aimAt(x: number, y: number, z: number): void {
+        turntable.updateMatrixWorld();
+        aimAtWorld(new THREE.Vector3(x, y, z).applyMatrix4(turntable.matrixWorld));
+      },
+      /** The dirt mask at a point of a frame, in its root's space, on the face its normal points to. */
+      maskAt(frame: number, p: [number, number, number], n: [number, number, number]): number[] {
+        return mask.sample(atlasUv(frames, atlas.patches, frame, new THREE.Vector3(...p), new THREE.Vector3(...n)));
+      },
+      frames,
       setSpray(on: boolean): void {
         scripted = on;
       },
@@ -384,8 +424,8 @@ if (import.meta.env.DEV) {
       step(n = 1, dt = 1 / 60): void {
         for (let i = 0; i < n; i++) tick(dt, i === n - 1);
       },
-      grimeAt: (x: number, y: number) => mask.sample(x, y)[1],
-      wetAt: (x: number, y: number) => mask.sample(x, y)[3],
+      grimeAt: (x: number, y: number) => mask.sample(frontUv(x, y))[1],
+      wetAt: (x: number, y: number) => mask.sample(frontUv(x, y))[3],
       /** Renders n frames back to back and waits for the GPU: milliseconds per frame, free of rAF throttling. */
       bench(n = 30): number {
         const gl = renderer.getContext();
@@ -400,6 +440,10 @@ if (import.meta.env.DEV) {
       get view(): { dist: number; elev: number; spin: number } {
         return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
       },
+      /** Turns, tilts or zooms the view at once. */
+      setView(v: { dist?: number; elev?: number; spin?: number }): void {
+        Object.assign(controls, v);
+      },
       get audio(): { context: string; target: number } {
         return sound.state;
       },
@@ -413,7 +457,18 @@ if (import.meta.env.DEV) {
       get percent(): number {
         return percent;
       },
-      measure: () => mask.measure(),
+      measure: () => mask.measure().then(dirtShare),
+      /** Per patch of the atlas: its frame and face, the texels that count, and how many of them show dirt. */
+      async patchStats(): Promise<{ frame: string; axis: number; counted: number; dirty: number }[]> {
+        const stats = await mask.measure();
+        const out = atlas.patches.map((p) => ({ frame: frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
+        atlas.blockPatch.forEach((pi, b) => {
+          if (pi < 0) return;
+          out[pi].dirty += stats[b * 4];
+          out[pi].counted += stats[b * 4 + 1];
+        });
+        return out;
+      },
       get spraying(): boolean {
         return input.active || scripted;
       },

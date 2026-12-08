@@ -39,6 +39,24 @@ export function buildTurntable(wetSpots: Array<{ x: number; z: number; r: number
   return g;
 }
 
+/**
+ * Moves every child mesh's own transform into its geometry, so each mesh sits at identity and its object space is
+ * the group's space: what the dirt atlas needs to find a surface's place from its vertices.
+ */
+export function bakeTransforms(group: THREE.Group): void {
+  for (const child of group.children) {
+    const m = child as THREE.Mesh;
+    if (!m.isMesh) continue;
+    m.updateMatrix();
+    m.geometry = m.geometry.clone().applyMatrix4(m.matrix);
+    m.position.set(0, 0, 0);
+    m.rotation.set(0, 0, 0);
+    m.scale.set(1, 1, 1);
+    m.updateMatrix();
+    m.userData.washable = true;
+  }
+}
+
 /** A small slatted garden bench. */
 export function buildBench(): THREE.Group {
   const g = new THREE.Group();
@@ -61,6 +79,7 @@ export function buildBench(): THREE.Group {
     add(new RoundedBoxGeometry(0.016, 0.13, 0.014, 2, 0.003), mat(0.84), sx * (L / 2 - 0.022), 0.168, -0.062, -0.12);
     add(new RoundedBoxGeometry(0.014, 0.014, 0.1, 2, 0.003), mat(0.84), sx * (L / 2 - 0.022), 0.058, 0);
   }
+  bakeTransforms(g);
   return g;
 }
 
@@ -97,6 +116,7 @@ export function buildLamp(): THREE.Group {
   const roof = add(new THREE.ConeGeometry(0.05, 0.042, 4, 1), 0.568);
   roof.rotation.y = Math.PI / 4;
   add(new THREE.SphereGeometry(0.009, 12, 8), 0.594);
+  bakeTransforms(g);
   return g;
 }
 

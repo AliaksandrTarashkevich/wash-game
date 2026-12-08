@@ -1,9 +1,11 @@
-import { FACE, SETTLE, sprayInputs, type SprayStamp } from './mask';
+import { FACE, SETTLE, facing, soaking, sprayInputs, type SprayStamp } from './mask';
+import { SPRAY } from './stamp';
 
 /*
  * CPU twin of the dirt mask's GPU passes, for tests: shaders can't run under Vitest.
  * Same math as INIT_FRAG, SPRAY_FRAG and the MEASURE_FRAG threshold in mask.ts and glsl.ts,
- * on a strip of the face that runs its full height, with half-float storage like the RGBA16F targets.
+ * on a strip of the wall's front face that runs its full height, with half-float storage like the RGBA16F targets.
+ * The face is the plane z = 0 of its own space, x and y in face meters, facing +z: stamps must use that space.
  * Keep it in step with the shaders.
  */
 
@@ -87,17 +89,24 @@ function flakeField(px: number, py: number): number {
   return Math.min(1, Math.max(0, hash(bx * 1.37 + 11, by * 1.37 + 11) * 0.6 + fbm(px * 90, py * 90) * 0.4));
 }
 
-function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const abx = bx - ax;
-  const aby = by - ay;
-  const t = Math.min(1, Math.max(0, ((px - ax) * abx + (py - ay) * aby) / Math.max(abx * abx + aby * aby, 1e-10)));
-  return Math.hypot(px - ax - abx * t, py - ay - aby * t);
+/** Distance from a point of the face plane (z = 0) to a 3D segment. */
+function segDist(px: number, py: number, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const abz = b.z - a.z;
+  const t = Math.min(1, Math.max(0, ((px - a.x) * abx + (py - a.y) * aby + -a.z * abz) / Math.max(abx * abx + aby * aby + abz * abz, 1e-10)));
+  return Math.hypot(px - a.x - abx * t, py - a.y - aby * t, -a.z - abz * t);
 }
 
-/** The dirt on a vertical strip of the wall's face, x0..x1 meters, full height, `texel` meters per texel. */
+/**
+ * The dirt on a vertical strip of the wall's face, x0..x1 meters, full height, `texel` meters per texel.
+ * `seed` is the front patch's noise offset (patchSeed of its index), so the twin draws the same flakes and lanes.
+ */
 export class CpuMask {
   readonly cols: number;
   readonly rows: number;
+  private readonly sx: number;
+  private readonly sy: number;
   private readonly x0: number;
   private readonly tx: number;
   private readonly ty: number;
@@ -110,8 +119,10 @@ export class CpuMask {
   private flakes: Float32Array | null = null;
   private wetLeft = 0;
 
-  constructor(strip: { x0: number; x1: number; texel: number }) {
+  constructor(strip: { x0: number; x1: number; texel: number; seed?: { x: number; y: number } }) {
     this.x0 = strip.x0;
+    this.sx = strip.seed?.x ?? 0;
+    this.sy = strip.seed?.y ?? 0;
     this.cols = Math.round((strip.x1 - strip.x0) / strip.texel);
     this.rows = Math.round(FACE.H / strip.texel);
     this.tx = (strip.x1 - strip.x0) / this.cols;
@@ -125,15 +136,14 @@ export class CpuMask {
     this.lane = new Float32Array(this.cols);
     for (let i = 0; i < this.cols; i++) {
       this.xs[i] = this.x(i);
-      this.lane[i] = smoothstep(0.62, 0.82, noise(this.xs[i] * 160, 0.5));
+      this.lane[i] = smoothstep(0.62, 0.82, noise((this.xs[i] + this.sx) * 160, 0.5));
     }
-    // INIT_FRAG: dirty everywhere, heavier along the bottom and under the top.
+    // INIT_FRAG: dirty everywhere, heavier along the foot.
     for (let j = 0; j < this.rows; j++) {
       const y = this.y(j);
       for (let i = 0; i < this.cols; i++) {
-        let g = 0.86 + 0.08 * fbm(this.x(i) * 9, y * 9);
+        let g = 0.86 + 0.08 * fbm((this.x(i) + this.sx) * 9, (y + this.sy) * 9);
         g += 0.06 * (1 - smoothstep(0.04, 0.12, y));
-        g += 0.04 * smoothstep(FACE.H - 0.06, FACE.H - 0.01, y);
         this.grime[j * this.cols + i] = Math.min(1, Math.max(0.82, g));
       }
     }
@@ -153,9 +163,12 @@ export class CpuMask {
     if (!stamp && this.wetLeft <= 0) return;
     this.wetLeft -= dt;
     const s = sprayInputs(dt, stamp);
-    const radius = 0.045;
+    const radius = SPRAY.radius;
     const wetRadius = 0.075;
-    const drip = s.dripUv * this.rows;
+    const cosIn = -s.dir.z;
+    const face = facing(cosIn);
+    const soak = soaking(cosIn);
+    const drip = s.drip / this.ty;
     const d0 = Math.floor(drip);
     const df = drip - d0;
     const { cols, rows, grime, wet } = this;
@@ -167,15 +180,15 @@ export class CpuMask {
       for (let i = 0; i < cols; i++) {
         const k = j * cols + i;
         let g = grime[k];
-        const d = near ? segDist(this.xs[i], y, s.a.x, s.a.y, s.b.x, s.b.y) : 1e9;
-        g = Math.max(g - s.dose * (1 - smoothstep(0.2, 1, d / radius)), 0);
+        const d = near ? segDist(this.xs[i], y, s.a, s.b) : 1e9;
+        g = Math.max(g - s.dose * (1 - smoothstep(0.2, 1, d / radius)) * face, 0);
         const above = wet[r0 + i] * (1 - df) + wet[r1 + i] * df;
         const carried = above * s.dripKeep * this.lane[i];
         g = Math.max(g - Math.max(carried - 1, 0) * s.rinse, 0);
         const own = wet[k] > 1 ? Math.max(wet[k] - s.drain, 1) : wet[k];
         let w = Math.max(own, carried);
         if (w <= 1) w = Math.max(w - s.dry, 0);
-        const film = s.wetOn * (1 - smoothstep(0.5, 1, d / wetRadius));
+        const film = s.wetOn * (1 - smoothstep(0.5, 1, d / wetRadius)) * soak;
         w = Math.max(w, film);
         if (w >= 1) w = Math.min(w + film * s.water, s.wetMax);
         this.nextGrime[k] = g;
@@ -191,7 +204,7 @@ export class CpuMask {
     if (!this.flakes) {
       this.flakes = new Float32Array(this.cols * this.rows);
       for (let jj = 0; jj < this.rows; jj++) {
-        for (let ii = 0; ii < this.cols; ii++) this.flakes[jj * this.cols + ii] = flakeField(this.x(ii), this.y(jj));
+        for (let ii = 0; ii < this.cols; ii++) this.flakes[jj * this.cols + ii] = flakeField(this.x(ii) + this.sx, this.y(jj) + this.sy);
       }
     }
     const k = j * this.cols + i;

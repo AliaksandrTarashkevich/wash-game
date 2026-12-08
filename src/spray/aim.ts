@@ -1,51 +1,55 @@
 import * as THREE from 'three';
-import { WALL, pillarHeight, wallHeight } from '../wall';
+import { CAP, HEADER, WALL, WALL_FRAMES, pillarHeight, wallHeight } from '../wall';
 import { TABLE } from '../props';
 
-export type HitKind = 'wall' | 'solid' | 'none';
+export type HitKind = 'wash' | 'solid' | 'none';
 
-/** Where the stream lands, in turntable space. `face` is set only on the washable front face, in meters from its lower-left corner. */
+/** Where the stream lands, in turntable space. `frame` is the washable object it lands on, if any. */
 export interface Hit {
   kind: HitKind;
   point: THREE.Vector3;
   normal: THREE.Vector3;
-  face: THREE.Vector2 | null;
+  frame: number | null;
 }
 
-/** A box the stream can hit. For a 'wall' box only its front (+z) face is washable; its other faces are solid. */
+/** A box the stream can hit: part of a washable frame (every face of it washes), or solid (frame null). */
 export interface Proxy {
   box: THREE.Box3;
-  kind: 'wall' | 'solid';
+  frame: number | null;
 }
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-/** The wall, its header bricks, pillars and caps as boxes in turntable space (the wall stands at y = TABLE.H, z = wallZ). */
+/** The wall, its header bricks, pillars and caps as boxes in turntable space (the wall stands at y = TABLE.H, z = wallZ). All wash. */
 export function wallProxies(wallZ: number): Proxy[] {
   const { W, T, pillar } = WALL;
   const H = wallHeight();
   const PH = pillarHeight();
   const y0 = TABLE.H;
   const list: Proxy[] = [
-    { kind: 'wall', box: new THREE.Box3(v(-W / 2, y0, wallZ - T / 2), v(W / 2, y0 + H, wallZ + T / 2)) },
-    { kind: 'solid', box: new THREE.Box3(v(-W / 2, y0 + H, wallZ - T / 2 - 0.007), v(W / 2, y0 + H + 0.052, wallZ + T / 2 + 0.007)) },
+    { frame: WALL_FRAMES.wall, box: new THREE.Box3(v(-W / 2, y0, wallZ - T / 2), v(W / 2, y0 + H, wallZ + T / 2)) },
+    { frame: WALL_FRAMES.wall, box: new THREE.Box3(v(-W / 2, y0 + H, wallZ - T / 2 - HEADER.overhang), v(W / 2, y0 + H + HEADER.y + HEADER.h / 2, wallZ + T / 2 + HEADER.overhang)) },
   ];
   for (const side of [-1, 1]) {
     const cx = side * (W / 2 + pillar / 2);
-    list.push({ kind: 'solid', box: new THREE.Box3(v(cx - pillar / 2, y0, wallZ - pillar / 2), v(cx + pillar / 2, y0 + PH, wallZ + pillar / 2)) });
-    const c = (pillar + 0.036) / 2;
-    list.push({ kind: 'solid', box: new THREE.Box3(v(cx - c, y0 + PH, wallZ - c), v(cx + c, y0 + PH + 0.046, wallZ + c)) });
+    const frame = side < 0 ? WALL_FRAMES.pillarL : WALL_FRAMES.pillarR;
+    list.push({ frame, box: new THREE.Box3(v(cx - pillar / 2, y0, wallZ - pillar / 2), v(cx + pillar / 2, y0 + PH, wallZ + pillar / 2)) });
+    const c = pillar / 2 + CAP.overhang;
+    list.push({ frame, box: new THREE.Box3(v(cx - c, y0 + PH, wallZ - c), v(cx + c, y0 + PH + CAP.h, wallZ + c)) });
   }
   return list;
 }
 
-/** One solid box per mesh of the given props, read from their current world matrices (build them with the table unturned). */
-export function propProxies(objects: THREE.Object3D[]): Proxy[] {
+/**
+ * One box per mesh of the given props, read from their current world matrices (build them with the table unturned).
+ * They wash as `frame`, or are solid when frame is null.
+ */
+export function propProxies(objects: THREE.Object3D[], frame: number | null = null): Proxy[] {
   const list: Proxy[] = [];
   for (const o of objects) {
     o.updateMatrixWorld(true);
     o.traverse((m) => {
-      if ((m as THREE.Mesh).isMesh) list.push({ kind: 'solid', box: new THREE.Box3().setFromObject(m) });
+      if ((m as THREE.Mesh).isMesh) list.push({ frame, box: new THREE.Box3().setFromObject(m) });
     });
   }
   return list;
@@ -74,24 +78,21 @@ const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
  */
 export function aim(ray: THREE.Ray, proxies: Proxy[], tableR: number): Hit {
   let best = Infinity;
-  let hit: Hit = { kind: 'none', point: new THREE.Vector3(), normal: new THREE.Vector3(), face: null };
+  let hit: Hit = { kind: 'none', point: new THREE.Vector3(), normal: new THREE.Vector3(), frame: null };
   const p = new THREE.Vector3();
-  const consider = (d: number, point: THREE.Vector3, normal: THREE.Vector3, kind: HitKind, face: THREE.Vector2 | null) => {
+  const consider = (d: number, point: THREE.Vector3, normal: THREE.Vector3, frame: number | null) => {
     if (d >= best) return;
     best = d;
-    hit = { kind, point: point.clone(), normal: normal.clone(), face };
+    hit = { kind: frame === null ? 'solid' : 'wash', point: point.clone(), normal: normal.clone(), frame };
   };
 
   for (const px of proxies) {
     if (!ray.intersectBox(px.box, p)) continue;
-    const n = boxNormal(px.box, p);
-    const washable = px.kind === 'wall' && n.z > 0.5;
-    const face = washable ? new THREE.Vector2(p.x + WALL.W / 2, p.y - TABLE.H) : null;
-    consider(p.distanceTo(ray.origin), p, n, washable ? 'wall' : 'solid', face);
+    consider(p.distanceTo(ray.origin), p, boxNormal(px.box, p), px.frame);
   }
 
   if (ray.intersectPlane(tablePlane, p) && p.x * p.x + p.z * p.z <= tableR * tableR) {
-    consider(p.distanceTo(ray.origin), p, v(0, 1, 0), 'solid', null);
+    consider(p.distanceTo(ray.origin), p, v(0, 1, 0), null);
   }
 
   // The table's round side: |o.xz + t·d.xz| = R for 0 <= y <= TABLE.H.
@@ -106,13 +107,13 @@ export function aim(ray: THREE.Ray, proxies: Proxy[], tableR: number): Hit {
       const t = (-b - Math.sqrt(disc)) / (2 * a);
       if (t > 0) {
         ray.at(t, p);
-        if (p.y >= 0 && p.y <= TABLE.H) consider(t, p, v(p.x, 0, p.z).normalize(), 'solid', null);
+        if (p.y >= 0 && p.y <= TABLE.H) consider(t, p, v(p.x, 0, p.z).normalize(), null);
       }
     }
   }
 
   if (ray.intersectPlane(groundPlane, p) && p.x * p.x + p.z * p.z <= GROUND_R * GROUND_R) {
-    consider(p.distanceTo(ray.origin), p, v(0, 1, 0), 'solid', null);
+    consider(p.distanceTo(ray.origin), p, v(0, 1, 0), null);
   }
   return hit;
 }

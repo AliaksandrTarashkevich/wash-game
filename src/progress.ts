@@ -1,10 +1,15 @@
-/** Mean of the red channel of RGBA float texels (as read back from the GPU). */
-export function averageR(buf: Float32Array): number {
-  const n = buf.length / 4;
-  if (n === 0) return 0;
-  let sum = 0;
-  for (let i = 0; i < n; i++) sum += buf[i * 4];
-  return sum / n;
+/**
+ * The share of counted texels that show dirt, from the per-block readout of the dirt mask ([dirty, counted, …] per
+ * block). NaN when nothing counts: a failed readback returns zeros.
+ */
+export function dirtShare(stats: Float32Array): number {
+  let dirty = 0;
+  let counted = 0;
+  for (let i = 0; i < stats.length; i += 4) {
+    dirty += stats[i];
+    counted += stats[i + 1];
+  }
+  return counted > 0 ? dirty / counted : NaN;
 }
 
 /** How clean, 0–100: the share of the starting dirt that is gone. */

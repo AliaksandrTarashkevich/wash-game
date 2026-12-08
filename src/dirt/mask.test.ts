@@ -3,10 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { CpuMask } from './cpuMask';
 import { FACE, SETTLE } from './mask';
 import { StrokeTracker } from './stamp';
+import { layoutAtlas, patchSeed } from './atlas';
+import { FRAME, wallFrames } from '../level1/frames';
 
 const dt = 1 / 30;
+const front = layoutAtlas(wallFrames()).find((p) => p.frame === FRAME.wall && p.axis === 4)!;
 /** A strip of the face, its full height, at 2.5 mm per texel. */
-const STRIP = { x0: 0.35, x1: 0.95, texel: 0.0025 };
+const STRIP = { x0: 0.35, x1: 0.95, texel: 0.0025, seed: patchSeed(front.index) };
+/** Square into the face. */
+const INTO = new THREE.Vector3(0, 0, -1);
 
 type Path = [number, number][];
 
@@ -14,7 +19,7 @@ type Path = [number, number][];
 function wash(path: Path, rest: number): CpuMask {
   const mask = new CpuMask(STRIP);
   const tracker = new StrokeTracker();
-  for (const [x, y] of path) mask.update(dt, tracker.next(new THREE.Vector2(x, y), dt));
+  for (const [x, y] of path) mask.update(dt, tracker.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir: INTO }, dt));
   for (let t = 0; t < rest; t += dt) mask.update(dt, tracker.next(null, dt));
   return mask;
 }
@@ -71,5 +76,19 @@ describe('dirt mask (CPU twin of the GPU passes)', () => {
   it('is dry again by the time the pass stops', () => {
     const mask = wash(stroke(0.5, 0.45, 0.85), SETTLE + 1);
     expect(mask.maxWet()).toBe(0);
+  });
+
+  it('water that only grazes a surface barely cleans it', () => {
+    const square = new CpuMask(STRIP);
+    const grazing = new CpuMask(STRIP);
+    const t1 = new StrokeTracker();
+    const t2 = new StrokeTracker();
+    const skim = new THREE.Vector3(1, 0, -0.08).normalize();
+    for (const [x, y] of stroke(0.5, 0.45, 0.85)) {
+      square.update(dt, t1.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir: INTO }, dt));
+      grazing.update(dt, t2.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir: skim }, dt));
+    }
+    expect(square.cleanCount()).toBeGreaterThan(0);
+    expect(grazing.cleanCount()).toBeLessThan(square.cleanCount() * 0.25);
   });
 });

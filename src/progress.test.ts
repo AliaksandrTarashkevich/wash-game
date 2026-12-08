@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { averageR, CleanMeter, cleanPercent, shownPercent } from './progress';
+import { CleanMeter, cleanPercent, dirtShare, shownPercent } from './progress';
 
-describe('averageR', () => {
-  it('averages the red channel of RGBA float texels', () => {
-    const texels = new Float32Array([1, 0.7, 0, 1, 0, 0.7, 0, 1, 0.5, 0.7, 0, 1, 0.5, 0.7, 0, 1]);
-    expect(averageR(texels)).toBeCloseTo(0.5, 6);
+describe('dirtShare', () => {
+  it('weighs each block by the texels that count in it', () => {
+    // Two blocks: 10 of 40 counted texels dirty, and 30 of 60.
+    const stats = new Float32Array([10, 40, 9, 0, 30, 60, 50, 0]);
+    expect(dirtShare(stats)).toBeCloseTo(40 / 100, 6);
   });
 
-  it('is 0 for an empty buffer', () => {
-    expect(averageR(new Float32Array(0))).toBe(0);
+  it('ignores blocks where nothing counts', () => {
+    expect(dirtShare(new Float32Array([0, 0, 0, 0, 5, 10, 0, 0]))).toBeCloseTo(0.5, 6);
+  });
+
+  it('is NaN for a failed readback of zeros, so the meter skips it', () => {
+    expect(dirtShare(new Float32Array(8))).toBeNaN();
   });
 });
 
