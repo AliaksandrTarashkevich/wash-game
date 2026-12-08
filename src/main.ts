@@ -19,9 +19,12 @@ import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas } from './dirt/surfaces';
 import { finaleOff, GLOW_LOOK, type DirtLook } from './dirt/material';
-import { ATLAS, atlasUv } from './dirt/atlas';
+import { ATLAS } from './dirt/atlas';
+import { MeshAtlas } from './dirt/meshAtlas';
+import type { MeshDirtLook } from './dirt/meshMaterial';
 import { levelFor } from './levels';
 import type { DevKit } from './levels/level';
+import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { waterLanding, type Landing } from './spray/landing';
@@ -31,7 +34,7 @@ import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
 import { dirtShare } from './progress';
-import { PartTracker, blockArea, blockParts, type PartEvent } from './parts';
+import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
 import { Breath, GlowSwitch } from './glow';
 import { Finale, WashHistory } from './finale';
@@ -76,27 +79,33 @@ const dirtLayers = {
   grime: loadTexture('grime.webp', { tile: true }),
   moss: loadTexture('moss.webp', { tile: true }),
 };
-const looks: DirtLook[] = [];
+// The dirt atlas, made once by the level: boxes around its objects (kit.dirt, the wall) or its models' own unwraps
+// (kit.meshDirt, the pig).
+const made: { box?: DirtLook; mesh?: MeshDirtLook & { atlas: MeshAtlas }; spec?: MeshDirtSpec } = {};
+const shared = () => ({ mask: maskUniform, time, layers: dirtLayers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff() });
+const madeOnce = () => {
+  if (made.box || made.mesh) throw new Error(`${level.id}: the dirt atlas is made once`);
+};
 const diorama = await level.build({
   dirt(frames) {
-    if (looks.length > 0) throw new Error(`${level.id}: kit.dirt() is called once`);
-    looks.push({
-      mask: maskUniform,
-      atlas: new SurfaceAtlas(frames),
-      time,
-      layers: dirtLayers,
-      glow: { value: 0 },
-      breath: { value: 0 },
-      replay: { value: null },
-      finale: finaleOff(),
-    });
-    return looks[0];
+    madeOnce();
+    made.box = { ...shared(), atlas: new SurfaceAtlas(frames) };
+    return made.box;
   },
+  meshDirt(spec) {
+    madeOnce();
+    made.spec = spec;
+    made.mesh = { ...shared(), atlas: new MeshAtlas(spec.parts, { width: ATLAS.W, height: ATLAS.H, space: spec.space }) };
+    return made.mesh;
+  },
+  audio: () => sound.context,
 });
-const dirt = looks[0];
-if (!dirt) throw new Error(`${level.id}: build() never called kit.dirt()`);
-const atlas = dirt.atlas;
-const frames = atlas.frames;
+const noDirt = (): never => {
+  throw new Error(`${level.id}: build() never called kit.dirt() or kit.meshDirt()`);
+};
+const dirt = made.box ?? made.mesh ?? noDirt();
+/** The box frames, for the dev helpers that name them; a mesh level has none. */
+const frames = made.box?.atlas.frames ?? [];
 const PARTS = diorama.parts;
 // The base is thicker than a turntable, so everything on it is lifted by LIFT to stand it on the desk.
 const LIFT = -diorama.footing.bottom;
@@ -149,17 +158,23 @@ scene.add(turntable);
 // Near the end the leftover dirt glows, so the last bits are easy to find; it breathes in play (glow.ts).
 let glow = new GlowSwitch();
 const breath = new Breath();
-atlas.render(renderer, diorama.sources);
-const mask = new DirtMask(renderer, atlas, maskUniform, dirt.replay);
+const need = <T>(x: T | undefined, what: string): T => {
+  if (x === undefined) throw new Error(`${level.id}: a box level needs ${what}`);
+  return x;
+};
+const ready = made.mesh
+  ? readyMeshDirt(renderer, made.mesh.atlas, made.spec!)
+  : readyBoxDirt(renderer, made.box!.atlas, need(diorama.sources, 'sources'), need(diorama.partAt, 'partAt'));
+const mask = new DirtMask(renderer, ready.surfaces, maskUniform, dirt.replay, { start: ready.start });
 mask.reset();
 // The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
-const blockPart = blockParts(frames, atlas.patches, diorama.partAt);
+const blockPart = ready.blockPart;
 mask.setParts(blockPart);
-let parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+let parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
 const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
 /** The atlas block of each sparkle spot (for the scripted checks). */
 const spotBlocks: number[][] = PARTS.map(() => []);
-atlas
+ready.surfaces
   .blockMeans(renderer)
   .then(({ points, normals }) => {
     blockPart.forEach((part, b) => {
@@ -177,6 +192,8 @@ const sparkles = new Sparkles(iconSheet, new THREE.Vector4(...iconUv(ICON.sparkl
 turntable.add(sparkles.points);
 // What the stream can hit, as boxes in turntable space.
 const proxies = diorama.proxies;
+// And the level's own shapes, for what boxes can't describe.
+const shapes = diorama.hit ? (ray: THREE.Ray) => diorama.hit!(ray) : undefined;
 
 // Post: ambient occlusion, tilt-shift on the table's near edge, bloom, filmic tone, vignette, anti-aliasing.
 // When frames run slow, the quality governor below turns the costly ones down before it touches the resolution.
@@ -322,7 +339,7 @@ function aimNow(): Landing {
   nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
   const ray = raycaster.ray.clone().applyMatrix4(toTable);
-  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing);
+  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes);
 }
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
@@ -380,7 +397,7 @@ function peekDirt(stamp: SprayStamp, at: THREE.Vector3, normal: THREE.Vector3): 
   ahead.copy(stamp.b).sub(stamp.a).clampLength(0, 0.03).add(at);
   let uv: THREE.Vector2;
   try {
-    uv = atlasUv(frames, atlas.patches, stamp.frame, ahead, normal);
+    uv = ready.uvAt(stamp.frame, ahead, normal);
   } catch {
     return;
   }
@@ -461,8 +478,8 @@ function beginFinale(): void {
 // Close the tab and come back: the dirt, the points and the parts done are saved 2 s after the spray stops and when
 // the page is hidden, and put back before the first frame. A save from another atlas layout is dropped.
 const SAVE_KEY = level.saveKey;
-const layout = layoutKey(atlas.patches.map((p) => [p.frame, p.axis, p.rect]), ATLAS.W, ATLAS.H);
-const store = new SaveStore(idbStore(), ATLAS.W * ATLAS.H * 4);
+const layout = ready.layout;
+const store = new SaveStore(idbStore(), ready.surfaces.width * ready.surfaces.height * 4);
 const saver = new SaveScheduler(async () => {
   if (finale.active) return;
   const { data, washTime } = await mask.exportState();
@@ -520,7 +537,7 @@ hud.onCompare = (x) => {
 /** "Wash again": fresh dirt, a fresh score, the level's reaction undone (the lamp off). */
 hud.onAgain = () => {
   mask.reset();
-  parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+  parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
   score = new Score();
   glow = new GlowSwitch();
   history = new WashHistory();
@@ -739,7 +756,7 @@ if (import.meta.env.DEV) {
       },
       /** The dirt mask at a point of a frame, in its root's space, on the face its normal points to. */
       maskAt(frame: number, p: [number, number, number], n: [number, number, number]): number[] {
-        return mask.sample(atlasUv(frames, atlas.patches, frame, new THREE.Vector3(...p), new THREE.Vector3(...n)));
+        return mask.sample(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n)));
       },
       frames,
       setSpray(on: boolean): void {
@@ -871,8 +888,10 @@ if (import.meta.env.DEV) {
       /** Per patch of the atlas: its frame and face, the texels that count, and how many of them show dirt. */
       async patchStats(): Promise<{ frame: string; axis: number; counted: number; dirty: number }[]> {
         const stats = await mask.measure();
-        const out = atlas.patches.map((p) => ({ frame: frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
-        atlas.blockPatch.forEach((pi, b) => {
+        const box = made.box?.atlas;
+        if (!box) return [];
+        const out = box.patches.map((p) => ({ frame: frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
+        box.blockPatch.forEach((pi, b) => {
           if (pi < 0) return;
           out[pi].dirty += stats[b * 4];
           out[pi].counted += stats[b * 4 + 1];
@@ -893,7 +912,7 @@ if (import.meta.env.DEV) {
     },
   });
   const game = (window as unknown as { __game: object }).__game;
-  const devKit: DevKit = { mask, uv: (frame, p, n) => atlasUv(frames, atlas.patches, frame, p, n), aimAtWorld };
+  const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
   Object.assign(game, diorama.dev?.(devKit));
   // A helper may change the picture: every call wakes the frame loop, as the player's input does.
   for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
