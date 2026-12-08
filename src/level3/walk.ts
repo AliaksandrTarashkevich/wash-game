@@ -1,0 +1,194 @@
+import * as THREE from 'three';
+import type { Landing } from '../spray/landing';
+import type { MeshHit, SourceFilter } from '../spray/meshHit';
+import type { Nozzle } from '../spray/nozzles';
+import { FollowCam, walkDir } from './followCam';
+import { Gait } from './gait';
+import { buildLance, WALK_NOZZLES } from './lance';
+import { lobTo, type Lob } from './lob';
+import { Walker } from './walker';
+import { WalkControls } from './walkControls';
+
+const deg = THREE.MathUtils.degToRad;
+
+/** The lens and the first view for a world a hand tall, and how much smaller the splash is drawn there. */
+export const WALK_VIEW = { fov: 40, near: 0.005, pitch: deg(20), dist: 0.42, splash: 0.3 };
+/** How fast he turns to face his water, or the way he walks, per second. */
+const FACE = 12;
+/** Where the lance sits on him: his right hand (he faces +z, so his right is -x), at the height of his hands. */
+const HAND = new THREE.Vector3(-0.024, 0.047, 0.012);
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** Where the water lands from the lance, in the diorama's space, and the point its arc bends through. */
+export interface WalkLanding extends Landing {
+  /** The arc's middle control point in the diorama's space; null when the water flies off into the air. */
+  bend: THREE.Vector3 | null;
+}
+
+export interface WalkSetup {
+  /** The diorama: the walk works in its space and stands the cleaner in it. */
+  root: THREE.Object3D;
+  /** What the water lands on and what he walks on, in the root's space. */
+  hits: MeshHit;
+  /** What blocks and carries him and stops the camera. */
+  solid: SourceFilter;
+  /** How far from the table's axis he may walk. */
+  edge: number;
+  /** The cleaner figure, feet at its origin, facing +z. */
+  cleaner: THREE.Object3D;
+  start: THREE.Vector3;
+  /** The way he and the camera face at the start: 0 looks toward +z. */
+  yaw: number;
+  /** The part a washable surface belongs to, by its key: what a stamp washes. */
+  partIndex(key: string): number | null;
+}
+
+/**
+ * Walking a diorama as the tiny cleaner: his legs, the camera that follows him, his lance and the water's arc from it.
+ * Everything is in the diorama's own space, so the engine may lift and turn the table under it.
+ */
+export class CottageWalk {
+  readonly figure = new THREE.Group();
+  readonly walker: Walker;
+  readonly cam: FollowCam;
+  readonly gait = new Gait();
+  readonly lance = buildLance();
+  /** The point the tilt-shift keeps sharp, in world space: him. */
+  readonly focus = new THREE.Vector3();
+  readonly nozzles: Record<Nozzle['id'], Nozzle> = WALK_NOZZLES;
+  readonly splash = WALK_VIEW.splash;
+  /** Scripted walking for checks: the stick held at [fwd, side] instead of the keys. */
+  stick: [number, number] | null = null;
+  private controls: WalkControls | null = null;
+  private hits: MeshHit;
+  private face: number;
+  private lob: Lob | null = null;
+  private sprayed = false;
+  private changed = true;
+  private readonly lastCam = new THREE.Vector3();
+  private readonly lastFigure = new THREE.Vector3();
+  private lastFace = 0;
+  private readonly v = new THREE.Vector3();
+
+  constructor(private readonly s: WalkSetup) {
+    this.hits = s.hits;
+    this.walker = new Walker({ hits: s.hits, solid: s.solid, edge: s.edge }, s.start);
+    this.walker.heading = s.yaw;
+    this.face = s.yaw;
+    this.cam = new FollowCam({ yaw: s.yaw, pitch: WALK_VIEW.pitch, dist: WALK_VIEW.dist });
+    this.figure.rotation.order = 'YXZ';
+    this.figure.add(s.cleaner);
+    this.lance.group.position.copy(HAND);
+    this.figure.add(this.lance.group);
+    s.root.add(this.figure);
+  }
+
+  /** The way he faces now: toward his water while he sprays, else the way he walks. */
+  get facing(): number {
+    return this.face;
+  }
+
+  /** Takes over the camera's lens and listens to the keys and the trackpad on the canvas. */
+  setup(camera: THREE.PerspectiveCamera, el: HTMLElement): void {
+    camera.fov = WALK_VIEW.fov;
+    camera.near = WALK_VIEW.near;
+    camera.updateProjectionMatrix();
+    this.controls = new WalkControls(el);
+  }
+
+  /** Moves him by the keys (or the scripted stick) and puts the camera behind him. Call once a frame, before land(). */
+  update(dt: number, camera: THREE.PerspectiveCamera): void {
+    const c = this.controls;
+    if (c) {
+      const look = c.take(dt);
+      this.cam.yaw += look.yaw;
+      this.cam.pitch += look.pitch;
+      this.cam.dist *= look.zoom;
+    }
+    const [fwd, side] = this.stick ?? (c ? [c.fwd, c.side] : [0, 0]);
+    const [wx, wz] = walkDir(this.cam.yaw, fwd, side);
+    this.walker.update(dt, wx, wz);
+    this.gait.update(dt, this.walker.vel.length());
+    this.cam.update(dt, this.walker.pos, this.hits, this.s.solid);
+    this.s.root.updateWorldMatrix(true, false);
+    const toWorld = this.s.root.matrixWorld;
+    camera.position.copy(this.cam.position).applyMatrix4(toWorld);
+    camera.lookAt(this.v.copy(this.cam.target).applyMatrix4(toWorld));
+    camera.updateMatrixWorld();
+    // The water's arc from the frame before: he keeps facing it while it flies.
+    this.pose(dt, this.sprayed ? this.lob : null, toWorld);
+    this.sprayed = false;
+    this.focus.copy(this.walker.pos).applyMatrix4(toWorld);
+    this.changed =
+      camera.position.distanceToSquared(this.lastCam) > 1e-12 ||
+      this.figure.position.distanceToSquared(this.lastFigure) > 1e-12 ||
+      Math.abs(this.face - this.lastFace) > 1e-6;
+    this.lastCam.copy(camera.position);
+    this.lastFigure.copy(this.figure.position);
+    this.lastFace = this.face;
+  }
+
+  /** Whether he, his camera or a held key still moves anything: the game doesn't sleep until all are still. */
+  get moving(): boolean {
+    return this.changed || Boolean(this.controls?.held) || this.stick !== null;
+  }
+
+  /** The lance's tip in world space, where the stream starts. */
+  nozzle(out: THREE.Vector3): THREE.Vector3 {
+    return this.lance.tip.getWorldPosition(out);
+  }
+
+  /**
+   * Where the water lands when he aims along `view` (in the diorama's space): from the lance toward what the view
+   * meets, lobbed over whatever is in the way.
+   */
+  land(view: THREE.Ray, reach: number): WalkLanding {
+    this.sprayed = true;
+    const nozzle = this.s.root.worldToLocal(this.nozzle(new THREE.Vector3()));
+    const aim = this.hits.raycast(view);
+    if (!aim) {
+      this.lob = null;
+      const far = view.at(2, new THREE.Vector3());
+      return this.open(far, far.clone().sub(nozzle).normalize(), reach, null);
+    }
+    const lob = lobTo(this.hits, nozzle, aim);
+    this.lob = lob;
+    const dir = lob.p2.clone().sub(lob.p1).normalize();
+    if (!lob.hit) return this.open(lob.p2.clone(), dir, reach, lob.p1.clone());
+    const normal = lob.hit.normal.clone();
+    if (normal.dot(dir) > 0) normal.negate();
+    const frame = lob.hit.key === null ? null : this.s.partIndex(lob.hit.key);
+    return {
+      kind: frame === null ? 'solid' : 'wash',
+      point: lob.p2.clone(),
+      normal,
+      frame,
+      dir,
+      contact: lob.p2.clone(),
+      splash: { point: lob.p2.clone(), reach },
+      bend: lob.p1.clone(),
+    };
+  }
+
+  private open(point: THREE.Vector3, dir: THREE.Vector3, reach: number, bend: THREE.Vector3 | null): WalkLanding {
+    return { kind: 'none', point, normal: UP.clone(), frame: null, dir, contact: point.clone(), splash: { point: point.clone(), reach }, bend };
+  }
+
+  private pose(dt: number, lob: Lob | null, toWorld: THREE.Matrix4): void {
+    const p = this.gait.pose();
+    const w = this.walker;
+    // While he sprays he faces his water, so he can walk sideways along a wall washing it.
+    let want = this.face;
+    if (lob) want = Math.atan2(lob.p1.x - w.pos.x, lob.p1.z - w.pos.z);
+    else if (w.vel.lengthSq() > 1e-4) want = w.heading;
+    this.face += Math.atan2(Math.sin(want - this.face), Math.cos(want - this.face)) * (1 - Math.exp(-FACE * dt));
+    this.figure.position.set(w.pos.x, w.pos.y + p.lift, w.pos.z);
+    this.figure.rotation.set(p.lean, this.face, p.roll);
+    this.figure.updateMatrixWorld(true);
+    // The lance points along the water's first stretch.
+    if (lob) this.lance.group.lookAt(this.v.copy(lob.p1).applyMatrix4(toWorld));
+    else this.lance.group.rotation.set(0.5, 0, 0);
+    // With the camera pressed into his back he would fill the screen from inside: hide him instead.
+    this.figure.visible = !this.cam.tooClose;
+  }
+}

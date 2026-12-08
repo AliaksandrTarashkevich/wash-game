@@ -1,0 +1,139 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { MeshHit } from '../spray/meshHit';
+import { CottageWalk } from './walk';
+
+/**
+ * A garden on a lifted, turned table, like the engine's turntable: a round floor and one washable wall 0.3 m north
+ * (-z) of where the cleaner starts.
+ */
+function garden() {
+  const table = new THREE.Group();
+  table.position.y = 0.25;
+  table.rotation.y = 0.7;
+  const root = new THREE.Group();
+  table.add(root);
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.02, 48));
+  floor.position.y = 0.11;
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.02));
+  wall.position.set(0, 0.32, -0.3);
+  root.add(floor, wall);
+  table.updateMatrixWorld(true);
+  const hits = new MeshHit([{ mesh: floor, key: null }, { mesh: wall, key: 'wall' }], root);
+  const walk = new CottageWalk({
+    root,
+    hits,
+    solid: () => true,
+    edge: 0.9,
+    cleaner: new THREE.Group(),
+    start: new THREE.Vector3(0, 0.2, 0),
+    yaw: Math.PI,
+    partIndex: (key) => (key === 'wall' ? 7 : null),
+  });
+  const camera = new THREE.PerspectiveCamera(24, 1.5, 0.05, 50);
+  const el = Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLElement;
+  walk.setup(camera, el);
+  return { table, root, walk, camera };
+}
+
+/** Lets him settle onto the floor. */
+function settle(g: ReturnType<typeof garden>, frames = 60): void {
+  for (let i = 0; i < frames; i++) g.walk.update(1 / 60, g.camera);
+}
+
+describe('CottageWalk', () => {
+  beforeAll(() => {
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { innerHeight: 800 }));
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sets a lens for a world a hand tall', () => {
+    const { camera } = garden();
+    expect(camera.near).toBeLessThanOrEqual(0.005);
+    expect(camera.fov).toBeGreaterThan(30);
+  });
+
+  it('puts the camera behind him in world space, wherever the table stands', () => {
+    const g = garden();
+    settle(g);
+    const local = g.root.worldToLocal(g.camera.position.clone());
+    expect(local.distanceTo(g.walk.cam.position)).toBeLessThan(1e-9);
+    // He faces the wall (-z), so the camera is behind him, at +z, and above.
+    expect(local.z).toBeGreaterThan(g.walk.walker.pos.z + 0.1);
+    expect(local.y).toBeGreaterThan(g.walk.walker.pos.y);
+    // The tilt-shift keeps him sharp.
+    expect(g.root.worldToLocal(g.walk.focus.clone()).distanceTo(g.walk.walker.pos)).toBeLessThan(0.1);
+  });
+
+  it('walks with a scripted stick as with the keys', () => {
+    const g = garden();
+    settle(g);
+    const z0 = g.walk.walker.pos.z;
+    g.walk.stick = [1, 0];
+    settle(g, 30);
+    expect(g.walk.walker.pos.z).toBeLessThan(z0 - 0.05);
+    expect(g.walk.moving).toBe(true);
+    g.walk.stick = null;
+    settle(g, 120);
+    expect(g.walk.moving).toBe(false);
+  });
+
+  it('lands the water on the wall from his lance, with the arc it flies along', () => {
+    const g = garden();
+    settle(g);
+    const aim = new THREE.Vector3(0.05, 0.3, -0.29);
+    const nozzle = g.root.worldToLocal(g.walk.nozzle(new THREE.Vector3()));
+    const land = g.walk.land(new THREE.Ray(nozzle.clone().setY(0.4), aim.clone().sub(nozzle.clone().setY(0.4)).normalize()), 0.01);
+    expect(land.kind).toBe('wash');
+    expect(land.frame).toBe(7);
+    expect(land.point.distanceTo(aim)).toBeLessThan(0.02);
+    // The normal faces the water, and the water flies on into the wall.
+    expect(land.normal.dot(land.dir)).toBeLessThan(0);
+    expect(land.dir.z).toBeLessThan(0);
+    expect(land.bend).not.toBeNull();
+    expect(land.splash.reach).toBe(0.01);
+  });
+
+  it('lets the water fly off when the aim meets nothing', () => {
+    const g = garden();
+    settle(g);
+    const land = g.walk.land(new THREE.Ray(new THREE.Vector3(0, 0.3, 0.2), new THREE.Vector3(0, 1, 0)), 0.01);
+    expect(land.kind).toBe('none');
+    expect(land.frame).toBeNull();
+  });
+
+  it('turns him to face his water while he sprays, and back the way he walks after', () => {
+    const g = garden();
+    settle(g);
+    const side = new THREE.Vector3(0.6, 0.3, 0);
+    // A box to the east to spray at.
+    const east = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.4, 0.6));
+    east.position.copy(side);
+    g.root.add(east);
+    g.table.updateMatrixWorld(true);
+    const hits = new MeshHit([{ mesh: east, key: 'east' }], g.root);
+    Object.assign(g.walk, { hits });
+    for (let i = 0; i < 60; i++) {
+      g.walk.land(new THREE.Ray(new THREE.Vector3(0, 0.3, 0), new THREE.Vector3(1, 0, 0)), 0.01);
+      g.walk.update(1 / 60, g.camera);
+    }
+    expect(Math.abs(g.walk.facing - Math.PI / 2)).toBeLessThan(0.1);
+    // He stops spraying and stands: he keeps facing where he sprayed.
+    settle(g, 30);
+    expect(Math.abs(g.walk.facing - Math.PI / 2)).toBeLessThan(0.1);
+    // He walks on: he turns the way he walks.
+    g.walk.stick = [1, 0];
+    settle(g, 30);
+    expect(Math.abs(Math.cos(g.walk.facing) - Math.cos(Math.PI))).toBeLessThan(0.05);
+  });
+
+  it('starts the water at the lance tip, by his hand', () => {
+    const g = garden();
+    settle(g);
+    const tip = g.root.worldToLocal(g.walk.nozzle(new THREE.Vector3()));
+    expect(tip.distanceTo(g.walk.walker.pos)).toBeLessThan(0.12);
+    expect(tip.y).toBeGreaterThan(g.walk.walker.pos.y + 0.02);
+  });
+});

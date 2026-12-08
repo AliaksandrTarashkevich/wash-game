@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Splash, type DirtLevels, type SplashEmitter } from '../water/splash';
+import { Splash, type DirtLevels, type SplashEmitter } from './splash';
 
 /**
  * The wall's splash at the cottage's scale. The whole splash is drawn shrunk k times around the world's origin, and

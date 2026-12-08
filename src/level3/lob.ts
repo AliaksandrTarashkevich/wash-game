@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { MeshHit, RayHit, SourceFilter } from '../spray/meshHit';
-import type { Stream } from '../water/stream';
 
 /**
  * The tiny cleaner stands 10 cm tall below a roof he can't see from the ground: its slopes face up and away. So his
@@ -79,12 +78,4 @@ export function lobTo(hits: MeshHit, nozzle: THREE.Vector3, aim: RayHit, accept?
     if (square > bestSquare) [best, bestSquare] = [lob, square];
   }
   return best ?? flat!;
-}
-
-/**
- * Bends the stream along a lob. Stream.update() draws a gentle arc of its own; call this right after it with the lob's
- * control point. Its incoming() then follows the lob too, so splashes and dirt see the water come down.
- */
-export function bendStream(stream: Stream, p1: THREE.Vector3): void {
-  (stream.mesh.material as THREE.ShaderMaterial).uniforms.uP1.value.copy(p1);
 }
