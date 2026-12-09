@@ -52,6 +52,8 @@ export interface LevelRig {
   start: Float32Array | null;
   /** Done before, and standing clean on the shelf: a click starts it afresh. */
   finished: boolean;
+  /** Done before and taken off the shelf to wash again: until the water touches it, it goes back clean. */
+  again: boolean;
   /** Dissolves the figurine with the shelf, and hides it while another level is at the table. */
   fade: Fader;
 }
@@ -127,6 +129,7 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
     store: new SaveStore(idbStore(), ready.surfaces.width * ready.surfaces.height * 4),
     start: null,
     finished: false,
+    again: false,
     fade: new Fader(turntable),
   };
   // Where each part can sparkle: the middle of each atlas block its surface mostly covers.
@@ -250,28 +253,4 @@ export function sharedMaterials(rigs: readonly LevelRig[]): string[] {
     }
   }
   return [...shared];
-}
-
-/**
- * Starts compiling, ahead, the shaders a flight needs: every figurine's materials dithering (they fade with the shelf),
- * and whole, for the buffer the scene is drawn into (`target`: a shader drawn to a buffer differs from one drawn to the
- * screen). Each material keeps both, so the first flight never waits on a compile. It all happens within this call,
- * so no frame ever shows a figurine dithering that should not; the GPU driver finishes the compiles in the background.
- */
-export function precompileFades(
-  renderer: THREE.WebGLRenderer,
-  scene: THREE.Scene,
-  camera: THREE.Camera,
-  rigs: readonly LevelRig[],
-  target: THREE.WebGLRenderTarget,
-): void {
-  const was = rigs.map((r) => r.fade.value);
-  const drawingTo = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  for (const r of rigs) r.fade.set(0.5);
-  renderer.compile(scene, camera);
-  for (const r of rigs) r.fade.set(1);
-  renderer.compile(scene, camera);
-  rigs.forEach((r, i) => r.fade.set(was[i]));
-  renderer.setRenderTarget(drawingTo);
 }

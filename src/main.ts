@@ -61,7 +61,8 @@ import { BestStars } from './shelf/stars';
 import { shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
 import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/menu';
 import { ShelfMenu } from './shelf/menuHud';
-import { arrangeRig, buildRig, precompileFades, restoreRig, sharedMaterials, type LevelRig } from './shelf/rig';
+import { arrangeRig, buildRig, restoreRig, sharedMaterials, showDone, type LevelRig } from './shelf/rig';
+import { warmFlights } from './shelf/warm';
 import { CameraBlend, mixViews, orbitPosition, shelfView, type OrbitView } from './shelf/view';
 import { TURNTABLE_KEYS } from './keyLine';
 import { escapeAction, SoundSwitch } from './pause';
@@ -119,8 +120,8 @@ const tableOnly = fixedSize && hub.mode === 'play';
 const rigs: LevelRig[] = await Promise.all(
   LEVELS.filter((l) => !tableOnly || l === level).map((l) => buildRig(l, { renderer, time, layers: dirtLayers, audio: () => sound.heard })),
 );
-/** When the levels were built and the first frame could start, in ms since the page began loading (dev helper). */
-const startup = { built: performance.now(), started: 0 };
+/** When the levels were built and warmed, the frames could start and the first was drawn: ms since the page began loading (dev helper). */
+const startup = { built: performance.now(), warmed: 0, started: 0, drawn: 0 };
 /** The level at the table (or the last one that was) and everything of it the game works with. */
 let rig = rigs.find((r) => r.level === level) ?? rigs[0];
 let diorama = rig.diorama;
@@ -204,6 +205,8 @@ const firstPick = new FirstPick(storage);
 const firstSpot = spots.findIndex((s) => s.kind === 'level');
 /** The plaque's stars once the diorama lands back on the shelf: its place, its best now, and before this wash. */
 let landing: { spot: number; stars: number; from: number } | null = null;
+/** A level taken down to wash again and left untouched: it turns clean again as it lands back on its plank. */
+let cleanOnLanding: LevelRig | null = null;
 const tablePose: Pose = { x: 0, y: 0, z: 0, scale: 1, yaw: 0, squash: 0 };
 /**
  * Where each turntable is: at the table, on the shelf, or flying between them, squashing a little as it lands. The
@@ -862,6 +865,7 @@ function clickShelf(i: number | null): void {
     hud.setShelf(true);
     // A level done before comes off the shelf with its dirt back on. Either way the HUD has the level's parts and
     // percent by the time it lands.
+    r.again = r.finished;
     if (r.finished) freshLevel();
     else readPercent();
     r.finished = false;
@@ -883,9 +887,14 @@ function goShelf(): void {
     hud.showCompare(null);
     hud.showCard(null);
     rig.finished = true;
+  } else if (rig.again && mask.washTime === 0) {
+    // Taken down to wash again and never touched by the water: it goes back as clean as it came, once it stands on its
+    // plank (small there; at the table the change would jump out).
+    cleanOnLanding = rig;
   } else {
     saver.hidden();
   }
+  rig.again = false;
   input.cancel();
   scripted = false;
   hud.setShelf(true);
@@ -958,6 +967,10 @@ function arrive(at: 'play' | 'shelf'): void {
     readPercent();
     return;
   }
+  if (cleanOnLanding) {
+    showDone(cleanOnLanding);
+    cleanOnLanding = null;
+  }
   if (!landing) return;
   const { spot, stars: now, from } = landing;
   shelf.setStars(spot, now, now > from);
@@ -991,7 +1004,11 @@ hud.onPhoto = () => {
 function tick(dt: number, draw = true): void {
   if (hub.mode === 'play' && !walk) controls.update(dt);
   const arrived = hub.update(dt);
-  shelf.setOpacity(shelfOpacity(hub.mode, hub.progress));
+  const shelfShows = shelfOpacity(hub.mode, hub.progress);
+  shelf.setOpacity(shelfShows);
+  // LOOKS: the world round the table cuts over here, while nothing of the shelf shows: the level's own world once the
+  // shelf has faded out behind the flight to the table, the shelf's as it starts to show on the way back. The one line:
+  // applyLook(shelfShows > 0 ? null : level);  (level: the level at the table, or flying to or from it)
   shelf.update(dt);
   placeTurntables();
   if (arrived) arrive(arrived);
@@ -1130,6 +1147,7 @@ function frame(now: number, woke: boolean): boolean {
   // The pointer may have moved while the game slept: the aim starts where it points, not where it was.
   if (woke) aimNdc.copy(pointer);
   tick(pace.dt);
+  if (framesDrawn === 0) startup.drawn = performance.now();
   if (++framesDrawn === WARMUP) (window as unknown as { __ready: boolean }).__ready = true;
   return moving.length > 0;
 }
@@ -1163,7 +1181,9 @@ void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500)
       lensFov = camera.fov;
     }
     placeTurntables();
-    if (rigs.length > 1) precompileFades(renderer, scene, camera, rigs, composer.inputBuffer);
+    // LOOKS: every level's world (applyLook) must be in the scene by now, so it warms with the rest.
+    warmFlights(renderer, scene, camera, composer.inputBuffer, rigs, shelf, shelfOpacity(hub.mode, hub.progress));
+    startup.warmed = performance.now();
   })
   .catch(() => {})
   .finally(() => {
@@ -1333,8 +1353,8 @@ if (import.meta.env.DEV) {
           scale: r.turntable.scale.x,
         }));
       },
-      /** When the levels were built and the first frame could start, in ms since the page began loading. */
-      get startup(): { built: number; started: number; levels: number } {
+      /** When the levels were built and warmed, the frames could start and the first was drawn: ms since the page began loading. */
+      get startup(): { built: number; warmed: number; started: number; drawn: number; levels: number } {
         return { ...startup, levels: rigs.length };
       },
       /** Materials two figurines share: each must fade on its own, so there should be none. */
