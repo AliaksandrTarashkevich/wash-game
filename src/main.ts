@@ -23,7 +23,7 @@ import { ATLAS } from './dirt/atlas';
 import { MeshAtlas } from './dirt/meshAtlas';
 import type { MeshDirtLook } from './dirt/meshMaterial';
 import { levelFor } from './levels';
-import type { DevKit } from './levels/level';
+import type { DevKit, Press } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
@@ -356,8 +356,14 @@ const hitNormal = new THREE.Vector3();
 const incoming = new THREE.Vector3();
 const splashAt = new THREE.Vector3();
 
+/** Where the water presses on the level this frame, for the level's own answer to it (Diorama.update). */
+let press: Press | null = null;
+/** Whether the level still moves on its own (the pig's skin springing back): the game keeps drawing until it settles. */
+let levelMoving = false;
+
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
+  press = null;
   const on = (input.active || scripted) && hasPointer && !finale.active;
   splash.setPointScale(mistScale);
   if (!on && !stream.visible) {
@@ -377,6 +383,7 @@ function spray(dt: number): SprayStamp | null {
   splashAt.copy(hit.splash.point).applyMatrix4(turntable.matrixWorld);
   splash.update(dt, landing ? { point: splashAt, normal: hitNormal, incoming: stream.incoming(incoming), reach: hit.splash.reach } : null);
   if (landing && hit.kind === 'wash') {
+    press = { point: hit.point, normal: hit.normal, dir: hit.dir, nozzle: tool };
     const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool);
     if (stamp) peekDirt(stamp, hit.contact, hit.normal);
     return stamp;
@@ -589,6 +596,7 @@ function tick(dt: number, draw = true): void {
   placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   const stamp = spray(dt);
+  levelMoving = diorama.update?.(dt, press) ?? false;
   mask.update(dt, stamp);
   saver.update(dt, stamp !== null);
   sparkles.setScale(mistScale);
@@ -616,6 +624,7 @@ function stillMoving(): string[] {
   return restless({
     warmup: framesDrawn < WARMUP,
     spray: input.active || scripted || stream.visible,
+    level: levelMoving,
     turn: controls.moving,
     splash: splash.busy,
     sparkles: sparkles.busy,

@@ -7,6 +7,7 @@ import type { MeshDirtLook } from '../dirt/meshMaterial';
 import type { FrameSource } from '../dirt/surfaces';
 import type { PartAt } from '../parts';
 import type { Footing, Hit, Proxy } from '../spray/aim';
+import type { Nozzle } from '../spray/nozzles';
 import type { MeshDirtSpec } from './dirt';
 
 /**
@@ -45,6 +46,17 @@ export interface LevelKit {
   audio(): BaseAudioContext | null;
 }
 
+/** Where the water presses on a washable surface this frame, in turntable space. */
+export interface Press {
+  /** The middle of the spot, on the surface, and the surface's normal there (facing the water). */
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  /** The way the water flies, unit length. */
+  dir: THREE.Vector3;
+  /** The nozzle it comes from: its spot and its power. */
+  nozzle: Nozzle;
+}
+
 /** A level's diorama, built. Points and boxes are in turntable space, where y = TABLE.H is the top of the base. */
 export interface Diorama {
   /** Everything on the turntable: the base and what stands on it. The engine lifts it by −footing.bottom and turns it. */
@@ -79,6 +91,12 @@ export interface Diorama {
   react?(t: number): boolean;
   /** Undoes the reaction for "Wash again". */
   reset?(): void;
+  /**
+   * Called every frame before it is drawn, with where the water presses on the level, or null where it washes nothing,
+   * so the level can answer it (the pig's skin gives). Returns whether the level still moves on its own, so the game
+   * keeps drawing until it settles.
+   */
+  update?(dt: number, press: Press | null): boolean;
   /** Dev-server helpers for scripted checks, merged into window.__game. */
   dev?(kit: DevKit): Record<string, unknown>;
 }
