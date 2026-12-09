@@ -6,6 +6,7 @@ import { buildSoilBase } from '../look/base-soil';
 import { TABLE } from '../props';
 import { MeshHit } from '../spray/meshHit';
 import { PART_ORDER, PIG_PAINT, pigStart } from './look';
+import { Jelly, jellyUniforms, patchJelly } from './jelly';
 import { OinkVoice } from './oink';
 import { Droplets, flingDrops, loadPig, PIG } from './pig';
 import { oinksAhead, REACTION, shakeRoll, shakeSink, stillMoving, tailSwing } from './reaction';
@@ -78,10 +79,14 @@ async function build(kit: LevelKit): Promise<Diorama> {
     reach: { eyes, occluders: meshes },
     hits,
   });
+  // Its skin gives under the water like jelly (jelly.ts): one set of dents, moved by each mesh's vertex shader.
+  const jelly = new Jelly();
+  const jellyU = jellyUniforms();
   parts.forEach((p, i) => {
     for (const m of p.meshes) {
       attachDirt(m, root);
       patchMeshDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { part: i, paint: PIG_PAINT });
+      patchJelly(m.material as THREE.Material, jellyU, m.matrixWorld.clone().invert().multiply(root.matrixWorld));
     }
   });
 
@@ -132,9 +137,16 @@ async function build(kit: LevelKit): Promise<Diorama> {
       if (!moving) rest();
       return moving;
     },
+    update(dt, press) {
+      const giving = jelly.update(dt, press);
+      jelly.pack(jellyU);
+      return giving;
+    },
     reset() {
       rest();
       oinked = false;
+      jelly.reset();
+      jelly.pack(jellyU);
     },
     dev({ aimAtWorld, mask, uv }) {
       return {
@@ -145,6 +157,8 @@ async function build(kit: LevelKit): Promise<Diorama> {
         },
         /** The mask [mud, grime, moss, wet] at the pig's surface nearest a point of its own frame. */
         dirtAtPig: (x: number, y: number, z: number) => mask.sample(uv(0, fromPig(x, y, z), new THREE.Vector3())),
+        /** The dents in the skin now: how deep each is (meters, in is +) and how deep the water presses it. */
+        dents: () => jelly.dents.map((d) => ({ x: d.x, target: d.target })),
       };
     },
   };
