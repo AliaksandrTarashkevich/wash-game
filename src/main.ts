@@ -528,6 +528,8 @@ setWaterLook(waterLook);
 // A two-stage wash's bubbles, the foam gun's sound and the stage badge (soap/fx.ts). The spray's look follows the
 // stage; once everything is soaped, the rinse starts the parts afresh.
 const soapFx = soap && new SoapFx({ audio: () => sound.heard, muted: () => sound.muted, scale: walk?.splash });
+// Walked as the tiny cleaner, the foam's bubbles are as much smaller as the splash is.
+if (foam && walk) foam.scale.value = walk.splash;
 if (soap && soapFx) {
   turntable.add(soapFx.bubbles.points);
   soap.hint = (text) => hud.showHint(text);
