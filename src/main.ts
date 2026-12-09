@@ -27,6 +27,7 @@ import { ATLAS } from './dirt/atlas';
 import { MeshAtlas } from './dirt/meshAtlas';
 import type { MeshDirtLook } from './dirt/meshMaterial';
 import { LEVELS, levelFor } from './levels';
+import { dirtHit, movedSpots } from './levels/moved';
 import type { DevKit, Level } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
@@ -573,8 +574,9 @@ function spray(dt: number): SprayStamp | null {
   );
   if (landing && hit.kind === 'wash') {
     press = { point: hit.point, normal: hit.normal, dir: hit.dir, nozzle: tool, turn: fan.angle };
-    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool, fan.angle);
-    if (stamp) peekDirt(stamp, hit.contact, hit.normal);
+    const at = dirtHit(diorama, hit.frame, hit);
+    const stamp = tracker.next({ point: at.point, frame: hit.frame!, dir: at.dir }, tool, fan.angle);
+    if (stamp) peekDirt(stamp, at.contact, at.normal);
     return stamp;
   }
   splash.setDirt(null);
@@ -630,9 +632,10 @@ function finishPart(e: PartEvent, i: number): void {
   mask.snap(e.part);
   hud.tickPart(e.part);
   chimes.play(e.order, delay);
-  const spots = sparkleSpots[e.part];
+  const spots = movedSpots(diorama, e.part, sparkleSpots[e.part]);
   sparkles.burst(spots, sparkleCount(spots.length), delay);
   score.partDone();
+  diorama.partDone?.(e.part, false);
 }
 function readPercent(): void {
   mask
@@ -703,7 +706,10 @@ async function restoreLevel(patience = 3000): Promise<boolean> {
   mask.importState(saved.mask, saved.washTime);
   score.restore(saved.score);
   history = WashHistory.from(saved.history);
-  for (const p of saved.done) hud.tickPart(p);
+  for (const p of saved.done) {
+    hud.tickPart(p);
+    diorama.partDone?.(p, true);
+  }
   return true;
 }
 
