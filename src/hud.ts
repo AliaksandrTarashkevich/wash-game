@@ -230,6 +230,12 @@ export class Hud {
     if (el) el.textContent = `F: ${fps} fps`;
   }
 
+  /** How you move and look, in the line of keys at the bottom: the turntable's by default, a walk level's own. */
+  setViewKeys(text: string): void {
+    const el = document.getElementById('view-keys');
+    if (el) el.textContent = text;
+  }
+
   /** Shows a one-line hint at the top for a few seconds. */
   showHint(text: string): void {
     this.hint.textContent = text;

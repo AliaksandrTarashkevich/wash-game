@@ -33,6 +33,7 @@ import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
+import { MiniSplash } from './water/miniSplash';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
@@ -136,8 +137,13 @@ const footing = diorama.footing;
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
 const look = diorama.view.look.clone();
 const camAzim = diorama.view.azim;
+// A level walked as the tiny cleaner (Diorama.walk) moves the camera itself, and the table's controls hear nothing.
+// The walk has the lens and the keys only while the level is at the table: from here if the page opens there, else
+// from the moment it lands (arrive), until it goes back to the shelf (goShelf).
+const walk = diorama.walk;
+if (hub.mode === 'play') walk?.setup(camera, renderer.domElement);
 // Swipe to turn and tilt, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-const controls = new TurntableControls(renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
+const controls = new TurntableControls(walk ? document.createElement('div') : renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
 /** The view of the shelf: the whole plank, from a little higher than the table's. */
 const SHELF_VIEW = { look: new THREE.Vector3(-0.04, 0.6, -0.3), dist: 4.15, elev: THREE.MathUtils.degToRad(14), azim: THREE.MathUtils.degToRad(4) };
 const viewLook = new THREE.Vector3();
@@ -209,14 +215,16 @@ let finished = false;
 let landing: { stars: number; from: number } | null = null;
 /** Where the turntable is: at the table, on the shelf, or flying between them. */
 function placeTurntable(): void {
+  // A walked level's table doesn't turn: he walks round it instead.
+  const spin = walk ? 0 : controls.spin;
   if (hub.mode === 'play') {
     turntable.position.set(0, LIFT, 0);
     turntable.scale.setScalar(1);
-    turntable.rotation.y = controls.spin + finale.spin;
+    turntable.rotation.y = spin + finale.spin;
     return;
   }
   const onShelf = shelf.pose(liveSpot, figure, LIFT);
-  const p = hub.mode === 'shelf' ? onShelf : flightPose(onShelf, { x: 0, y: LIFT, z: 0, scale: 1, yaw: controls.spin }, hub.t);
+  const p = hub.mode === 'shelf' ? onShelf : flightPose(onShelf, { x: 0, y: LIFT, z: 0, scale: 1, yaw: spin }, hub.t);
   turntable.position.set(p.x, p.y, p.z);
   turntable.scale.setScalar(p.scale);
   turntable.rotation.y = p.yaw;
@@ -342,6 +350,7 @@ let scripted = false;
 const hud = new Hud(level.title);
 hud.setParts(PARTS);
 hud.setShelf(hub.mode !== 'play');
+if (walk) hud.setViewKeys(walk.keys);
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -400,9 +409,10 @@ window.addEventListener('keyup', (e) => {
 /** The nozzle in use; the stream and the bar follow it. */
 let tool: Nozzle = NOZZLES.fan25;
 function pickNozzle(n: Nozzle): void {
-  tool = n;
+  // Walking, the cleaner's own lance: the same nozzles at his size.
+  tool = walk ? walk.nozzles[n.id] : n;
   hud.setNozzle(n.id);
-  stream.setNozzle(n);
+  stream.setNozzle(tool);
 }
 hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
@@ -420,14 +430,19 @@ const tracker = new StrokeTracker();
 const aimNdc = new THREE.Vector2();
 
 /** Where the water lands this frame, in turntable space: from the nozzle toward what the aim points at. */
-function aimNow(): Landing {
+function aimNow(): Landing & { bend?: THREE.Vector3 | null } {
   camera.updateMatrixWorld();
   turntable.updateMatrixWorld();
   raycaster.setFromCamera(aimNdc, camera);
   toTable.copy(turntable.matrixWorld).invert();
-  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
   const ray = raycaster.ray.clone().applyMatrix4(toTable);
+  // Walking, the water starts at the cleaner's lance and arcs over what is in its way.
+  if (walk) {
+    walk.nozzle(nozzle);
+    return walk.land(ray, reach);
+  }
+  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes);
 }
 
@@ -435,7 +450,8 @@ function aimNow(): Landing {
 const stream = new Stream();
 pickNozzle(tool);
 scene.add(stream.mesh);
-const splash = new Splash(softDotTexture());
+// Walking, the splash is drawn at the cleaner's size.
+const splash = walk ? new MiniSplash(softDotTexture(), walk.splash) : new Splash(softDotTexture());
 splash.tableTop = LIFT + TABLE.H;
 scene.add(splash.group);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
@@ -444,6 +460,7 @@ const target = new THREE.Vector3();
 const hitNormal = new THREE.Vector3();
 const incoming = new THREE.Vector3();
 const splashAt = new THREE.Vector3();
+const bendAt = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
@@ -459,7 +476,9 @@ function spray(dt: number): SprayStamp | null {
   const open = hit.kind === 'none';
   target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
   if (!open) hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
-  stream.update(dt, nozzle, target, on, open);
+  // A lobbed stream bends through its arc's control point.
+  if (hit.bend) bendAt.copy(hit.bend).applyMatrix4(turntable.matrixWorld);
+  stream.update(dt, nozzle, target, on, open, hit.bend ? bendAt : undefined);
   const landing = stream.connected && !open;
   sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
   // Only the part of the strip that meets something splashes.
@@ -712,6 +731,8 @@ function goShelf(): void {
   input.cancel();
   scripted = false;
   hud.setShelf(true);
+  // He lets go of the lens and the keys: on the shelf they do nothing, and the view cuts to the table's.
+  walk?.release(camera);
   hub.shelf();
   wake();
 }
@@ -722,6 +743,8 @@ window.addEventListener('keydown', (e) => {
 /** A flight has landed: at the table the washing HUD comes back; on the shelf, new stars pop onto the plaque. */
 function arrive(at: 'play' | 'shelf'): void {
   if (at === 'play') {
+    // A walked level: the flight ends on the table's view, and the camera cuts to him.
+    walk?.setup(camera, renderer.domElement);
     hud.setShelf(false);
     readPercent();
     return;
@@ -763,14 +786,16 @@ hud.onPhoto = () => {
 
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
-  if (hub.mode === 'play') controls.update(dt);
+  if (hub.mode === 'play' && !walk) controls.update(dt);
   const arrived = hub.update(dt);
   shelf.setOpacity(shelfOpacity(hub.t));
   shelf.update(dt);
   placeTurntable();
   if (arrived) arrive(arrived);
   time.value += dt;
-  placeCamera();
+  // At the table a walked level's camera follows him; on the shelf and in flight, the table's view (a cut between).
+  if (walk && hub.mode === 'play') walk.update(dt, camera);
+  else placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   const stamp = spray(dt);
   mask.update(dt, stamp);
@@ -831,7 +856,7 @@ function stillMoving(): string[] {
   return restless({
     warmup: framesDrawn < WARMUP,
     spray: input.active || scripted || stream.visible,
-    turn: hub.mode === 'play' && controls.moving,
+    turn: hub.mode === 'play' && (walk ? walk.moving : controls.moving),
     flight: hub.flying,
     shelf: shelf.busy,
     splash: splash.busy,
@@ -981,9 +1006,12 @@ if (import.meta.env.DEV) {
       setNozzle(id: Nozzle['id']): void {
         pickNozzle(NOZZLES[id]);
       },
-      /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
-      step(n = 1, dt = 1 / 60): void {
-        for (let i = 0; i < n; i++) tick(dt, i === n - 1);
+      /**
+       * Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last, or
+       * none with draw false (fast scripted strokes).
+       */
+      step(n = 1, dt = 1 / 60, draw = true): void {
+        for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1);
       },
       /** The dirt the splash throws off right now, and how many bits are flying. */
       get splashDirt(): { levels: number[]; flying: number } {
