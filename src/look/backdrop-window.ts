@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../rand';
-import { contactShadowTexture } from '../textures';
+import { contactShadow } from './contact';
 import { blob, blur, canvas2d, mixHex, toTexture, vgradient, withAlpha } from './paint';
 import { patchProcedural } from './procedural';
 import type { Backdrop } from './types';
@@ -52,17 +52,6 @@ l_col = col;
 l_rough = 0.48 + 0.08 * g2 - 0.06 * late - 0.08 * fleck;
 l_h = (0.0007 * g1 + 0.0003 * g2 - 0.0005 * pores) * (1.0 - far) - 0.0012 * glue;
 `;
-
-/** A soft dark blob under the base, so it sits on the desk even where the sun's shadow misses. `tint` multiplies its brown. */
-function contactShadow(tint: THREE.ColorRepresentation, opacity: number, size = 2.9): THREE.Mesh {
-  const blob = new THREE.Mesh(
-    new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ map: contactShadowTexture(), color: tint, transparent: true, opacity, depthWrite: false }),
-  );
-  blob.position.y = 0.002;
-  blob.renderOrder = 1;
-  return blob;
-}
 
 function buildDesk(): THREE.Mesh {
   const depth = 9;

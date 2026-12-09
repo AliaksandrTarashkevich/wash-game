@@ -5,35 +5,28 @@ import { MeshHit, type SourceFilter } from '../spray/meshHit';
 
 /**
  * Level 3's diorama, `public/models/cottage.glb` (made by tools/blender/cottage.py, see docs/art/cottage.md): the
- * cottage and its garden on a 2 m turntable, 25 washable parts, and the tiny cleaner who walks it.
+ * cottage and its garden on a 2.4 m turntable, an open lawn all round the house with no fence, 24 washable parts, and
+ * the tiny cleaner who walks it.
  */
 export const COTTAGE = {
   url: '/models/cottage.glb',
   cleanerUrl: '/models/cleaner.glb',
   dracoPath: '/draco/',
-  /** The turntable's walnut top: radius and height (the same numbers as buildTurntable). */
-  tableR: 0.945,
+  /** The turntable's walnut top: radius, and height (the same as buildTurntable's; its radius is wider). */
+  tableR: 1.145,
   tableY: 0.1209,
-  /** How far from the axis the cleaner's centre may go: his body stays on the table. */
-  edge: 0.92,
+  /** How far from the axis the cleaner's centre may go: past the lawn's edge, but his body stays on the table. */
+  edge: 1.12,
   /** Where he starts: at the front of the garden, on the path, looking at the house. */
   start: new THREE.Vector3(0.12, 0.2, 0.62),
   startYaw: Math.PI,
 };
 
-/** Scenery he walks through and the camera passes: grass, flowers, bushes, the tree's crown, curtains behind glass. */
+/** Scenery he walks through, the water flies through and the camera passes: grass, flowers, bushes, the tree's crown, curtains. */
 export const SOFT = new Set(['grass', 'flowers', 'leaves', 'tree_leaves', 'curtains']);
 
-/**
- * What stops him but not the camera: the garden's low fence, all posts and gaps. The camera looks over it, rather than
- * jumping in and out at every post as he walks along it.
- */
-export const SEE_OVER = new Set(['wash:fence_left', 'wash:fence_right']);
-
-/** Whether a mesh of the model, by its name (modelName), stops the camera. */
-export function stopsCamera(name: string): boolean {
-  return !SOFT.has(name) && !SEE_OVER.has(name);
-}
+/** What hides what is behind it from the player, though the water goes through: the curtains in front of the glass. */
+export const SCREENS = new Set(['curtains']);
 
 /**
  * A mesh's own name as the model names it. GLTFLoader drops ':' (`wash:door` arrives as `washdoor`, with the original in
@@ -56,10 +49,10 @@ export interface Cottage {
   parts: Map<string, { mesh: THREE.Mesh; label: string; maskSize: number }>;
   /** Everything the stream can land on, in world space. */
   hits: MeshHit;
-  /** What blocks and carries the cleaner: everything but SOFT scenery. */
+  /** What blocks and carries the cleaner, and stops the camera: everything but SOFT scenery. */
   solid: SourceFilter;
-  /** What stops the camera: what is solid but the low fence, which it looks over. */
-  camera: SourceFilter;
+  /** The meshes that hide what is behind them, though they are soft (SCREENS). */
+  screens: THREE.Mesh[];
   /** The cleaner figure, feet at its origin, facing +z. */
   cleaner: THREE.Object3D;
 }
@@ -85,12 +78,12 @@ export async function loadCottage(): Promise<Cottage> {
   });
   const names = meshes.map(modelName);
   const soft = names.map((n) => SOFT.has(n));
-  const stops = names.map(stopsCamera);
   const hits = new MeshHit(meshes.map((mesh) => ({ mesh, key: (mesh.userData.washPart as string | undefined) ?? null })));
 
   const cleaner = figure.scene;
   cleaner.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) o.castShadow = true;
   });
-  return { root, meshes, parts, hits, solid: (s) => !soft[s], camera: (s) => stops[s], cleaner };
+  const screens = meshes.filter((_, i) => SCREENS.has(names[i]));
+  return { root, meshes, parts, hits, solid: (s) => !soft[s], screens, cleaner };
 }
