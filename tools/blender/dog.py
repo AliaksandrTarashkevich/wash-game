@@ -74,9 +74,12 @@ SPEC = dict(
     on_table=True,
 )
 
-# The one flaw of the chosen roll: a blob of tongue hanging under the chin (211 vertices), in the raw
-# mesh's own coordinates (its box is about 1 m long). Cut before cleaning; the hole it leaves is filled.
-TONGUE_BLOB = dict(x=(-0.05, 0.05), y=(-1.0, -0.42), z=(-1.0, 0.088))
+# The one flaw of the chosen roll: TRELLIS made the chin a pouch hanging 7 cm under the open mouth, 8 cm wide, with
+# upright sides (211 vertices, raw coordinates: its box is about 1 m long). Cut off, it took the lower lip with it
+# and the mouth looked cut (Alex: «ей там рот не обрезало»); squashed flat, it became a puck. So it is pulled up to
+# `keep` of its height and narrowed towards its bottom by `taper`, into the small round chin of the picture, in the
+# raw mesh itself, so its colours come along. `ease`: metres over which the squash sets in below the lip.
+CHIN_POUCH = dict(x=(-0.05, 0.05), y=(-1.0, -0.42), top=0.088, keep=0.45, ease=0.006, taper=0.35)
 
 M.PIECES = {'front_legs': 2, 'hind_legs': 2}
 
@@ -111,6 +114,13 @@ COLLAR = dict(
     stitch='#f3d9c9',
 )
 
+# The fur round the collar, pressed under it as a real collar flattens a puppy's coat. Heights are measured from the
+# neck's smoothed outline, the collar's own: inside the band, fur goes `margin` under its outer face; past its edges
+# the allowed height rises `rise` metres per metre, and the pressing fades out from `full` to `zone` past them. `soft`
+# lays the fur against that limit smoothly, so a pressed tuft stays above the fur it lies on. A piece of fur standing
+# more than `ear` out of the outline is an ear (or the tail, which the neck's plane meets far behind): left alone.
+PRESS = dict(margin=0.003, rise=1.0, full=0.012, zone=0.022, ear=0.075, soft=0.002)
+
 # The bone-shaped name tag hanging from it, and the name on it (metres; the tag's own x along it, y up).
 TAG = dict(
     length=0.135,      # lobe tip to lobe tip
@@ -132,36 +142,27 @@ TAG = dict(
 
 
 # ---------------------------------------------------------------------------
-# 1. The raw mesh, without its tongue blob
+# 1. The raw mesh, its chin squashed up
 # ---------------------------------------------------------------------------
 
-def blob_faces(raw):
-    """Indices of the faces of the tongue blob, found in the raw mesh's own coordinates (call before place)."""
+def squash_chin(raw):
+    """Pull the pouch under the mouth up into a small round chin (raw coordinates: call before place). Returns how
+    many vertices moved."""
     me = raw.data
-    c = np.empty(len(me.polygons) * 3)
-    me.polygons.foreach_get('center', c)
-    x, y, z = c.reshape(-1, 3).T
-    b = TONGUE_BLOB
-    inside = ((x > b['x'][0]) & (x < b['x'][1]) & (y > b['y'][0]) & (y < b['y'][1])
-              & (z > b['z'][0]) & (z < b['z'][1]))
-    return np.nonzero(inside)[0]
-
-
-def without_faces(ob, faces, name):
-    """A copy of the object without the given faces (the generator's colours stay on the original)."""
-    cut = ob.copy()
-    cut.data = ob.data.copy()
-    cut.name = cut.data.name = name
-    M.link(cut)
-    bm = bmesh.new()
-    bm.from_mesh(cut.data)
-    bm.faces.ensure_lookup_table()
-    bmesh.ops.delete(bm, geom=[bm.faces[i] for i in faces], context='FACES')
-    loose = [v for v in bm.verts if not v.link_faces]
-    bmesh.ops.delete(bm, geom=loose, context='VERTS')
-    bm.to_mesh(cut.data)
-    bm.free()
-    return cut
+    co = M.coords(me)
+    b = CHIN_POUCH
+    inside = ((co[:, 0] > b['x'][0]) & (co[:, 0] < b['x'][1]) & (co[:, 1] > b['y'][0]) & (co[:, 1] < b['y'][1])
+              & (co[:, 2] < b['top']))
+    d = b['top'] - co[inside, 2]
+    k, e = b['keep'], b['ease']
+    # Slope 1 at the lip, `keep` further down: smooth, no crease.
+    co[inside, 2] = b['top'] - (k * d + (1 - k) * e * (1 - np.exp(-d / e)))
+    mid = co[inside, :2].mean(0)
+    narrow = 1 - b['taper'] * smoothstep(0, d.max(), d)
+    co[inside, :2] = mid + (co[inside, :2] - mid) * narrow[:, None]
+    me.vertices.foreach_set('co', co.ravel())
+    me.update()
+    return int(inside.sum())
 
 
 # ---------------------------------------------------------------------------
@@ -470,7 +471,107 @@ def build_collar(body):
     r = np.interp(dn, levels, [rings[0][i], rings[1][i], rings[2][i]]) - C['sink'] + depth
     hang = c3 + n * dn + radial * r
     log(f'collar: {M.tri_count(me)} triangles, its front at {np.round(hang, 3)}')
-    return ob, hang
+    band = dict(centre=c3, n=n, u=u, v=v, angles=angles, rings=rings, half=w / 2, sink=C['sink'])
+    return ob, hang, band
+
+
+def smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def pieces_of(me, mask):
+    """Connected pieces of the masked vertices, along the mesh's edges."""
+    e = np.empty(len(me.edges) * 2, dtype=np.int64)
+    me.edges.foreach_get('vertices', e)
+    e = e.reshape(-1, 2)
+    e = e[mask[e[:, 0]] & mask[e[:, 1]]]
+    parent = np.arange(len(mask))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, b in e:
+        ra, rb = root(a), root(b)
+        if ra != rb:
+            parent[ra] = rb
+    idx = np.nonzero(mask)[0]
+    roots = np.array([root(i) for i in idx])
+    return [idx[roots == r] for r in np.unique(roots)]
+
+
+def press_fur(body, band):
+    """Press the fur that pokes through the collar or out from under it down under its edge (`PRESS`), leaving the
+    ears alone. Pressed, smoothed, pressed again. Returns how many vertices moved."""
+    P, C = PRESS, COLLAR
+    me = body.data
+    ang = np.append(band['angles'], 2 * pi)
+    half, depth, expo = band['half'], C['sink'] + C['proud'], 0.35
+
+    def press(co, only=None):
+        d = co - band['centre']
+        dn = d @ band['n']
+        flat = d - np.outer(dn, band['n'])
+        pu, pv = flat @ band['u'], flat @ band['v']
+        rho = np.maximum(np.hypot(pu, pv), 1e-9)
+        theta = np.mod(np.arctan2(pv, pu), 2 * pi)
+        r = [np.interp(theta, ang, np.append(ring, ring[0])) for ring in band['rings']]
+        t = np.clip(dn / half, -1, 1)
+        outline = np.where(t < 0, r[1] + (r[1] - r[0]) * t, r[1] + (r[2] - r[1]) * t)
+        h = rho - outline
+        past = np.maximum(np.abs(dn) - half, 0)
+        face = -C['sink'] + depth / 2 * (1 + (1 - np.abs(t) ** (1 / expo)) ** expo)   # the band's profile
+        cap = face - P['margin'] + P['rise'] * past
+        k = P['soft']
+        laid = -k * np.logaddexp(-h / k, -cap / k)          # a smooth min(h, cap)
+        new_h = h + (1 - smoothstep(P['full'], P['zone'], past)) * (laid - h)
+        moves = new_h < h - 1e-4
+        if only is not None:
+            moves &= only
+        scale = (outline[moves] + new_h[moves]) / rho[moves]
+        out = co.copy()
+        out[moves] = (band['centre'] + np.outer(dn[moves], band['n']) + np.outer(pu[moves] * scale, band['u'])
+                      + np.outer(pv[moves] * scale, band['v']))
+        return out, moves, h
+
+    co = M.coords(me)
+    _, moves, h = press(co)
+    keep = np.zeros(len(co), bool)
+    left = np.zeros(len(co), bool)
+    for piece in pieces_of(me, moves):
+        if h[piece].max() > P['ear']:
+            left[piece] = True
+            log(f'collar: left alone {len(piece)} vertices round {np.round(co[piece].mean(0), 3)}, '
+                f'{h[piece].max():.3f} m out of the neck (an ear or the tail)')
+        else:
+            keep[piece] = True
+    co, moved, _ = press(co, keep)
+    me.vertices.foreach_set('co', co.ravel())
+    me.update()
+    # Smooth what moved and the fur round it, then press again what the smoothing lifted.
+    e = np.empty(len(me.edges) * 2, dtype=np.int64)
+    me.edges.foreach_get('vertices', e)
+    e = e.reshape(-1, 2)
+    ring = moved.copy()
+    ring[e[moved[e[:, 0]], 1]] = True
+    ring[e[moved[e[:, 1]], 0]] = True
+    ring &= ~left
+    vg = body.vertex_groups.new(name='pressed')
+    vg.add(np.nonzero(ring)[0].tolist(), 1.0, 'REPLACE')
+    mod = body.modifiers.new('smooth_pressed', 'SMOOTH')
+    mod.factor = 0.5
+    mod.iterations = 4
+    mod.vertex_group = 'pressed'
+    M.apply_modifiers(body)
+    body.vertex_groups.remove(body.vertex_groups['pressed'])   # `vg` went stale with the modifier applied
+    co, again, _ = press(M.coords(me), ring)
+    me.vertices.foreach_set('co', co.ravel())
+    me.update()
+    log(f'collar: pressed {int(moved.sum())} vertices of fur under it ({int(again.sum())} again after smoothing)')
+    return int(moved.sum())
 
 
 def collar_texture():
@@ -791,16 +892,17 @@ def parts_preview(parts):
                  ['front', 'right', 'back', 'left', 'top', 'below'], 'OBJECT')
 
 
-def closeup(root, path):
-    """The collar and the tag from the front, close, on the turntable's light: to read the name."""
+def closeup(root, path, at, toward, dist):
+    """A close look at a part (`at`: its key) on the turntable's light, from `toward` (in the dog's frame: -Y is in
+    front of it), `dist` metres away: the tag and the mouth from the front, the collar from the side."""
     scene = bpy.context.scene
     bpy.context.view_layer.update()
-    tag = next(o for o in root.children if o.name == 'wash:tag')
-    co = np.array([tag.matrix_world @ v.co for v in tag.data.vertices])
+    ob = next(o for o in root.children if o.name == f'wash:{at}')
+    co = np.array([ob.matrix_world @ v.co for v in ob.data.vertices])
     target = Vector(((co.min(0) + co.max(0)) / 2).tolist())
     cam = scene.camera
     keep = cam.location.copy(), cam.rotation_euler.copy(), cam.data.lens
-    cam.location = target + Vector((0.25, -0.95, 0.35)).normalized() * 0.42
+    cam.location = target + Vector(toward).normalized() * dist
     cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
     cam.data.lens = 50
     M.render(path, 800)
@@ -819,20 +921,16 @@ def build():
     tag_png = None if (M.INSPECT or M.PARTS_ONLY) else tag_texture()
     M.reset()
     raw = M.import_raw(raw_path)
-    blob = blob_faces(raw)
-    log(f'tongue blob: {len(blob)} faces')
+    log(f'chin: squashed {squash_chin(raw)} vertices of the pouch under the mouth')
     M.place(raw, SPEC)
-    cut = without_faces(raw, blob, 'raw_cut')
     if M.INSPECT:
         out = os.path.join(M.MODELS_MEDIA, 'inspect', 'dog')
         os.makedirs(out, exist_ok=True)
-        describe(cut)
-        bpy.data.objects.remove(raw)
-        grid_views([cut], out)
+        describe(raw)
+        grid_views([raw], out)
         return True
 
-    clean = M.make_clean(cut, 'dog', SPEC)
-    bpy.data.objects.remove(cut)
+    clean = M.make_clean(raw, 'dog', SPEC)
     dog_cuts(clean)
     if M.PARTS_ONLY:
         bpy.data.objects.remove(raw)
@@ -844,9 +942,10 @@ def build():
     labels = M.tidy_labels(clean, dog_labels(clean))
     log('faces per part:', dict(Counter(labels)))
     body_parts = {k: v for k, v in DOG_PARTS.items() if k not in ('collar', 'tag')}
-    parts = M.split_parts(clean, labels, body_parts)
-    collar, hang = build_collar(clean)
+    collar, hang, band = build_collar(clean)
+    press_fur(clean, band)
     tag = build_tag(clean, hang)
+    parts = M.split_parts(clean, labels, body_parts)
     bpy.data.objects.remove(clean)
     name_part(collar, 'collar')
     name_part(tag, 'tag')
@@ -889,7 +988,8 @@ def build():
     if not M.NO_RENDER:
         M.turntable(root, 'dog', SPEC)
         root.location.z = M.TABLE_TOP
-        closeup(root, os.path.join(M.MODELS_MEDIA, 'dog-tag.png'))
+        closeup(root, os.path.join(M.MODELS_MEDIA, 'dog-tag.png'), 'tag', (0.25, -0.95, 0.35), 0.5)
+        closeup(root, os.path.join(M.MODELS_MEDIA, 'dog-collar.png'), 'collar', (0.85, -0.45, 0.3), 0.75)
         root.location.z = 0
     if M.BLEND_PATH:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(M.BLEND_PATH))
@@ -905,4 +1005,5 @@ def main():
         sys.exit(1)
 
 
-main()
+if __name__ == '__main__':   # a check script may import the steps above
+    main()

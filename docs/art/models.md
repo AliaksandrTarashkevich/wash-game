@@ -138,13 +138,13 @@ Made on 2026-12-09 for level 4 (branch `dog-level`). Alex asked for «модел
 
 | Model | File | Size in the game | Triangles | File size |
 | --- | --- | --- | --- | --- |
-| Puppy (level 4, washed on the turntable) | `public/models/dog.glb` | 0.50 × 1.02 × 0.92 m (width × length × height to the tail's tip) | 35,276 | 1.30 MB |
+| Puppy (level 4, washed on the turntable) | `public/models/dog.glb` | 0.50 × 1.02 × 0.92 m (width × length × height to the tail's tip) | 35,269 | 1.30 MB |
 
-Renders: `media/007-wash-game/models/dog-turntable.png` (eight views), `dog-tag.png` (the collar and the tag, close), `dog-parts.png` (the parts in colour).
+Renders: `media/007-wash-game/models/dog-turntable.png` (eight views), `dog-tag.png` (the mouth, the collar and the tag from the front, close), `dog-collar.png` (the collar under the ear, from the side), `dog-parts.png` (the parts in colour).
 
 **Images.** The concept `media/007-wash-game/concepts/dog-A.png` (Alex: «Да, берём») and the clean sheet `models/dog.png` were drawn with OpenAI `gpt-image-2` on Alex's key, with his go-ahead; prompts in the `.json` beside each image, rows in `media/007-wash-game/GEN_LOG.md`. `gpt-image-2` refuses a transparent background, so the sheet was drawn on flat #00FF00 and keyed out in Blender with numpy (alpha from how much greener than red and blue a pixel is, the edge colour unmixed from the green, green spill clamped).
 
-**Generation.** TRELLIS v1 as for the pig, "Single Image", Alex dropped the file into the Space. Roll 1 (seed 556629044, defaults: simplify 0.95, texture 1024) had extra flaps of fur hanging over the cheeks; Alex saw them at once («какие-то лишние артефакты на морде вижу»). Roll 2 (seed 937324140, simplify 0.9, texture 2048) has a clean face and is the one used: 45,149 triangles, 5.9 MB, in `media/007-wash-game/models/raw/dog.glb`. Its one flaw was a blob of tongue hanging under the chin (301 faces); the script cuts it before cleaning and the hole is filled.
+**Generation.** TRELLIS v1 as for the pig, "Single Image", Alex dropped the file into the Space. Roll 1 (seed 556629044, defaults: simplify 0.95, texture 1024) had extra flaps of fur hanging over the cheeks; Alex saw them at once («какие-то лишние артефакты на морде вижу»). Roll 2 (seed 937324140, simplify 0.9, texture 2048) has a clean face and is the one used: 45,149 triangles, 5.9 MB, in `media/007-wash-game/models/raw/dog.glb`. Its one flaw is the chin: a pouch 8 cm wide hanging 7 cm under the open mouth, with upright sides (211 vertices). The script pulls it up to 45% of its height and narrows it towards its bottom by 35%, in the raw mesh before anything else, so the baked colours come along: a small round chin under the tongue, as in the picture (`CHIN_POUCH`).
 
 **Cleanup** uses the helpers of `models.py` (imported, not copied): placed facing −Y as it came, scaled to 0.92 m tall (as tall as the pig, so the camera frames it alike), merged, holes filled, decimated to 26,000 triangles, base colour baked from the raw mesh at 2048 px.
 
@@ -152,23 +152,27 @@ Renders: `media/007-wash-game/models/dog-turntable.png` (eight views), `dog-tag.
 
 | Part | Label | Triangles | Rule |
 | --- | --- | --- | --- |
-| `head` | Head | 9,568 | in front of the slanted neck plane (through y −0.11, z 0.63 behind the ears and y −0.42, z 0.50 at the throat), with its ears |
-| `chest` | Chest | 4,265 | the front of the body behind that plane, y < −0.14, above the belly |
-| `back` | Back | 5,459 | the rest of the body above z 0.30 |
-| `belly` | Belly | 3,118 | below z 0.30 |
-| `front_legs`, `hind_legs` | Front legs, Hind legs | 2,386, 2,282 | columns of 10.5 cm round each leg (found at knee height), below z 0.24 |
-| `tail` | Tail | 3,064 | above the line through (y 0.18, z 0.68) and (y 0.42, z 0.50), behind y 0.16 |
+| `head` | Head | 9,663 | in front of the slanted neck plane (through y −0.11, z 0.63 behind the ears and y −0.42, z 0.50 at the throat), with its ears |
+| `chest` | Chest | 4,243 | the front of the body behind that plane, y < −0.14, above the belly |
+| `back` | Back | 5,428 | the rest of the body above z 0.30 |
+| `belly` | Belly | 3,104 | below z 0.30 |
+| `front_legs`, `hind_legs` | Front legs, Hind legs | 2,374, 2,273 | columns of 10.5 cm round each leg (found at knee height), below z 0.24 |
+| `tail` | Tail | 3,050 | above the line through (y 0.18, z 0.68) and (y 0.42, z 0.50), behind y 0.16 |
 | `collar` | Collar | 2,304 | built here |
 | `tag` | Name tag | 2,830 | built here |
 
 The head and the tail have their origins where they meet the body, so the game can turn them; the collar covers the head's seam.
 
-**The collar** sits on the neck plane. The script cuts the mesh with that plane (and with two more, 2.25 cm either side), takes the loop round the neck, measures its radius every 3.75° from its middle, smooths it, and sweeps a rounded band 4.5 cm wide along it: sunk 1.2 cm into the fur, standing 1.3 cm out of it, so tufts poke over it in places. Its texture is made in numpy: red webbing, a fine rib, a stitched seam along both edges.
+**The collar** sits on the neck plane. The script cuts the mesh with that plane (and with two more, 2.25 cm either side), takes the loop round the neck, measures its radius every 3.75° from its middle, smooths it, and sweeps a rounded band 4.5 cm wide along it: sunk 1.2 cm into the fur, standing 1.3 cm out of it, Its texture is made in numpy: red webbing, a fine rib, a stitched seam along both edges.
+
+**The fur under the collar is pressed**, as a real collar flattens a puppy's coat (`PRESS`): tufts that stood through the band or out from under its edges are laid down under it, smoothly (a soft minimum, so a pressed tuft stays above the fur it lies on), the pressing fading out 1.2 to 2.2 cm past its edges. The ears hang right by the collar and the neck's plane meets the tail far behind: any piece of fur standing more than 7.5 cm out of the neck is left alone (both ears, 180 vertices each, and the tail's tip; the script logs them). 745 vertices are pressed.
 
 **The tag** is a bone: a shaft and four round lobes as a 2D distance field, the concave corners rounded; its outline is traced by walking the field's zero line, then swept into a plate 8 mm thick with round edges. It hangs level from a small ring at the collar's lowest front point, 13.5 × 6.7 cm, swung forward just enough to clear the tuft of the chest (9°). Its face texture is rendered in Workbench: silver, an engraved line round the edge, and BISCUIT in Inter (from Blender's own fonts), 1.3 cm capitals, with a light copy under the letters for the engraving's lit edge. Metallic 0.85, roughness 0.3.
 
 Problems on the way:
 
+- **The mouth looked cut** (Alex, at the turntable: «ей там рот не обрезало»). The first build cut the chin pouch off and filled the hole: the lower lip went with it, and the tongue ended in a flat edge. Squashed flat instead, the pouch became a puck with upright sides; pulled up and narrowed towards its bottom, it is a chin.
+- **Fur poked through the collar** (Alex: «из ошейника куски собаки торчат»). The band followed the neck's smoothed outline, so the spiky tufts of the TRELLIS fur stood through it and out from under its edges, front and back. Pressing them by the first rule would have flattened both ears onto the neck too: they were found as separate pieces of fur and left alone.
 - **The tag sank into the fur.** Hung from the first collar's front (z 0.45), it was inside the tuft that sticks out of the chest at z 0.42–0.44, at every swing up to 75°. The front profile along the middle showed a dip at the throat (y −0.42 at z 0.46–0.50) above that tuft; the neck plane now runs through the dip, and the tag hangs over the tuft.
 - **The side view's grid was mirrored** in my first inspection script, so its lines missed the round values; the camera looking along −X has +Y on its right.
 - **The close-up missed the tag:** after the turntable renders, the tag's world matrix still held the last view's turn until the view layer was updated.
