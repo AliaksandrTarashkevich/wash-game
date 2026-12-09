@@ -3,7 +3,6 @@ import { geometryArea, maskSide, orbitEyes, uvCover, washParts } from '../dirt/m
 import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
 import { Jelly, jellyUniforms, patchJelly } from '../level2/jelly';
 import type { Diorama, Level, LevelKit } from '../levels/level';
-import { buildSoilBase } from '../look/base-soil';
 import { TABLE } from '../props';
 import { MeshHit } from '../spray/meshHit';
 import { DogVoice } from './bark';
@@ -69,17 +68,17 @@ function patchDirtyMetal(mat: THREE.MeshStandardMaterial): void {
 }
 
 async function build(kit: LevelKit): Promise<Diorama> {
-  // It stands in the muddy patch of lawn it has rolled in, on the round piece of garden the pig stands on.
+  // It stands on the base of its look (src/look/; it names none yet, so the garden chunk by the window, as the pig's),
+  // in the muddy patch of lawn it has rolled in, worn bare.
   const spot = DOG.spot;
-  const base = buildSoilBase(
-    [
+  const base = kit.base({
+    wet: [
       { x: 0.04, z: 0.1, r: 0.44 },
       { x: 0.42, z: 0.38, r: 0.11 },
       { x: -0.4, z: -0.34, r: 0.1 },
     ],
-    -5,
-    new THREE.Vector2(spot.x, spot.z),
-  );
+    worn: new THREE.Vector2(spot.x, spot.z),
+  });
   const lift = -base.bottom;
   const root = new THREE.Group();
   root.add(base.group);
@@ -191,7 +190,7 @@ async function build(kit: LevelKit): Promise<Diorama> {
 
   return {
     root,
-    footing: { bottom: base.bottom, floorR: 20 },
+    footing: base.footing,
     // No boxes: the puppy is round, its own shapes catch the water (hit).
     proxies: [],
     parts: parts.map((p, i) => ({ id: i, name: p.label })),
