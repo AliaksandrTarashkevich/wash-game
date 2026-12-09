@@ -76,17 +76,13 @@ Each level now names its base and the world around the table, as `look` on the l
 - A level's look can name the worlds B goes through after its own (`worlds`). `worlds: []` keeps the level in its own
   world, for a kitchen that holds props the level needs: B then only says there is one world here.
 
-Until Alex picks, every level keeps the look it had: the wall and the pig on the garden chunk by the window, the cottage
-on its own turntable by the window. The pairs proposed for them, to try from the address:
-
-| Level | Today | Proposed | Try |
-| --- | --- | --- | --- |
-| Garden wall | garden chunk, window | (Alex's pick, unchanged) | |
-| Muddy pig | garden chunk, window | tree slice, garden table | `?level=pig&base=trunk&bg=garden` |
-| Cottage | its own turntable, window | garden chunk, over the clouds | `?level=cottage&base=soil&bg=sky` |
+**Alex's pick, 2026-12-09: the wall, the pig and the cottage open by the window, and the player picks another world
+with B.** Shown grids of every base and world, he asked whether the player could choose instead. The bases were not
+picked and stay as they were: the wall and the pig on the garden chunk, the cottage on its own turntable. The pairs
+proposed before still open from the address: `?level=pig&base=trunk&bg=garden`, `?level=cottage&base=soil&bg=sky`.
 
 Frames of every pair, as labelled grids, are in `media/007-wash-game/looks/` (`grid-wall.png`, `grid-pig.png`,
-`grid-cottage.png`), outside Git. A pick is one line: the level's `look`.
+`grid-cottage.png`), outside Git. A new default is one line: the level's `look`.
 - A new base or world is one row in its table. The dishes' kitchen would be a `kitchen` row in `BACKDROPS`.
 - The level's `build()` gets its base from `kit.base(ground)`. It tells the base where puddles lie, where a wall stands and where people stand, and puts `base.footing` into its Diorama. When the look names no base, the base is an empty group with no `id`. When it names one, the cottage hides its model's own turntable and lays its lawn over the base.
 - The world is put up by `applyLook(level)` in `src/main.ts` (`src/look/world.ts`). The shelf stands in its own world, `applyLook(null)`. A flight between the shelf and the table cuts over halfway, once the shelf has faded. Each world is built once and kept, so a swap is instant.

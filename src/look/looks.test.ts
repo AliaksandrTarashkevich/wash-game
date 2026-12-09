@@ -22,7 +22,8 @@ describe('level looks', () => {
     expect(lookFor(level('wall'))).toEqual({ base: 'soil', backdrop: 'window' });
   });
 
-  it('keeps every level as it looks today until Alex picks: the pig on the garden chunk, the cottage on its own turntable', () => {
+  it('opens the wall, the pig and the cottage by the window, as Alex picked, each on the base it had', () => {
+    for (const id of ['wall', 'pig', 'cottage']) expect(lookFor(level(id)).backdrop).toBe('window');
     expect(lookFor(level('pig'))).toEqual({ base: 'soil', backdrop: 'window' });
     expect(lookFor(level('cottage'))).toEqual({ backdrop: 'window' });
     expect(lookFor(level('cottage')).base).toBeUndefined();
