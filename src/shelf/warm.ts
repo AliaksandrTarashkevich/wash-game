@@ -7,8 +7,9 @@ import type { LevelRig } from './rig';
  * flying back to the shelf for the first time). Draws the scene twice into `target`, the buffer the game draws into (its
  * shaders differ from the screen's), none of it left out for being off screen, the shadows too: every figurine and the
  * shelf whole, then dithering as they dissolve with the shelf. Drawn, not only compiled: the GPU driver readies some of
- * a shader only at its first draw. After each draw it compiles the shaders of whatever is hidden for now. All within
- * this call, so no frame shows the scene as it is drawn here.
+ * a shader only at its first draw. Before any draw it starts compiling every shader the draws need, and those of
+ * whatever is hidden for now, so they build side by side. All within this call, so no frame shows the scene as it is
+ * drawn here.
  *
  * First it draws each world a flight can cut to (`worlds`: the shelf's and every level's, its backdrop and its
  * background), on its own: the figurines' shaders are the same in every world. Then it puts back the world that stood.
@@ -41,22 +42,32 @@ export function warmFlights(
     renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
   };
-  const drawingTo = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  if (worlds.put.length > 0) {
-    for (const r of rigs) r.fade.set(0);
-    shelf.setOpacity(0);
-    for (const put of worlds.put) {
-      put();
-      draw();
-    }
-    worlds.back();
-  }
-  for (const amount of [1, 0.5]) {
+  const show = (amount: number) => {
     for (const r of rigs) r.fade.set(amount);
     shelf.setOpacity(amount);
-    draw();
+  };
+  const states = [
+    ...worlds.put.map((put) => () => {
+      put();
+      show(0);
+    }),
+    () => {
+      worlds.back();
+      show(1);
+    },
+    () => show(0.5),
+  ];
+  const drawingTo = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
+  // Every shader of every state starts compiling first, hidden things' too: the GPU driver builds them side by side,
+  // and the draws then wait for them all at once, not one after another.
+  for (const state of states) {
+    state();
     renderer.compile(scene, camera);
+  }
+  for (const state of states) {
+    state();
+    draw();
   }
   rigs.forEach((r, i) => r.fade.set(fades[i]));
   shelf.setOpacity(shelfOpacity);

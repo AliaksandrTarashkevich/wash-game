@@ -59,7 +59,7 @@ describe('readying the GPU for flights at load', () => {
       { target: buffer, fades: [1, 1], shelf: 1, culled: 0, shadows: true, world: '' },
       { target: buffer, fades: [0.5, 0.5], shelf: 0.5, culled: 0, shadows: true, world: '' },
     ]);
-    expect(fake.calls).toEqual(['render', 'compile', 'render', 'compile']);
+    expect(fake.calls).toEqual(['compile', 'compile', 'render', 'render']);
   });
 
   it('leaves the scene as it found it, and the shadows to be drawn afresh', () => {
@@ -73,6 +73,15 @@ describe('readying the GPU for flights at load', () => {
       if (o !== sky) expect(o.frustumCulled).toBe(true);
     });
     expect(fake.renderer.shadowMap.needsUpdate).toBe(true);
+  });
+
+  it('starts compiling every state before it draws any, so the shaders build side by side', () => {
+    const { scene, rigs, shelf, buffer, fake, camera } = setup();
+    warmFlights(fake.renderer as unknown as THREE.WebGLRenderer, scene, camera, buffer, rigs, shelf, 0, {
+      put: [() => {}, () => {}],
+      back: () => {},
+    });
+    expect(fake.calls).toEqual(['compile', 'compile', 'compile', 'compile', 'render', 'render', 'render', 'render']);
   });
 
   it('draws each world a flight can cut to on its own first, then puts back the one that stood', () => {
