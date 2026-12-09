@@ -37,7 +37,7 @@ import { MiniSplash } from './water/miniSplash';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
-import { dirtShare } from './progress';
+import { dirtShare, shownPercent } from './progress';
 import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
 import { Breath, GlowSwitch } from './glow';
@@ -54,6 +54,8 @@ import { BestStars } from './shelf/stars';
 import { figurineScale, shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
 import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/menu';
 import { ShelfMenu } from './shelf/menuHud';
+import { escapeAction, SoundSwitch } from './pause';
+import { PauseMenu } from './pauseMenu';
 
 // One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -120,7 +122,7 @@ const diorama = await level.build({
     made.mesh = { ...shared(), atlas: new MeshAtlas(spec.parts, { width: ATLAS.W, height: ATLAS.H, space: spec.space }) };
     return made.mesh;
   },
-  audio: () => sound.context,
+  audio: () => sound.heard,
 });
 const noDirt = (): never => {
   throw new Error(`${level.id}: build() never called kit.dirt() or kit.meshDirt()`);
@@ -347,6 +349,8 @@ const input = new SprayInput();
 const pointer = new THREE.Vector2();
 let hasPointer = false;
 let scripted = false;
+/** The pause menu is open: the game stands still (see setPaused). */
+let paused = false;
 const hud = new Hud(level.title);
 hud.setParts(PARTS);
 hud.setShelf(hub.mode !== 'play');
@@ -365,8 +369,11 @@ canvas.addEventListener('pointerleave', () => {
 // Two kinds of wash to compare: ?water=patter adds soft drops drumming in it. ?mute: no sound at all (scripted checks).
 const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low', params.has('mute'));
 muteWhenAway(sound, window, document);
+// The pause menu's sound switch, kept for the next visit: off, the game makes no sound at all.
+const soundSwitch = new SoundSwitch(storage);
+sound.setSound(soundSwitch.on);
 // The water dips under each chime and the final chord, so they ring out over it.
-const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));
+const chimes = new ChimeBank(() => sound.heard, (at) => sound.duck(at));
 window.addEventListener('pointerdown', (e) => {
   sound.unlock();
   // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
@@ -398,7 +405,8 @@ canvas.addEventListener('pointerup', (e) => input.syncButtons(e.buttons, e.timeS
 canvas.addEventListener('pointercancel', () => input.cancel());
 window.addEventListener('blur', () => input.cancel());
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Space') return;
+  // Paused, Space presses the menu's button in focus.
+  if (e.code !== 'Space' || paused) return;
   e.preventDefault();
   if (!e.repeat && !finale.active && hub.mode === 'play') input.keyDown();
 });
@@ -416,7 +424,7 @@ function pickNozzle(n: Nozzle): void {
 }
 hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
-  if (finale.active || hub.mode !== 'play') return;
+  if (finale.active || hub.mode !== 'play' || paused) return;
   const n = nozzleForKey(e.key);
   if (n && !e.repeat) pickNozzle(n);
   // By the key's place, not its letter, so it works on any keyboard layout.
@@ -737,8 +745,47 @@ function goShelf(): void {
   wake();
 }
 hud.onShelf = goShelf;
+
+// Pause: Esc or the button in the corner. The game stands still under the menu (the frame loop sleeps) until Resume
+// or Esc; Back to shelf goes as Esc used to. On the end card Esc still puts the diorama on the shelf.
+const pause = new PauseMenu();
+pause.setSound(soundSwitch.on);
+function setPaused(on: boolean): void {
+  if (on === paused || (on && (hub.mode !== 'play' || finale.active))) return;
+  paused = on;
+  if (on) {
+    input.cancel();
+    scripted = false;
+    // The water fades out now (the frame loop that would do it stands still), and the wash is saved.
+    sound.update({ on: false, distance: 0 });
+    saver.hidden();
+    hud.moveReticle(null);
+    pause.open(`${level.title} · ${shownPercent(percent)}% clean`);
+  } else {
+    pause.close();
+  }
+  hud.setPaused(on);
+  wake();
+}
+pause.onPause = () => setPaused(true);
+pause.onResume = () => setPaused(false);
+pause.onShelf = () => {
+  setPaused(false);
+  goShelf();
+};
+pause.onSound = () => {
+  soundSwitch.set(!soundSwitch.on);
+  sound.setSound(soundSwitch.on);
+  // Back on: this click starts the sound.
+  sound.unlock();
+  pause.setSound(soundSwitch.on);
+};
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && !e.repeat) goShelf();
+  if (e.code !== 'Escape' || e.repeat) return;
+  const act = escapeAction({ mode: hub.mode, paused, finale: finale.active });
+  if (act === 'pause') setPaused(true);
+  else if (act === 'resume') setPaused(false);
+  else if (act === 'shelf') goShelf();
 });
 /** A flight has landed: at the table the washing HUD comes back; on the shelf, new stars pop onto the plaque. */
 function arrive(at: 'play' | 'shelf'): void {
@@ -910,6 +957,8 @@ window.addEventListener('keydown', (e) => {
 
 /** One tick of the browser's frame clock; returns whether anything still moves. */
 function frame(now: number, woke: boolean): boolean {
+  // Paused, nothing moves: the loop sleeps until Resume wakes it.
+  if (paused) return false;
   // The first frame after a sleep draws at once and steps one frame: the sleep is no frame, and says nothing of speed.
   const pace = pacer.tick(now, woke);
   if (pace.sample !== null && !fixedSize && heldLevel === null) {
@@ -974,6 +1023,7 @@ if (import.meta.env.DEV) {
         ctx.drawImage(renderer.domElement, 0, 0);
         menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
+        pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
     }

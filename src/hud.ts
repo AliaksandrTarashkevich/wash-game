@@ -15,6 +15,11 @@ export function iconUv(icon: number): [number, number, number, number] {
   const row = Math.floor(icon / ICONS.cols);
   return [col / ICONS.cols, 1 - (row + 1) / ICONS.rows, 1 / ICONS.cols, 1 / ICONS.rows];
 }
+/**
+ * How far the score card sits from the right edge, in CSS px: the pause button has the corner, until the level ends
+ * and the points take it. Keep in step with index.html.
+ */
+const SCORE_RIGHT = { play: 96, ending: 18 };
 /** The nozzle bar's buttons, in CSS px: size and gap, for drawInto. Keep in step with index.html. */
 const BAR = { button: 76, gap: 8, pad: 8, bottom: 16 };
 /** The part list under the card, in CSS px, for drawInto. Keep in step with index.html. */
@@ -43,6 +48,12 @@ export const GLYPH = {
   photo: 'M3.5 10a2.5 2.5 0 0 1 2.5-2.5h2.5l1.5-2.5h4l1.5 2.5h2.5a2.5 2.5 0 0 1 2.5 2.5v6.5a2.5 2.5 0 0 1-2.5 2.5h-12a2.5 2.5 0 0 1-2.5-2.5zM15.2 13a3.2 3.2 0 1 1-6.4 0a3.2 3.2 0 1 1 6.4 0',
   /** A shelf on two legs with a little diorama standing on it. */
   shelf: 'M3 15h18M5.5 15v4.5M18.5 15v4.5M8 15V9.5A1.5 1.5 0 0 1 9.5 8h5A1.5 1.5 0 0 1 16 9.5V15',
+  /** A soft triangle: go on. */
+  play: 'M8 5.5v13l10.5-6.5z',
+  /** A speaker with two waves: the sound on. */
+  sound: 'M4 9.5h3.5l4.5-4v13l-4.5-4H4zM15.5 9.2a4 4 0 0 1 0 5.6M18.4 6.5a7.8 7.8 0 0 1 0 11',
+  /** The speaker crossed out: the sound off. */
+  soundOff: 'M4 9.5h3.5l4.5-4v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5',
 } as const;
 export const GLYPH_STROKE = 2.4;
 /** An icon of GLYPH as inline SVG, colored by the text around it. */
@@ -252,6 +263,12 @@ export class Hud {
   setShelf(on: boolean, pick = false): void {
     document.body.classList.toggle('shelf', on);
     document.body.classList.toggle('pick', on && pick);
+    for (const el of [this.card, this.list, this.score, this.bar, this.compare, this.end, this.reticle]) el.inert = on;
+  }
+
+  /** Paused, the game stands still under the pause menu: the washing HUD is out of reach and the reticle hides. */
+  setPaused(on: boolean): void {
+    document.body.classList.toggle('paused', on);
     for (const el of [this.card, this.list, this.score, this.bar, this.compare, this.end, this.reticle]) el.inert = on;
   }
 
@@ -614,7 +631,8 @@ export class Hud {
     const textW = Math.max(ctx.measureText(this.shownText).width, ctx.measureText('Points').width * 0.6);
     const h = 68 * s;
     const w = 10 * s + 48 * s + 12 * s + textW + 22 * s;
-    const x = ctx.canvas.width - 18 * s - w;
+    const right = document.body.classList.contains('ending') ? SCORE_RIGHT.ending : SCORE_RIGHT.play;
+    const x = ctx.canvas.width - right * s - w;
     const y = 18 * s;
     ctx.shadowColor = 'rgba(120, 60, 30, 0.18)';
     ctx.shadowBlur = 18 * s;
