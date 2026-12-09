@@ -10,11 +10,16 @@ import { NOZZLES, nozzleForKey, type Nozzle } from './nozzles';
 const dt = 1 / 60;
 const front = layoutAtlas(wallFrames()).find((p) => p.frame === FRAME.wall && p.axis === 4)!;
 const STRIP = { x0: 0.35, x1: 0.95, texel: 0.0025, seed: patchSeed(front.index) };
+/**
+ * The same strip on 5 mm texels, for measuring the area long strokes clean: the same area as on 2.5 mm, within 0.3%,
+ * in a quarter of the time. The footprints need the finer texels.
+ */
+const COARSE = { ...STRIP, texel: 0.005 };
 const INTO = new THREE.Vector3(0, 0, -1);
 
 /** A strip covered in grime only. */
-function grimy(): CpuMask {
-  const mask = new CpuMask(STRIP);
+function grimy(strip = STRIP): CpuMask {
+  const mask = new CpuMask(strip);
   mask.fill({ mud: 0, grime: 0.95, moss: 0 });
   return mask;
 }
@@ -45,12 +50,12 @@ describe('nozzles', () => {
     expect(nozzleForKey('3')).toBeNull();
   });
 
-  it('the 25° fan sprays an upright strip about six brick courses tall and 1.5 cm wide', () => {
+  it('the 25° fan sprays an upright strip about five brick courses tall and 1.5 cm wide', () => {
     const { w, h } = footprint(NOZZLES.fan25);
     expect(w).toBeGreaterThanOrEqual(0.0125);
     expect(w).toBeLessThanOrEqual(0.0175);
-    expect(h / courseHeight()).toBeGreaterThan(5.5);
-    expect(h / courseHeight()).toBeLessThan(6.5);
+    expect(h / courseHeight()).toBeGreaterThan(4.5);
+    expect(h / courseHeight()).toBeLessThan(5.5);
   });
 
   it('the 0° jet sprays a round spot about 2 cm across', () => {
@@ -74,8 +79,8 @@ describe('nozzles', () => {
         y = y - 0.1 < 0.15 ? 0.7 : y - 0.1;
       }
     }
-    const fan = grimy();
-    const jet = grimy();
+    const fan = grimy(COARSE);
+    const jet = grimy(COARSE);
     spray(fan, NOZZLES.fan25, path);
     spray(jet, NOZZLES.jet0, path);
     expect(fan.cleanCount()).toBeGreaterThan(jet.cleanCount() * 2);

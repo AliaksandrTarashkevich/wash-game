@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { aim, wallProxies, type Hit } from './aim';
-import { waterLanding } from './landing';
+import { aimDistance, waterLanding } from './landing';
 import { TABLE } from '../props';
 import { WALL } from '../wall';
 import { FRAME } from '../level1/frames';
@@ -40,6 +40,27 @@ describe('waterLanding', () => {
     expect(hit.dir.dot(spot.clone().sub(FRONT.nozzle).normalize())).toBeCloseTo(1, 6);
     expect(hit.splash.point.distanceTo(spot)).toBeLessThan(1e-4);
     expect(hit.splash.reach).toBeCloseTo(FAN, 6);
+    // Every slice of the fan, bottom to top, ends on the wall, about as far away as the middle.
+    expect(hit.sheet).toHaveLength(21);
+    for (const e of hit.sheet!) expect(Math.abs(e - 1)).toBeLessThan(0.05);
+  });
+
+  it('aimed just under the top, the part of the fan above the wall flies on over it', () => {
+    // 4 cm under the top, on the header's front face: the middle of the fan washes there, its upper part clears the top.
+    const spot = v(0.1, HEADER_TOP - 0.04, HEADER_FRONT);
+    const hit = waterLanding(toward(FRONT.eye, spot), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK);
+    expect(hit.kind).toBe('wash');
+    expect(hit.point.distanceTo(spot)).toBeLessThan(1e-4);
+    // Bottom up: the slices that meet the wall end on it; above the top they meet nothing near and fly on.
+    const flies = hit.sheet!.map((e) => !Number.isFinite(e));
+    const k = flies.indexOf(true);
+    expect(k).toBeGreaterThan(10);
+    expect(flies.slice(k).every(Boolean)).toBe(true);
+    for (const e of hit.sheet!.slice(0, k)) expect(Math.abs(e - 1)).toBeLessThan(0.05);
+    // Only the part that meets the wall splashes, not the part flying on above it. (The slices landing on the top
+    // surface cross the front face's plane up to 3 cm over the edge.)
+    expect(hit.splash.point.y + hit.splash.reach).toBeLessThan(HEADER_TOP + 0.05);
+    expect(hit.splash.point.y - hit.splash.reach).toBeLessThan(spot.y - 0.1);
   });
 
   it('stops at the first thing in the way: the camera sees past the near pillar, the nozzle does not', () => {
@@ -88,16 +109,45 @@ describe('waterLanding', () => {
     expect(splashTop).toBeLessThan(HEADER_TOP + 0.03);
     expect(hit.splash.point.y - hit.splash.reach).toBeGreaterThan(0.9);
     expect(hit.splash.reach).toBeLessThan(FAN);
+    // The slices that meet the wall end on it, no nearer than where the water first meets it; those above fly on.
+    const flies = hit.sheet!.map((e) => !Number.isFinite(e));
+    const k = flies.indexOf(true);
+    expect(k).toBeGreaterThan(0);
+    expect(flies.slice(k).every(Boolean)).toBe(true);
+    for (const e of hit.sheet!.slice(0, k)) {
+      expect(e).toBeGreaterThan(1 - 1e-6);
+      expect(e).toBeLessThan(1.05);
+    }
   });
 
-  it('the thin jet aimed just over the top misses the wall and flies on', () => {
-    const view = toward(FRONT.eye, v(0, 1.09, 0));
-    const hit = waterLanding(view, FRONT.nozzle, JET, proxies, TABLE.topR, DESK);
-    expect(hit.kind).toBe('solid');
+  it('the thin jet aimed just over the top misses the wall and flies on, fading out as when aimed at the sky', () => {
+    const over = v(0, 1.09, 0);
+    const hit = waterLanding(toward(FRONT.eye, over), FRONT.nozzle, JET, proxies, TABLE.topR, DESK);
+    // Not a landing on the desk far behind the diorama: it meets nothing near.
+    expect(hit.kind).toBe('none');
     expect(hit.frame).toBeNull();
-    // On the desk far behind the diorama.
+    const line = new THREE.Ray(FRONT.nozzle.clone(), over.clone().sub(FRONT.nozzle).normalize());
+    expect(line.distanceToPoint(hit.point)).toBeLessThan(1e-6);
+    expect(hit.point.distanceTo(FRONT.nozzle)).toBeGreaterThan(over.distanceTo(FRONT.nozzle) + 1);
+  });
+
+  it('the fan aimed well over the wall flies on whole and fades out, rather than landing on the desk far behind', () => {
+    const high = v(0, 1.4, 0);
+    const view = toward(FRONT.eye, high);
+    expect(aim(view, proxies, TABLE.topR, DESK).point.z).toBeLessThan(-3);
+    const hit = waterLanding(view, FRONT.nozzle, FAN, proxies, TABLE.topR, DESK);
+    expect(hit.kind).toBe('none');
+    expect(hit.frame).toBeNull();
+    expect(hit.point.distanceTo(FRONT.nozzle)).toBeGreaterThan(high.distanceTo(FRONT.nozzle) + 1);
+  });
+
+  it('aimed at the desk beside the table, the water still lands on the desk', () => {
+    // The camera's ray passes 1.5 m from the table's axis, clear of the base.
+    const desk = v(-1.6, DESK.bottom, 0.2);
+    const hit = waterLanding(toward(FRONT.eye, desk), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK);
+    expect(hit.kind).toBe('solid');
     expect(hit.point.y).toBeCloseTo(DESK.bottom, 5);
-    expect(hit.point.z).toBeLessThan(-2);
+    expect(hit.point.distanceTo(desk)).toBeLessThan(1);
   });
 
   it('aimed at the sky, the stream flies over the diorama along the line the player looks through', () => {
@@ -145,5 +195,34 @@ describe("waterLanding with a level's own shapes", () => {
     const hit = waterLanding(toward(FRONT.eye, spot), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, shape(behind));
     expect(hit.frame).toBe(FRAME.wall);
     expect(hit.point.distanceTo(spot)).toBeLessThan(1e-4);
+  });
+});
+
+describe('waterLanding, as the lance holds it', () => {
+  const proxies = wallProxies(WALL_Z);
+
+  it('measures how far along the view the player aims: to what it meets on the diorama', () => {
+    const spot = v(0.1, 0.5, FRONT_Z);
+    expect(aimDistance(toward(FRONT.eye, spot), proxies, TABLE.topR, DESK)).toBeCloseTo(spot.distanceTo(FRONT.eye), 4);
+  });
+
+  it('aims through the depth it is given: the water flies toward the point that far along the view', () => {
+    const spot = v(0.1, 0.5, FRONT_Z);
+    const view = toward(FRONT.eye, spot);
+    // Half a meter short of the wall, in the air: the aim's depth still catching up after crossing an edge.
+    const at = spot.distanceTo(FRONT.eye) - 0.5;
+    const hit = waterLanding(view, FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, undefined, { at });
+    expect(hit.kind).toBe('wash');
+    expect(hit.dir.dot(view.at(at, new THREE.Vector3()).sub(FRONT.nozzle).normalize())).toBeCloseTo(1, 6);
+  });
+
+  it('turned level, the whole strip lands just under the top: none of it flies over', () => {
+    const spot = v(0.1, HEADER_TOP - 0.04, HEADER_FRONT);
+    const hit = waterLanding(toward(FRONT.eye, spot), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, undefined, { turn: Math.PI / 2 });
+    expect(hit.kind).toBe('wash');
+    for (const e of hit.sheet!) expect(Math.abs(e - 1)).toBeLessThan(0.05);
+    // The splash runs level along the wall, the whole strip long.
+    expect(hit.splash.reach).toBeCloseTo(FAN, 6);
+    expect(Math.abs(hit.splash.point.y - spot.y)).toBeLessThan(0.01);
   });
 });

@@ -6,6 +6,7 @@ import { ATLAS } from './atlas';
 import { NOISE_GLSL, SPREAD, SPREAD_GLSL, START_GLSL } from './glsl';
 import { FEEL } from '../feel';
 import { NOZZLES } from '../spray/nozzles';
+import { fanFrame } from '../spray/hand';
 
 /**
  * What the mask passes need from a dirt atlas: its size, where every texel sits (position, normal + whether it counts,
@@ -44,14 +45,16 @@ export interface SprayStamp {
   /** The frame the spot is on. */
   frame: number;
   /**
-   * The nozzle's spot in the plane square to the stream, in meters: half its width across the stream and half its
-   * height along the fan, which stands upright. Round: a round spot of radius half[0].
+   * The nozzle's spot in the plane square to the stream, in meters: half its width across the fan's strip and half its
+   * length along it. Round: a round spot of radius half[0].
    */
   half: [number, number];
   round: boolean;
   /** How many passes each of its passes is worth. */
   power: number;
   wet: boolean;
+  /** How far the fan's strip is turned from upright around the stream, in radians: 0 upright, ±π/2 level (FanTurn). */
+  turn?: number;
 }
 
 /**
@@ -178,27 +181,19 @@ export const SETTLE = WET.dryTime + RUNOFF.max / RUNOFF.drain + 1;
 
 const OFF = new THREE.Vector3(100, 100, 100);
 const DOWN = new THREE.Vector3(0, -1, 0);
-const UP = new THREE.Vector3(0, 1, 0);
-const X = new THREE.Vector3(1, 0, 0);
-
-/** Level and square to the stream: the width of the fan's strip. */
-function acrossStream(dir: THREE.Vector3): THREE.Vector3 {
-  const a = new THREE.Vector3().crossVectors(dir, UP);
-  return a.lengthSq() < 1e-6 ? X.clone() : a.normalize();
-}
 
 /** The spray pass's inputs for one frame. Shared with the CPU twin of the pass that the tests run. */
 export function sprayInputs(dt: number, stamp: SprayStamp | null) {
   const drip = DRIP.speed * dt;
   const dir = stamp ? stamp.dir : DOWN;
-  const across = acrossStream(dir);
+  // Square to the stream, the fan's strip along `spread` and its width along `across`, turned as the lance is.
+  const { across, spread } = fanFrame(dir, stamp?.turn ?? 0);
   return {
     a: stamp ? stamp.a : OFF,
     b: stamp ? stamp.b : OFF,
     dir,
     across,
-    /** Square to the stream and as upright as it can be: the fan's strip stands along it. */
-    spread: new THREE.Vector3().crossVectors(across, dir).normalize(),
+    spread,
     half: stamp ? stamp.half : ([0, 0] as [number, number]),
     round: stamp?.round ?? false,
     power: stamp ? stamp.power : 0,

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { MeshHit } from '../spray/meshHit';
-import { LOB, lobTo, traceArc } from './lob';
+import { LOB, arcTo, lobTo, traceArc } from './lob';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -77,5 +77,37 @@ describe('traceArc', () => {
     const b = v(0, 0.05, -0.5);
     expect(traceArc(hits, a, a.clone().lerp(b, 0.5), b).hit?.key).toBe('post');
     expect(traceArc(hits, a, v(0, 0.6, 0), b).hit).toBeNull();
+  });
+});
+
+describe('arcTo', () => {
+  it('flies on past a spot in the air to what lies behind it', () => {
+    const hits = new MeshHit([{ mesh: wall(), key: 'wall' }]);
+    // Halfway to the wall, in the air: the aim's depth still easing over from something nearer.
+    const lob = arcTo(hits, v(0.05, 0.07, 0.4), v(0, 0.2, 0.2), LOB.lifts[0]);
+    expect(lob.hit?.key).toBe('wall');
+    expect(lob.p2.z).toBeCloseTo(0, 2);
+  });
+
+  it('with the lift the spot needs, lands where lobTo does', () => {
+    const roof = mesh(new THREE.PlaneGeometry(0.6, 0.5), 0, 0.6, -0.2, -THREE.MathUtils.degToRad(40));
+    const eave = mesh(new THREE.BoxGeometry(0.6, 0.02, 0.1), 0, 0.42, 0.0);
+    const hits = new MeshHit([{ mesh: roof, key: 'roof' }, { mesh: eave, key: null }]);
+    const target = aimed(hits, v(0, 1.4, 0.9), v(0, 0.62, -0.22));
+    const nozzle = v(0, 0.07, 0.25);
+    const need = lobTo(hits, nozzle, target);
+    const lob = arcTo(hits, nozzle, target.point, need.lift);
+    expect(lob.hit?.key).toBe('roof');
+    expect(lob.p2.distanceTo(need.p2)).toBeLessThan(0.005);
+    expect(lob.p1.distanceTo(need.p1)).toBeLessThan(0.02);
+    // Lifted less than it needs, the same arc stops on the eave.
+    expect(arcTo(hits, nozzle, target.point, LOB.lifts[0]).hit?.key ?? null).toBeNull();
+  });
+
+  it('meeting nothing, flies off toward the spot aimed at', () => {
+    const hits = new MeshHit([{ mesh: wall(), key: 'wall' }]);
+    const lob = arcTo(hits, v(0, 0.07, 0.4), v(2, 1.5, 0.4), LOB.lifts[0]);
+    expect(lob.hit).toBeNull();
+    expect(lob.p2.distanceTo(v(2, 1.5, 0.4))).toBeLessThan(1e-9);
   });
 });

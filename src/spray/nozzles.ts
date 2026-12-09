@@ -1,7 +1,7 @@
 import { FEEL } from '../feel';
 
 /**
- * The nozzles. The 25° fan sprays an upright strip (FEEL.strip tall, 30 cm unless the address says otherwise), so a
+ * The nozzles. The 25° fan sprays an upright strip (FEEL.strip tall, 25 cm unless the address says otherwise), so a
  * sweep sideways scrapes an even track: the tool for big areas. The 0° jet is a narrow round spot that hits hard: the
  * tool for stubborn spots and moss.
  */

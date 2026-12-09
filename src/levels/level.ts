@@ -7,7 +7,7 @@ import type { MeshDirtLook } from '../dirt/meshMaterial';
 import type { FrameSource } from '../dirt/surfaces';
 import type { PartAt } from '../parts';
 import type { Footing, Hit, Proxy } from '../spray/aim';
-import type { Landing } from '../spray/landing';
+import type { Hold, Landing } from '../spray/landing';
 import type { Nozzle } from '../spray/nozzles';
 import type { MeshDirtSpec } from './dirt';
 
@@ -112,8 +112,13 @@ export interface Walk {
   readonly moving: boolean;
   /** Where the stream starts, in world space: the tip of his lance. */
   nozzle(out: THREE.Vector3): THREE.Vector3;
-  /** Where the water lands when he aims along `view`, and the point its arc bends through (null: the stream's own bulge). */
-  land(view: THREE.Ray, reach: number): Landing & { bend: THREE.Vector3 | null };
+  /**
+   * Where the water lands when he aims along `view`, and the point its arc bends through (null: the stream's own
+   * bulge). `hold`: the depth along the view the aim eases to, and the frame's length, over which the arc eases.
+   */
+  land(view: THREE.Ray, reach: number, hold?: Hold): Landing & { bend: THREE.Vector3 | null };
+  /** How far along `view` he aims: to what it meets. */
+  aimDistance(view: THREE.Ray): number;
   /** The nozzles at his size, by id. */
   nozzles: Record<Nozzle['id'], Nozzle>;
   /** How much smaller than the wall's the splash is drawn. */
