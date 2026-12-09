@@ -26,8 +26,11 @@ export const WATER = {
   near: 2400,
   far: 600,
   jet: 1.4,
-  /** The crackle at its loudest, when the spot cuts into thick dirt, and how quickly it follows the dirt. */
-  grit: 0.18,
+  /**
+   * The crackle at its loudest, when the spot cuts into thick dirt, and how quickly it follows the dirt. Well under the
+   * wash: at 0.18 it sounded like radio static over the water.
+   */
+  grit: 0.05,
   gritFollow: 0.06,
   /** The soft drops of `?water=patter`: so many a second, this loud. */
   patter: { rate: 40, gain: 0.06 },
@@ -121,7 +124,7 @@ export function washBuffer(len: number, sampleRate: number, seed: number): Float
   return loopable(x, len, sampleRate);
 }
 
-/** Dry crackle: grains a millisecond or two long at random moments, 500 a second of uneven strength, between 0.8 and 3.5 kHz. */
+/** Dry crackle: grains a millisecond or two long at random moments, 500 a second of uneven strength, between 0.8 and 2.5 kHz. */
 export function crackleBuffer(len: number, sampleRate: number, seed: number): Float32Array<ArrayBuffer> {
   const rand = mulberry32(seed);
   const fade = Math.floor(sampleRate * 0.05);
@@ -137,7 +140,8 @@ export function crackleBuffer(len: number, sampleRate: number, seed: number): Fl
     for (let k = 0; k < decay * 5 && i0 + k < x.length; k++) x[i0 + k] += amp * (rand() * 2 - 1) * Math.exp(-k / decay);
   }
   filter(x, sampleRate, 'highpass', 800);
-  filter(x, sampleRate, 'lowpass', 3500);
+  filter(x, sampleRate, 'lowpass', 2500);
+  filter(x, sampleRate, 'lowpass', 2500);
   return loopable(x, len, sampleRate);
 }
 

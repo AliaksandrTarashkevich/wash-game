@@ -85,6 +85,67 @@ function seam(x: Float32Array): number {
   return Math.abs(x[0] - x[x.length - 1]) / most;
 }
 
+/** A biquad run over a copy of `x`, with the RBJ cookbook's coefficients `b` and `a` (a0 included). */
+function biquad(x: Float32Array, [b0, b1, b2]: number[], [a0, a1, a2]: number[]): Float32Array {
+  const y = new Float32Array(x.length);
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const y0 = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+    x2 = x1;
+    x1 = x[i];
+    y2 = y1;
+    y1 = y0;
+    y[i] = y0;
+  }
+  return y;
+}
+
+function highpass(freq: number, q: number): [number[], number[]] {
+  const w = (2 * Math.PI * freq) / SR;
+  const cos = Math.cos(w);
+  const alpha = Math.sin(w) / (2 * q);
+  return [
+    [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2],
+    [1 + alpha, -2 * cos, 1 - alpha],
+  ];
+}
+
+/** A high shelf: `db` louder from about `freq` up. */
+function highShelf(freq: number, db: number, q: number): [number[], number[]] {
+  const A = Math.pow(10, db / 40);
+  const w = (2 * Math.PI * freq) / SR;
+  const cos = Math.cos(w);
+  const s = (Math.sqrt(A) * Math.sin(w)) / q;
+  return [
+    [A * (A + 1 + (A - 1) * cos + s), -2 * A * (A - 1 + (A + 1) * cos), A * (A + 1 + (A - 1) * cos - s)],
+    [A + 1 - (A - 1) * cos + s, 2 * (A - 1 - (A + 1) * cos), A + 1 - (A - 1) * cos - s],
+  ];
+}
+
+function rms(x: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+  return Math.sqrt(sum / x.length);
+}
+
+/**
+ * How loud a sound is heard when it plays at `gain`, in dB: its RMS after the K-weighting loudness meters use
+ * (ITU-R BS.1770): a high-pass at 38 Hz and 4 dB more from about 1.5 kHz up, where the ear is keener.
+ */
+function heard(x: Float32Array, gain: number): number {
+  const k = biquad(biquad(x, ...highShelf(1500, 4, Math.SQRT1_2)), ...highpass(38, 0.5));
+  return 20 * Math.log10(gain * rms(k));
+}
+
+/** The share of a sound's energy above `freq` (two Butterworth high-passes, 24 dB an octave). */
+function shareAbove(x: Float32Array, freq: number): number {
+  const hp = highpass(freq, Math.SQRT1_2);
+  return (rms(biquad(biquad(x, ...hp), ...hp)) / rms(x)) ** 2;
+}
+
 describe('the water', () => {
   const wash = washBuffer(SR * 2, SR, 1);
   const crackle = crackleBuffer(SR * 2, SR, 2);
@@ -100,6 +161,16 @@ describe('the water', () => {
   it('crackles brighter than the wash, while dirt comes off', () => {
     expect(peak(crackle)).toBeCloseTo(1, 6);
     expect(roughness(crackle)).toBeGreaterThan(roughness(wash) * 2);
+  });
+
+  // At 0.18, up to 3.5 kHz, the crackle measured 7 dB under the wash, yet to Alex it was loud, like radio static over
+  // the water (2026-12-09): the ear is keener to crackles than a loudness meter. So it is three to four times quieter.
+  it('crackles well under the wash, even where dirt is thickest', () => {
+    expect(heard(crackle, WATER.grit)).toBeLessThan(heard(wash, WATER.wash) - 16);
+  });
+
+  it('crackles a little duller than radio static, mostly under 3 kHz', () => {
+    expect(shareAbove(crackle, 3000)).toBeLessThan(0.1);
   });
 
   it('loops without a seam', () => {
