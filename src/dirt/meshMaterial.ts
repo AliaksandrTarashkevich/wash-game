@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { NOISE_GLSL, SPREAD_GLSL } from './glsl';
 import { NOISE3_GLSL } from './glsl3';
+import { FOAM_COLOR, patchFoamShader } from './foamLook';
 import { GLOW_LOOK, type DirtLook } from './material';
 
 /**
@@ -142,6 +143,10 @@ w_col = mix(w_col, w_mud, w_vis.r);
 w_col = mix(w_col, w_moss, w_vis.b);
 float wWet = w_wet;
 float w_left = max(w_vis.r, max(w_vis.g, w_vis.b));
+#ifdef W_SOAP
+vec3 w_foamP = w_sp;
+${FOAM_COLOR}
+#endif
 // The dirt darkens under its glow, so the glow's own color reads.
 w_col *= 1.0 - uGlowLook.z * uGlow * w_left;
 // Wet things look deeper and richer, then lighten again as they dry.
@@ -213,8 +218,10 @@ export function patchMeshDirtMaterial(mat: THREE.MeshStandardMaterial, look: Mes
         '#include <roughnessmap_fragment>',
         '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.3, wGloss), 0.14, wWet);',
       );
+    if (look.foam) patchFoamShader(shader, look.foam, look.time);
   };
-  const key = `mesh-dirt-v1:${hash(paint)}`;
+  if (look.foam) mat.defines = { ...mat.defines, W_SOAP: '' };
+  const key = `mesh-dirt-v1:${hash(paint)}${look.foam ? ':soap' : ''}`;
   mat.customProgramCacheKey = () => key;
   mat.needsUpdate = true;
 }

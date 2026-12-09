@@ -3,6 +3,8 @@
  * IndexedDB, one record per level, and put back before the first frame.
  */
 
+import { decodeSoap, encodeSoap, type SoapSave } from './soap/save';
+
 /** version: bump when the record changes; after: seconds after the spray stops before saving. */
 export const SAVE = { version: 1, after: 2 };
 
@@ -18,6 +20,8 @@ export interface LevelState {
   done: number[];
   /** [wash time, percent] per reading kept (WashHistory.samples). */
   history: [number, number][];
+  /** A two-stage wash (src/soap/): its stage and foam. None on a level that doesn't soap first. */
+  soap?: SoapSave;
 }
 
 /** Where saves go: IndexedDB in the browser (idbStore), a map in tests. */
@@ -58,6 +62,7 @@ export function encode(s: LevelState): Record<string, unknown> {
     score: { total: s.score.total, level: s.score.level },
     done: [...s.done],
     history: s.history.map(([t, p]) => [t, p]),
+    ...(s.soap ? { soap: encodeSoap(s.soap) } : {}),
   };
 }
 
@@ -77,6 +82,7 @@ export function decode(rec: unknown, layout: string, maskBytes: number): LevelSt
   if (!score || !isNum(score.total) || !isNum(score.level)) return null;
   if (!Array.isArray(r.done) || !r.done.every((p) => Number.isInteger(p))) return null;
   if (!Array.isArray(r.history) || !r.history.every((h) => Array.isArray(h) && h.length === 2 && h.every(isNum))) return null;
+  const soap = decodeSoap(r.soap, maskBytes / 4);
   return {
     layout,
     mask: new Uint8Array(mask),
@@ -84,6 +90,7 @@ export function decode(rec: unknown, layout: string, maskBytes: number): LevelSt
     score: { total: score.total, level: score.level },
     done: [...(r.done as number[])],
     history: (r.history as [number, number][]).map(([t, p]) => [t, p]),
+    ...(soap ? { soap } : {}),
   };
 }
 

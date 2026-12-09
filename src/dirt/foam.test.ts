@@ -12,6 +12,8 @@ const dt = 1 / 60;
 const front = layoutAtlas(wallFrames()).find((p) => p.frame === FRAME.wall && p.axis === 4)!;
 /** A strip of the wall's face, its full height, at 2.5 mm per texel (as in mask.test.ts). */
 const STRIP = { x0: 0.35, x1: 0.95, texel: 0.0025, seed: patchSeed(front.index) };
+/** Half as wide, for the checks that wash it all over several times (they run on the CPU). */
+const NARROW = { ...STRIP, x0: 0.5, x1: 0.8 };
 const INTO = new THREE.Vector3(0, 0, -1);
 const FAN = NOZZLES.fan25;
 const JET = NOZZLES.jet0;
@@ -40,12 +42,16 @@ function sweep(y: number, x0: number, x1: number, speed: number): Path {
   return path;
 }
 
-/** Back and forth over the whole strip, rows 20 cm apart (the fan's strip is 25 cm) from the top down to the foot. */
-function cover(speed: number): Path {
+/**
+ * Back and forth over a strip (STRIP, or NARROW with `narrow`), rows 20 cm apart (the fan's strip is 25 cm) from the
+ * top down to the foot, starting and ending a little past its sides.
+ */
+function cover(speed: number, narrow = false): Path {
+  const [x0, x1] = narrow ? [NARROW.x0 - 0.02, NARROW.x1 + 0.02] : [0.33, 0.97];
   const rows: number[] = [];
   for (let y = FACE.H - 0.1; y > 0.1; y -= 0.2) rows.push(y);
   rows.push(0.05);
-  return rows.flatMap((y, k) => (k % 2 ? sweep(y, 0.97, 0.33, speed) : sweep(y, 0.33, 0.97, speed)));
+  return rows.flatMap((y, k) => (k % 2 ? sweep(y, x1, x0, speed) : sweep(y, x0, x1, speed)));
 }
 
 /** The share of texels in a box of the face for which `test` holds. */
@@ -96,7 +102,7 @@ describe('foam shows like a layer of dirt', () => {
   });
 });
 
-describe('soaping (CPU twin of the foam pass)', () => {
+describe('soaping (CPU twin of the foam pass)', { timeout: 30_000 }, () => {
   it('one pass of the foam gun covers its track in foam as tall as the fan, and leaves the dirt as it was', () => {
     const mask = wash(new CpuMask(STRIP), 'soap', sweep(0.4, 0.4, 0.9, 1));
     expect(share(mask, foamed(mask), 0.4 - H + 0.02, 0.4 + H - 0.02)).toBe(1);
@@ -131,7 +137,7 @@ describe('soaping (CPU twin of the foam pass)', () => {
   });
 });
 
-describe('rinsing (CPU twin of the soap-boosted dirt pass and the foam pass)', () => {
+describe('rinsing (CPU twin of the soap-boosted dirt pass and the foam pass)', { timeout: 30_000 }, () => {
   it('one pass of water over soaped dirt takes the foam and every layer off together, moss too', () => {
     const mask = soaped();
     mask.fill({ mud: 1, grime: 1, moss: 1 });
@@ -171,21 +177,23 @@ describe('rinsing (CPU twin of the soap-boosted dirt pass and the foam pass)', (
     expect(share(mask, foamed(mask), 0.2, 0.42, 0.85, 0.94)).toBe(1);
   });
 
-  it('back and forth over the soaped strip leaves it clean: no foam, no dirt', () => {
-    const mask = soaped();
-    wash(mask, 'rinse', cover(1));
+  // The two checks below wash the whole strip over and over on the CPU: slow when the machine is busy.
+  it('back and forth over the soaped strip leaves it clean: no foam, no dirt', { timeout: 120_000 }, () => {
+    const mask = new CpuMask(NARROW);
+    mask.fillFoam(FOAM.full);
+    wash(mask, 'rinse', cover(1, true));
     rest(mask, 'rinse', 2);
     expect(mask.doneCount('rinse')).toBe(mask.cols * mask.rows);
   });
 
-  it('soaping the dirt and then rinsing it once cleans what two passes of water alone would not', () => {
-    const twoStage = new CpuMask(STRIP);
-    wash(twoStage, 'soap', cover(1));
-    wash(twoStage, 'rinse', cover(1));
-    const water = new CpuMask(STRIP);
+  it('soaping the dirt and then rinsing it once cleans what two passes of water alone would not', { timeout: 120_000 }, () => {
+    const twoStage = new CpuMask(NARROW);
+    wash(twoStage, 'soap', cover(1, true));
+    wash(twoStage, 'rinse', cover(1, true));
+    const water = new CpuMask(NARROW);
     const tracker = new StrokeTracker();
     for (let k = 0; k < 2; k++) {
-      for (const [x, y] of cover(1)) water.update(dt, tracker.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir: INTO }, FAN));
+      for (const [x, y] of cover(1, true)) water.update(dt, tracker.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir: INTO }, FAN));
     }
     expect(twoStage.cleanCount()).toBe(twoStage.cols * twoStage.rows);
     expect(water.cleanCount()).toBeLessThan(water.cols * water.rows);

@@ -25,6 +25,11 @@ export interface Level {
   saveKey: string;
   /** The file "Save photo" downloads. */
   photo: string;
+  /**
+   * A two-stage wash (src/soap/): the nozzle is a foam gun until every part is soaped to 100%, then the water rinses
+   * foam and dirt off together. Off when left out; ?soap turns it on for any level, to try it.
+   */
+  soap?: boolean;
   /** Builds the diorama; may load models first. Called once per page. */
   build(kit: LevelKit): Diorama | Promise<Diorama>;
 }
