@@ -289,19 +289,21 @@ function buildDaisies(rnd: () => number, wallZ: number, under: number): THREE.Gr
     if (i === 0) shape.moveTo(Math.cos(t) * r, Math.sin(t) * r);
     else shape.lineTo(Math.cos(t) * r, Math.sin(t) * r);
   }
-  const petals = new THREE.InstancedMesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.6, side: THREE.DoubleSide }), 44);
-  const hearts = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshStandardMaterial({ color: '#f5c02a', roughness: 0.6 }), 44);
+  // They grow between r0 and 0.9 from the axis: as many as the lawn there has room for.
+  const r0 = Math.max(0.3, under + 0.02);
+  const count = Math.max(0, Math.round((44 * (0.81 - r0 * r0)) / 0.72));
+  const petals = new THREE.InstancedMesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.6, side: THREE.DoubleSide }), count);
+  const hearts = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshStandardMaterial({ color: '#f5c02a', roughness: 0.6 }), count);
   const q = new THREE.Quaternion();
   for (let i = 0; i < petals.count; i++) {
     let x = 0;
     let z = 0;
-    let r = 0;
     do {
       const a = rnd() * Math.PI * 2;
-      r = 0.3 + Math.sqrt(rnd()) * 0.6;
+      const r = r0 + Math.sqrt(rnd()) * (0.9 - r0);
       x = Math.cos(a) * r;
       z = Math.sin(a) * r;
-    } while ((z < wallZ + 0.15 && Math.abs(x) < 0.9) || r < under + 0.02);
+    } while (z < wallZ + 0.15 && Math.abs(x) < 0.9);
     const s = 0.009 + rnd() * 0.006;
     const y = TOP + 0.012 + rnd() * 0.008;
     q.setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.5, rnd() * 6, (rnd() - 0.5) * 0.5));
