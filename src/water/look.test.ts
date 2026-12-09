@@ -1,20 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { DROPS_CAP, MIST_CAP, STREAM_DROPS_CAP, WATER_LOOKS, WATER_ORDER, cycleWaterLook, waterLookIn, withWaterLook } from './look';
+import {
+  DROPS_CAP,
+  MIST_CAP,
+  STREAM_DROPS_CAP,
+  WATER_KEY,
+  WATER_LOOKS,
+  WATER_ORDER,
+  cycleWaterLook,
+  startingWaterLook,
+  storeWaterLook,
+  waterLookIn,
+  withWaterLook,
+} from './look';
 
 describe('water look switch', () => {
-  it('opens with the look the game had, when the address names none', () => {
-    expect(waterLookIn('')).toBe('now');
-    expect(waterLookIn('?level=cottage&mute')).toBe('now');
+  it('finds no look in an address that names none', () => {
+    expect(waterLookIn('')).toBeNull();
+    expect(waterLookIn('?level=cottage&mute')).toBeNull();
   });
 
-  it('takes ?water=<id> for any look it knows, and the look it had for anything else', () => {
+  it('takes ?water=<id> for any look it knows, and nothing else', () => {
     expect(waterLookIn('?water=real')).toBe('real');
     expect(waterLookIn('?level=cottage&water=diorama&shot')).toBe('diorama');
-    expect(waterLookIn('?water=nonsense')).toBe('now');
+    expect(waterLookIn('?water=nonsense')).toBeNull();
   });
 
   it("leaves ?water=patter to the sound, and still finds a look named beside it", () => {
-    expect(waterLookIn('?water=patter')).toBe('now');
+    expect(waterLookIn('?water=patter')).toBeNull();
     expect(waterLookIn('?water=patter&water=glass')).toBe('glass');
   });
 
@@ -35,6 +47,44 @@ describe('water look switch', () => {
     expect(p.has('mute')).toBe(true);
     expect(waterLookIn(s)).toBe('glass');
     expect(waterLookIn(withWaterLook('', 'impact'))).toBe('impact');
+  });
+});
+
+describe('the player picks the water', () => {
+  const kept = (v: string | null) => ({ getItem: (k: string) => (k === WATER_KEY ? v : null) });
+
+  it('starts with the look the address names, else the one V picked last time, else the water as it was', () => {
+    expect(startingWaterLook('?water=glass', kept('real'))).toBe('glass');
+    expect(startingWaterLook('', kept('real'))).toBe('real');
+    expect(startingWaterLook('?water=patter', kept('diorama'))).toBe('diorama');
+    expect(startingWaterLook('', kept('nonsense'))).toBe('now');
+    expect(startingWaterLook('', kept(null))).toBe('now');
+    expect(startingWaterLook('', null)).toBe('now');
+    const refuses = {
+      getItem: (): string | null => {
+        throw new Error('storage turned off');
+      },
+    };
+    expect(startingWaterLook('', refuses)).toBe('now');
+  });
+
+  it('keeps the pick for the next visit, where the browser allows it', () => {
+    const m = new Map<string, string>();
+    const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+    storeWaterLook(s, 'impact');
+    expect(m.get(WATER_KEY)).toBe('impact');
+    expect(startingWaterLook('', s)).toBe('impact');
+    const full = {
+      setItem: (): void => {
+        throw new Error('quota');
+      },
+    };
+    expect(() => storeWaterLook(full, 'real')).not.toThrow();
+    expect(() => storeWaterLook(null, 'real')).not.toThrow();
+  });
+
+  it('names each look in a word for the player', () => {
+    expect(WATER_ORDER.map((id) => WATER_LOOKS[id].name)).toEqual(['Classic', 'Real', 'Diorama', 'Ribbon', 'Impact', 'Glass']);
   });
 });
 

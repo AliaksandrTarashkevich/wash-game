@@ -32,7 +32,7 @@ export const isGesture = (key: string): boolean => key.includes(' ');
  * trackpad or a touch screen, come after the keys.
  */
 export function keyLine(view: string, fps: number): KeyChip[] {
-  const chips = parseKeys(`Click: spray on / off · Space: hold to spray · 1 / 2: nozzle · ${view} · G: glow · M: water sound · F: ${fps} fps · Esc: pause`);
+  const chips = parseKeys(`Click: spray on / off · Space: hold to spray · 1 / 2: nozzle · ${view} · G: glow · M: water sound · V: water style · F: ${fps} fps · Esc: pause`);
   const gesture = (c: KeyChip) => c.keys.some(isGesture);
   return [...chips.filter((c) => !gesture(c)), ...chips.filter(gesture)];
 }
