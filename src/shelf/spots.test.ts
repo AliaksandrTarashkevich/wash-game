@@ -57,9 +57,15 @@ describe('the plaque under a spot', () => {
     expect(plaqueFor(w, 0)).toEqual({ title: 'Garden wall', stars: 0, note: null });
   });
 
-  it('says only "Soon" for a level not built yet', () => {
-    const [, p] = shelfSpots([wall], 'wall');
-    expect(plaqueFor(p, 0)).toEqual({ title: null, stars: null, note: 'Soon' });
+  it('names what waits under the cloth of a level not built yet, with no stars', () => {
+    const [, p, c] = shelfSpots([wall], 'wall');
+    expect(plaqueFor(p, 0)).toEqual({ title: 'Muddy pig', stars: null, note: null });
+    expect(plaqueFor(c, 0)).toEqual({ title: 'Cottage', stars: null, note: null });
+  });
+
+  it('says only "Soon" for a level it knows nothing of', () => {
+    const [, boat] = shelfSpots([wall], 'wall', ['wall', 'boat']);
+    expect(plaqueFor(boat, 0)).toEqual({ title: null, stars: null, note: 'Soon' });
   });
 });
 

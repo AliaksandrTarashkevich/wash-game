@@ -48,6 +48,7 @@ import { Hub, flightPose, shelfOpacity, smootherstep } from './shelf/hub';
 import { Shelf } from './shelf/shelf';
 import { BestStars } from './shelf/stars';
 import { figurineScale, shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
+import { soonHint } from './shelf/menu';
 
 // One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -647,7 +648,7 @@ function clickShelf(i: number | null): void {
   const spot = spots[i];
   if (spot.kind === 'soon') {
     shelf.wiggle(i);
-    hud.showHint('Coming soon');
+    hud.showHint(soonHint(spot));
   } else if (spot.kind === 'elsewhere') {
     const p = new URLSearchParams(location.search);
     p.delete('shelf');

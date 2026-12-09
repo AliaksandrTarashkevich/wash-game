@@ -4,6 +4,7 @@ import { ICON, ICONS } from '../hud';
 import { woodTexture } from '../textures';
 import { clothGeometry, type ClothShape } from './cloth';
 import type { Pose } from './hub';
+import { RIBBON } from './menu';
 import { PLAQUE, POP, SHELF, plaqueFor, plaqueStars, type Spot } from './spots';
 
 const FONT = 'ui-rounded, "Arial Rounded MT Bold", "SF Pro Rounded", system-ui, sans-serif';
@@ -14,6 +15,12 @@ const PX = { w: 1024, h: Math.round((1024 * PLAQUE.h) / PLAQUE.w) };
 const HOVER = { lift: 0.035, ease: 0.08 };
 /** A covered spot shivers when clicked, for this long. */
 const WIGGLE = 0.6;
+/**
+ * The "Coming soon" ribbon across the cloth of a level not built yet, in meters: its length and width, how high its
+ * middle runs above the plank, how far it stands off the cloth, how deep its swallowtail ends are cut, and its tilt
+ * (radians, every other one the other way). It is cast onto the cloth in `cols` columns.
+ */
+const RIBBON_LOOK = { w: 0.46, h: 0.082, y: 0.1, gap: 0.008, notch: 0.034, tilt: 0.07, cols: 40, color: ['#2f86d0', '#1f64a6'] };
 
 /** The cloth's color and shape over each level not on the table. */
 const COVER: Record<string, { shape: ClothShape; color: string; yaw: number }> = {
@@ -52,6 +59,118 @@ function weave(): THREE.CanvasTexture {
   t.repeat.set(40, 40);
   t.anisotropy = 8;
   return t;
+}
+
+/** The ribbon's cloth: a blue band, a stitched seam along each edge, and the words in cream. */
+function ribbonTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = Math.round((w * RIBBON_LOOK.h) / RIBBON_LOOK.w);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('2D canvas is not available');
+  const band = ctx.createLinearGradient(0, 0, 0, h);
+  band.addColorStop(0, RIBBON_LOOK.color[0]);
+  band.addColorStop(1, RIBBON_LOOK.color[1]);
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(255, 248, 238, 0.55)';
+  ctx.lineWidth = 5;
+  ctx.setLineDash([22, 14]);
+  for (const f of [0.14, 0.86]) {
+    ctx.beginPath();
+    ctx.moveTo(0, h * f);
+    ctx.lineTo(w, h * f);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.font = `800 ${Math.round(h * 0.42)}px ${FONT}`;
+  ctx.letterSpacing = `${Math.round(h * 0.05)}px`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const words = RIBBON.toUpperCase();
+  ctx.fillStyle = 'rgba(16, 52, 92, 0.4)';
+  ctx.fillText(words, w / 2, h * 0.54 + 4);
+  ctx.fillStyle = '#fff8ee';
+  ctx.fillText(words, w / 2, h * 0.54);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/**
+ * A ribbon across the front of a cloth, as if tied round it: a strip in three rows, each column cast onto the cloth
+ * from the front and set a little off it, so it follows the drape; its ends cut in a swallowtail. Made in the cloth's
+ * own space (the cloth placed, its parent not moved yet), to ride along when the cloth lifts or shivers.
+ */
+function ribbonOn(cloth: THREE.Mesh, x: number, tilt: number, material: THREE.Material): THREE.Mesh {
+  const { w, h, y, gap, notch, cols } = RIBBON_LOOK;
+  cloth.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster();
+  const toward = new THREE.Vector3(0, 0, -1);
+  const from = new THREE.Vector3();
+  const rows = [0, 0.5, 1];
+  const cos = Math.cos(tilt);
+  const sin = Math.sin(tilt);
+  const at: { x: number; y: number }[][] = [];
+  const depth: (number | null)[][] = [];
+  const uv: number[] = [];
+  for (const v of rows) {
+    const row: { x: number; y: number }[] = [];
+    const zs: (number | null)[] = [];
+    for (let k = 0; k <= cols; k++) {
+      // The swallowtail: the middle of each end sits back along the strip.
+      const end = v === 0.5 && (k === 0 || k === cols);
+      const u = end ? (k === 0 ? notch / w : 1 - notch / w) : k / cols;
+      const along = (u - 0.5) * w;
+      const across = (v - 0.5) * h;
+      const p = { x: x + along * cos - across * sin, y: SHELF.top + y + along * sin + across * cos };
+      ray.set(from.set(p.x, p.y, SHELF.z + 2), toward);
+      zs.push(ray.intersectObject(cloth, false)[0]?.point.z ?? null);
+      row.push(p);
+      uv.push(u, v);
+    }
+    at.push(row);
+    depth.push(zs);
+  }
+  // Where a ray misses (past the cloth's side), the strip keeps the depth of the nearest hit; then it is eased along
+  // its length, never into the cloth.
+  const position: number[] = [];
+  const local = new THREE.Vector3();
+  at.forEach((row, j) => {
+    const zs = depth[j];
+    const hits = zs.flatMap((z, k) => (z === null ? [] : [k]));
+    const filled = zs.map((z, k) => {
+      if (z !== null) return z;
+      if (hits.length === 0) return cloth.position.z + 0.2;
+      const near = hits.reduce((a, b) => (Math.abs(b - k) < Math.abs(a - k) ? b : a));
+      return zs[near] as number;
+    });
+    row.forEach((p, k) => {
+      const window = filled.slice(Math.max(0, k - 2), k + 3);
+      const eased = window.reduce((a, b) => a + b, 0) / window.length;
+      local.set(p.x, p.y, Math.max(eased, filled[k]) + gap);
+      cloth.worldToLocal(local);
+      position.push(local.x, local.y, local.z);
+    });
+  });
+  const index: number[] = [];
+  const n = cols + 1;
+  for (let j = 0; j < rows.length - 1; j++) {
+    for (let k = 0; k < cols; k++) {
+      const a = j * n + k;
+      const c = a + n;
+      index.push(a, a + 1, c + 1, a, c + 1, c);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  return new THREE.Mesh(geometry, material);
 }
 
 /** The figurine of the level on the table stands turned a little toward the middle. */
@@ -93,6 +212,7 @@ export class Shelf {
     this.group.add(plank);
 
     const threads = weave();
+    const ribbon = spots.some((s) => s.kind === 'soon') ? ribbonTexture() : null;
     const backing = this.material(new THREE.MeshStandardMaterial({ map: wood, color: new THREE.Color(0.7, 0.62, 0.54), roughness: 0.6 }));
     const front = SHELF.z + SHELF.depth / 2;
     spots.forEach((spot, i) => {
@@ -138,6 +258,11 @@ export class Shelf {
       );
       cloth.position.set(spot.x, SHELF.top, SHELF.z - 0.02);
       cloth.rotation.y = cover.yaw;
+      // A level not built yet wears a ribbon: coming soon.
+      if (spot.kind === 'soon' && ribbon) {
+        const look = this.material(new THREE.MeshStandardMaterial({ map: ribbon, roughness: 0.55, emissive: '#ffffff', emissiveMap: ribbon, emissiveIntensity: 0.2 }));
+        cloth.add(ribbonOn(cloth, spot.x, (i % 2 === 0 ? 1 : -1) * RIBBON_LOOK.tilt, look));
+      }
       this.group.add(cloth);
       this.covers.push(cloth);
     });
@@ -226,7 +351,7 @@ export class Shelf {
     });
   }
 
-  /** Paints plaque i: the level's name over three stars, or "Soon". */
+  /** Paints plaque i: the level's name over three stars; for a level not built yet, its name alone, or "Soon". */
   private paint(i: number): void {
     const { ctx, tex, stars, popFrom, pop } = this.plaques[i];
     const text = plaqueFor(this.spots[i], stars);
@@ -245,6 +370,10 @@ export class Shelf {
       ctx.fillStyle = '#9a7a60';
       ctx.font = `700 ${Math.round(h * 0.44)}px ${FONT}`;
       ctx.fillText(text.note, w / 2, h * 0.53);
+    } else if (text.stars === null) {
+      ctx.fillStyle = '#9a7a60';
+      ctx.font = `700 ${Math.round(h * 0.36)}px ${FONT}`;
+      ctx.fillText(text.title ?? '', w / 2, h * 0.53);
     } else {
       ctx.fillStyle = INK;
       ctx.font = `700 ${Math.round(h * 0.33)}px ${FONT}`;

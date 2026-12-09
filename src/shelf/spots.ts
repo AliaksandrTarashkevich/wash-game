@@ -26,6 +26,9 @@ export const PLAQUE = { w: 0.46, h: 0.13, thick: 0.018 };
 /** The places on the shelf, left to right: the levels as they come in the game. */
 export const SHELF_ORDER = ['wall', 'pig', 'cottage'];
 
+/** What waits under the cloth of a level not built yet: its name, as the level itself will call it. */
+export const UPCOMING: Record<string, string> = { pig: 'Muddy pig', cottage: 'Cottage' };
+
 /**
  * live: the level loaded on this page, its own diorama standing there. elsewhere: a level of the game not loaded on
  * this page; a click opens it. soon: a place for a level not built yet, under a cloth.
@@ -56,9 +59,15 @@ export function figurineScale(size: { x: number; y: number; z: number }): number
   return Math.min(SHELF.fit / Math.max(size.x, size.z), SHELF.tall / size.y);
 }
 
-/** What the plaque in front of a spot says: the level's name and its best stars, or only "Soon". */
+/**
+ * What the plaque in front of a spot says: the level's name and its best stars; under a cloth, the name of what is
+ * coming, with no stars, or only "Soon" when the shelf doesn't know.
+ */
 export function plaqueFor(spot: Spot, best: number): { title: string | null; stars: number | null; note: string | null } {
-  if (spot.kind === 'soon') return { title: null, stars: null, note: 'Soon' };
+  if (spot.kind === 'soon') {
+    const coming = UPCOMING[spot.id] ?? null;
+    return { title: coming, stars: null, note: coming ? null : 'Soon' };
+  }
   return { title: spot.title, stars: best, note: null };
 }
 
