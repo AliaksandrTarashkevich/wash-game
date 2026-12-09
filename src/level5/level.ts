@@ -16,6 +16,13 @@ import { DishVoice } from './sounds';
 import { buildStand } from './stand';
 
 /**
+ * The board on the kitchen counter, and only the kitchen: the pile and the rack stand in it, so the world key (B, from
+ * level-looks) must not swap it away. `worlds: []` says so once LevelLook has the field; until then it rides along
+ * unread (a named object, so TypeScript doesn't refuse the extra field), and it needs no line when the two meet.
+ */
+const LOOK = { base: 'wood', backdrop: 'kitchen', worlds: [] } as const;
+
+/**
  * Level 5: the washing-up. A set of dishes waits dirty in a pile on the kitchen counter. One at a time a dish flies to
  * the stand in the middle of the turntable; washed clean it squeaks, sparkles and flies to the drying rack, and the
  * next one flies in. After the sixth, the big plate with a picture under its gravy, the rack gleams. No timer, nothing
@@ -26,7 +33,7 @@ export const dishes: Level = {
   title: 'The dishes',
   saveKey: 'dishes',
   photo: 'the-dishes.png',
-  look: { base: 'wood', backdrop: 'kitchen' },
+  look: LOOK,
   build,
 };
 
