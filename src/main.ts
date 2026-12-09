@@ -205,8 +205,6 @@ scene.add(sun, sun.target);
 const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
 rim.position.set(2.4, 1.7, -2.2);
 scene.add(rim);
-// Both worlds this page can show, the shelf's and the level's, are painted and compiled now: the cut doesn't stutter.
-for (const l of [null, level]) warmUp(renderer, camera, scene, world.prepare(l).group);
 
 // The diorama turns with its base.
 const turntable = new THREE.Group();
@@ -219,6 +217,9 @@ const best = new BestStars(storage);
 const spots = shelfSpots(LEVELS, level.id);
 const shelf = new Shelf(spots, (id) => best.get(id));
 scene.add(shelf.group);
+// Both worlds this page can show, the shelf's and the level's, are painted and compiled now, for every light the scene
+// holds (the lamp's too): the cut between them doesn't stutter.
+for (const l of [null, level]) warmUp(renderer, camera, scene, world.prepare(l).group);
 const liveSpot = spots.findIndex((s) => s.kind === 'live');
 const figure = figurineScale(new THREE.Box3().setFromObject(diorama.root).getSize(new THREE.Vector3()));
 // The hints over the shelf point just over the figurine: how tall it stands there (its box is the turntable's own).

@@ -70,7 +70,8 @@ export class World {
 
 /**
  * Compiles a world's shaders and uploads its pictures before it is first put up, so the cut to it doesn't stutter.
- * The scene gives the lights the shaders are compiled for.
+ * The scene gives the lights the shaders are compiled for. They are compiled for drawing into a buffer, as the game
+ * draws its scene (the effects come after), not straight onto the screen: that would be another program.
  */
 export function warmUp(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene, group: THREE.Object3D): void {
   group.traverse((o) => {
@@ -79,5 +80,12 @@ export function warmUp(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scen
       for (const v of Object.values(m)) if ((v as THREE.Texture)?.isTexture) renderer.initTexture(v as THREE.Texture);
     }
   });
-  renderer.compileAsync(group, camera, scene).catch(() => {});
+  const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  const before = renderer.getRenderTarget();
+  renderer.setRenderTarget(buffer);
+  renderer
+    .compileAsync(group, camera, scene)
+    .catch(() => {})
+    .finally(() => buffer.dispose());
+  renderer.setRenderTarget(before);
 }

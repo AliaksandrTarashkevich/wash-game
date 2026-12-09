@@ -2,14 +2,17 @@ import * as THREE from 'three';
 import { mulberry32 } from '../rand';
 import { LOOK_NOISE } from './glsl';
 import { blob, blur, canvas2d, toTexture } from './paint';
+import { contactShadowTexture } from '../textures';
 import type { Backdrop } from './types';
 
-// Background "sky": the diorama floats like a little island over a sea of clouds in the late afternoon.
-// The sea is a shader that drifts slowly and runs out to the horizon; the puffs rising out of it are
-// painted cards; the sky is a dome drawn behind everything. Sea and dome share one sky colour, so the
-// far haze meets the horizon without a seam.
+// The world "over the clouds": the diorama floats like a little island over a sea of clouds in the late afternoon.
+// The sea is a shader that drifts slowly and runs out to the horizon all round, for a camera that walks round the table
+// too (the cottage); the puffs rising out of it are painted cards; the sky is a dome drawn behind everything. Sea and
+// dome share one sky colour, so the far haze meets the horizon without a seam.
 
 const SEA_Y = -1.45;
+/** Where the island's shadow falls on the sea: from the sun (main.ts, up and to the left in front) down 1.45 m. */
+const SHADE = { x: 1.26, z: -1.11 };
 
 const SKY_GLSL = /* glsl */ `
 vec3 skyColor(vec3 dir) {
@@ -144,23 +147,30 @@ export function buildSkyBackdrop(): Backdrop {
   dome.renderOrder = -10;
   dome.frustumCulled = false;
 
+  // The sea all round, in cells small enough that the far plane's clamp bends no depth near the puffs.
   const sea = new THREE.Mesh(
-    new THREE.PlaneGeometry(1600, 808, 80, 40).rotateX(-Math.PI / 2).translate(0, SEA_Y, -396),
+    new THREE.PlaneGeometry(1200, 1200, 96, 96).rotateX(-Math.PI / 2).translate(0, SEA_Y, 0),
     new THREE.ShaderMaterial({ vertexShader: SEA_VERT, fragmentShader: SEA_FRAG, uniforms: { uTime: time } }),
   );
   sea.frustumCulled = false;
-  g.add(dome, sea);
+  // The island's soft shadow on the clouds below it, thrown away from the sun.
+  const shade = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 3.4).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: contactShadowTexture(), color: '#8a7fb8', transparent: true, opacity: 0.55, depthWrite: false, fog: false }),
+  );
+  shade.position.set(SHADE.x, SEA_Y + 0.01, SHADE.z);
+  g.add(dome, sea, shade);
 
-  // Puffs rising out of the sea, drifting slowly to the right and wrapping around.
+  // Puffs rising out of the sea all round, drifting slowly round the island.
   const rnd = mulberry32(77);
   const textures = [11, 23, 37, 41].map((s) => toTexture(paintPuff(s)));
   const haze = new THREE.Color(1.0, 0.8, 0.66);
-  const puffs: Array<{ s: THREE.Sprite; range: number; speed: number }> = [];
-  for (let i = 0; i < 24; i++) {
-    const z = -5 - Math.pow(rnd(), 0.8) * 38;
-    const range = (4 - z) * 0.5 + 2.5;
+  const puffs: Array<{ s: THREE.Sprite; r: number; a: number; speed: number }> = [];
+  for (let i = 0; i < 40; i++) {
+    const r = 12 + Math.pow(rnd(), 0.8) * 30;
+    const a = rnd() * Math.PI * 2;
     const w = 2.4 + rnd() * 3.6;
-    const far = THREE.MathUtils.smoothstep(4 - z, 10, 46);
+    const far = THREE.MathUtils.smoothstep(r, 12, 42);
     const mat = new THREE.SpriteMaterial({
       map: textures[i % textures.length],
       color: new THREE.Color(1.15, 1.1, 1.06).lerp(haze, far * 0.45),
@@ -170,8 +180,8 @@ export function buildSkyBackdrop(): Backdrop {
     });
     const s = new THREE.Sprite(mat);
     s.scale.set(w, w * 0.5, 1);
-    s.position.set((rnd() * 2 - 1) * range, SEA_Y - 0.02 + w * 0.5 * 0.3, z);
-    puffs.push({ s, range, speed: 0.03 + rnd() * 0.03 });
+    s.position.set(Math.sin(a) * r, SEA_Y - 0.02 + w * 0.5 * 0.3, -Math.cos(a) * r);
+    puffs.push({ s, r, a, speed: 0.03 + rnd() * 0.03 });
     g.add(s);
   }
 
@@ -183,8 +193,9 @@ export function buildSkyBackdrop(): Backdrop {
     update(dt) {
       time.value += dt;
       for (const p of puffs) {
-        p.s.position.x += p.speed * dt;
-        if (p.s.position.x > p.range) p.s.position.x -= 2 * p.range;
+        p.a += (p.speed * dt) / p.r;
+        p.s.position.x = Math.sin(p.a) * p.r;
+        p.s.position.z = -Math.cos(p.a) * p.r;
       }
     },
   };
