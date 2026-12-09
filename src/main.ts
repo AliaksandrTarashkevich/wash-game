@@ -64,7 +64,8 @@ import { shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
 import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/menu';
 import { ShelfMenu } from './shelf/menuHud';
 import { arrangeRig, buildRig, restoreRig, sharedMaterials, showDone, type LevelRig } from './shelf/rig';
-import { warmFlights } from './shelf/warm';
+import { FlightWarmup, WAIT_HINT } from './shelf/warm';
+import { saltShaders } from './coldShaders';
 import { CameraBlend, mixViews, orbitPosition, shelfView, type OrbitView } from './shelf/view';
 import { TURNTABLE_KEYS } from './keyLine';
 import { escapeAction, SoundSwitch } from './pause';
@@ -99,6 +100,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NoToneMapping;
 document.body.appendChild(renderer.domElement);
+// ?cold (measurement only): every shader is new to this machine, as on a player's first visit (src/coldShaders.ts).
+const cold = params.has('cold') ? saltShaders(renderer.getContext() as WebGL2RenderingContext) : null;
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -123,7 +126,10 @@ const tableOnly = fixedSize && hub.mode === 'play';
 const rigs: LevelRig[] = await Promise.all(
   LEVELS.filter((l) => !tableOnly || l === level).map((l) => buildRig(l, { renderer, time, layers: dirtLayers, audio: () => sound.heard, search: location.search })),
 );
-/** When the levels were built and warmed, the frames could start and the first was drawn: ms since the page began loading (dev helper). */
+/**
+ * When the levels were built, the first frame's shaders started building (warming), the frames could start, the first
+ * was drawn, and everything a flight can show was warm (warmed): ms since the page began loading (dev helper).
+ */
 const startup = { built: performance.now(), warming: 0, warmed: 0, started: 0, drawn: 0 };
 /** The level at the table (or the last one that was) and everything of it the game works with. */
 let rig = rigs.find((r) => r.level === level) ?? rigs[0];
@@ -855,6 +861,9 @@ function clickShelf(i: number | null): void {
   if (spot.kind === 'soon') {
     shelf.wiggle(i);
     hud.showHint(soonHint(spot));
+  } else if (r && !warmup.ready) {
+    // Its flight isn't ready to draw yet (src/shelf/warm.ts): it takes off as soon as it is.
+    warmup.hold(() => clickShelf(i), waitCue);
   } else if (r) {
     firstPick.done();
     hints.picked();
@@ -878,6 +887,10 @@ function clickShelf(i: number | null): void {
 /** Back to the shelf: from the end card (the clean diorama, its stars onto the plaque) or mid-wash (saved first). */
 function goShelf(): void {
   if (hub.mode !== 'play') return;
+  if (!warmup.ready) {
+    warmup.hold(goShelf, waitCue);
+    return;
+  }
   if (finale.active) {
     if (!cardShown) return;
     const from = best.get(level.id);
@@ -1188,8 +1201,28 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'keydo
 window.addEventListener('pointermove', (e) => e.buttons !== 0 && wake(), wakeOn);
 document.addEventListener('visibilitychange', wake);
 THREE.DefaultLoadingManager.onProgress = wake;
-// The first frame waits for the saved levels to come back; meanwhile the shaders of a flight start compiling (the
-// figurines fade with the shelf), so the first flight never waits on a compile.
+// Everything a flight can show is drawn once before any flight (src/shelf/warm.ts), every world it can cut to too, the
+// shelf's and each level's (levels may share one). The first frame waits only for its own shaders; the rest build while
+// the shelf shows, and a flight asked for meanwhile waits on the ground.
+const flightWorlds = new Map<object, Level | null>();
+for (const l of [null, ...rigs.map((r) => r.level)]) {
+  const b = world.prepare(l);
+  if (!flightWorlds.has(b)) flightWorlds.set(b, l);
+}
+const warmup = new FlightWarmup({
+  renderer,
+  scene,
+  camera,
+  target: composer.inputBuffer,
+  rigs,
+  shelf,
+  shelfOpacity: () => shelfOpacity(hub.mode, hub.progress),
+  worlds: { put: [...flightWorlds.values()].map((l) => () => applyLook(l)), back: () => applyLook(hub.mode === 'play' ? level : null) },
+  nextFrame: (cb) => requestAnimationFrame(cb),
+  idle: () => !hub.flying,
+});
+const waitCue = { show: () => hud.showHint(WAIT_HINT), hide: () => hud.hideHint(WAIT_HINT) };
+// The first frame waits for the saved levels to come back, and for its shaders.
 fitRig();
 void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500))])
   .catch(() => {})
@@ -1201,18 +1234,8 @@ void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500)
       lensFov = camera.fov;
     }
     placeTurntables();
-    // Every world a flight can cut to is drawn once too, the shelf's and each level's (levels may share one).
-    const worlds = new Map<object, Level | null>();
-    for (const l of [null, ...rigs.map((r) => r.level)]) {
-      const b = world.prepare(l);
-      if (!worlds.has(b)) worlds.set(b, l);
-    }
     startup.warming = performance.now();
-    warmFlights(renderer, scene, camera, composer.inputBuffer, rigs, shelf, shelfOpacity(hub.mode, hub.progress), {
-      put: [...worlds.values()].map((l) => () => applyLook(l)),
-      back: () => applyLook(hub.mode === 'play' ? level : null),
-    });
-    startup.warmed = performance.now();
+    return warmup.first();
   })
   .catch(() => {})
   .finally(() => {
@@ -1221,6 +1244,13 @@ void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500)
     playing = true;
     startup.started = performance.now();
     loop.start();
+    void warmup
+      .rest()
+      .catch((e) => console.error('The warm-up failed:', e))
+      .then(() => {
+        startup.warmed = performance.now();
+        wake();
+      });
   });
 
 // Dev helpers exist only on the dev server (npm run dev), never in a build.
@@ -1391,9 +1421,17 @@ if (import.meta.env.DEV) {
           scale: r.turntable.scale.x,
         }));
       },
-      /** When the levels were built and warmed, the frames could start and the first was drawn: ms since the page began loading. */
+      /** When the levels were built, the warm-up began, the frames could start, the first was drawn, and all was warm: ms since the page began loading. */
       get startup(): { built: number; warming: number; warmed: number; started: number; drawn: number; levels: number } {
         return { ...startup, levels: rigs.length };
+      },
+      /** The warm-up's steps (src/shelf/warm.ts): the shaders each started building, when they were ready and drawn. */
+      get warmup(): { ready: boolean; holding: boolean; steps: object[] } {
+        return { ready: warmup.ready, holding: warmup.holding, steps: warmup.steps.map((s) => ({ ...s })) };
+      },
+      /** With ?cold: the number this load's shaders were salted with, and how many came out salted or plain. */
+      get cold(): { salt: number; salted: number; plain: number } | null {
+        return cold && { ...cold };
       },
       /** Materials two figurines share: each must fade on its own, so there should be none. */
       sharedMaterials: () => sharedMaterials(rigs),

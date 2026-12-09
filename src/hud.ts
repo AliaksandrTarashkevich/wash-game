@@ -309,6 +309,13 @@ export class Hud {
     this.hintTimer = window.setTimeout(() => this.hint.classList.remove('on'), HINT_MS);
   }
 
+  /** Takes the one-line hint `text` away now, if it still shows (another may have taken its place). */
+  hideHint(text: string): void {
+    if (this.hint.textContent !== text) return;
+    clearTimeout(this.hintTimer);
+    this.hint.classList.remove('on');
+  }
+
   /**
    * On the shelf (the title screen and hub) the washing HUD steps aside: it fades out of sight (index.html) and is out
    * of reach at once, so Tab and screen readers skip the parts list and the nozzle buttons. `pick` shows a pointer
