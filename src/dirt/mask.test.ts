@@ -16,7 +16,7 @@ const STRIP = { x0: 0.35, x1: 0.95, texel: 0.0025, seed: patchSeed(front.index) 
 const INTO = new THREE.Vector3(0, 0, -1);
 const FAN = NOZZLES.fan25;
 const JET = NOZZLES.jet0;
-/** Half the fan's strip: 15 cm. */
+/** Half the fan's strip: 12.5 cm. */
 const H = FAN.spot.h / 2;
 /** A normal pass: 1 m/s, about 500 px a second on screen at the starting view. */
 const NORMAL = 1;
@@ -166,7 +166,7 @@ describe("the stream on a brick's rounded edges", () => {
 });
 
 describe('a layer per pass (CPU twin)', () => {
-  it('one pass of the fan takes the mud off along an even track 30 cm tall, with crisp edges', () => {
+  it('one pass of the fan takes the mud off along an even track as tall as its strip, with crisp edges', () => {
     const mask = spray(covered({ mud: 0.95 }), passes(1, 0.45, NORMAL));
     expect(share(mask, 'mud', 0.45 - H + 0.01, 0.45 + H - 0.01)).toBe(0);
     expect(share(mask, 'mud', 0.45 + H + 0.01, 0.45 + H + 0.03)).toBe(1);

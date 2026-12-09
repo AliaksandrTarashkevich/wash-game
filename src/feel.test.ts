@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { FEEL_DEFAULT, feelFrom } from './feel';
 
 describe('the feel from the address', () => {
-  it('is a 30 cm strip, grime in one pass and moss in two, by default', () => {
+  it('is a 25 cm strip, grime in one pass and moss in two, by default', () => {
     expect(feelFrom('')).toEqual(FEEL_DEFAULT);
-    expect(FEEL_DEFAULT).toEqual({ strip: 0.3, mud: 0.8, grime: 1, moss: 2, swipe: 4 });
+    expect(FEEL_DEFAULT).toEqual({ strip: 0.25, mud: 0.8, grime: 1, moss: 2, swipe: 4 });
   });
 
   it('takes what the address asks for', () => {

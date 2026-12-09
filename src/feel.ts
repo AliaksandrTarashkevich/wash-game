@@ -1,6 +1,6 @@
 /**
  * How quickly the dirt comes off, tunable from the page's address so the feel can be compared by hand, e.g.
- * `?strip=0.3&moss=2&swipe=4`. strip: the 25° fan's upright strip, meters tall. mud, grime, moss: passes of the fan it
+ * `?strip=0.25&moss=2&swipe=4`. strip: the 25° fan's upright strip, meters tall. mud, grime, moss: passes of the fan it
  * takes to clear a full layer. swipe: meters a second up to which a sweep still counts as a whole pass; at twice that
  * it counts for nothing. A value out of range is clamped; one that isn't a number keeps the default.
  */
@@ -12,7 +12,7 @@ export interface Feel {
   swipe: number;
 }
 
-export const FEEL_DEFAULT: Feel = { strip: 0.3, mud: 0.8, grime: 1, moss: 2, swipe: 4 };
+export const FEEL_DEFAULT: Feel = { strip: 0.25, mud: 0.8, grime: 1, moss: 2, swipe: 4 };
 
 const RANGE: Record<keyof Feel, [number, number]> = {
   strip: [0.05, 0.6],
