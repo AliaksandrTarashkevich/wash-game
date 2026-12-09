@@ -70,16 +70,17 @@ async function build(kit: LevelKit): Promise<Diorama> {
   // The water goes through what is soft (grass, flowers, leaves), so only the solid stands in its way.
   const occluders = c.meshes.filter((_, i) => c.solid(i));
   const water = waterEyes(spots, WATER);
-  // The views are the real camera's: it looks over the low fence, so the fence does not pull them in.
-  const views = cameraEyes(c.hits, c.camera, spots, { ...VIEWS, floor: COTTAGE.tableY });
+  // The views are the real camera's, pulled in by what is solid as it is.
+  const views = cameraEyes(c.hits, c.solid, spots, { ...VIEWS, floor: COTTAGE.tableY });
   const look = kit.meshDirt({
     parts,
     space: root,
     start: START,
     // Dirt counts where the water can reach it and some view of his shows it, to aim at.
+    // The glass behind a curtain: the water washes it, but nobody sees it, so it starts clean.
     reach: [
       { eyes: water, occluders, counts: SQUARE },
-      { eyes: views, occluders },
+      { eyes: views, occluders: [...occluders, ...c.screens] },
     ],
     hits: c.hits,
   });
@@ -96,7 +97,6 @@ async function build(kit: LevelKit): Promise<Diorama> {
     root,
     hits: c.hits,
     solid: c.solid,
-    camera: c.camera,
     edge: COTTAGE.edge,
     cleaner: c.cleaner,
     start: COTTAGE.start,
@@ -112,7 +112,7 @@ async function build(kit: LevelKit): Promise<Diorama> {
     footing: { bottom: 0, floorR: 20 },
     proxies: [],
     parts: parts.map((p, i) => ({ id: i, name: p.label })),
-    view: { look: new THREE.Vector3(0.03, 0.4, -0.1), dist: 2.6, elev: deg(24), azim: deg(18) },
+    view: { look: new THREE.Vector3(0.03, 0.4, -0.1), dist: 3.1, elev: deg(24), azim: deg(18) },
     focus: walk.focus,
     walk,
     react(t) {
