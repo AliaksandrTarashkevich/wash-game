@@ -296,6 +296,11 @@ export class Hud {
     this.keys.replaceChildren(...chips);
   }
 
+  /** A one-line hint shows at the top now (the hint card, hintCard.ts, waits for it to go). */
+  get toastOn(): boolean {
+    return this.hint.classList.contains('on');
+  }
+
   /** Shows a one-line hint at the top for a few seconds. */
   showHint(text: string): void {
     this.hint.textContent = text;
@@ -423,7 +428,8 @@ export class Hud {
     this.drawParts(ctx, scale);
     if (!document.body.classList.contains('ending')) {
       this.drawBar(ctx, scale);
-      this.drawKeys(ctx, scale);
+      // While a hint card shows (hintCard.ts), the line of keys steps aside.
+      if (!document.body.classList.contains('hint-on')) this.drawKeys(ctx, scale);
     }
     this.drawHint(ctx, scale);
     this.drawCompare(ctx, scale);

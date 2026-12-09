@@ -5,6 +5,8 @@ import type { DirtLook } from '../dirt/material';
 import type { MeshAtlas } from '../dirt/meshAtlas';
 import type { MeshDirtLook } from '../dirt/meshMaterial';
 import type { FrameSource } from '../dirt/surfaces';
+import type { LevelBase, LevelLook } from '../look/looks';
+import type { Ground } from '../look/types';
 import type { PartAt } from '../parts';
 import type { Footing, Hit, Proxy } from '../spray/aim';
 import type { Hold, Landing } from '../spray/landing';
@@ -26,6 +28,13 @@ export interface Level {
   saveKey: string;
   /** The file "Save photo" downloads. */
   photo: string;
+  /**
+   * What it stands on and the world around the table, by name from the tables in look/looks.ts: the garden chunk on
+   * a desk by a window when it names no look; a base of its own when the look names no base (the cottage's turntable).
+   * The engine puts up the world (applyLook); build() gets the base from kit.base(). ?base= and ?bg= in the address
+   * try others.
+   */
+  look?: LevelLook;
   /** Builds the diorama; may load models first. Called once per page. */
   build(kit: LevelKit): Diorama | Promise<Diorama>;
 }
@@ -46,6 +55,12 @@ export interface LevelKit {
   meshDirt(spec: MeshDirtSpec): MeshDirtLook & { atlas: MeshAtlas };
   /** The sound's audio context, for the level's own sounds (the pig's oink): null until the player has unlocked the sound, and always under ?mute. */
   audio(): BaseAudioContext | null;
+  /**
+   * The base of the level's look, built for what the level says about the ground on it (puddles, a wall, where people
+   * stand). Add its group to the root and give its footing to the Diorama; the engine lifts everything by -bottom.
+   * When the look names no base, the group is empty and has no id: the level stands on its own.
+   */
+  base(ground: Ground): LevelBase;
 }
 
 /** Where the water presses on a washable surface this frame, in turntable space. */

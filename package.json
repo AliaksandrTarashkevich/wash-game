@@ -7,7 +7,8 @@
     "dev": "vite --port 5199 --strictPort",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check": "node tools/check.mjs"
   },
   "dependencies": {
     "n8ao": "2.1.0",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@types/three": "0.187.0",
+    "playwright-core": "1.65.2",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.1"

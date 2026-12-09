@@ -3,7 +3,6 @@ import { atlasUv } from '../dirt/atlas';
 import { patchDirtMaterial, patchMossTufts } from '../dirt/material';
 import type { FrameSource } from '../dirt/surfaces';
 import type { Diorama, Level, LevelKit } from '../levels/level';
-import { buildSoilBase } from '../look/base-soil';
 import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, lightLamp, TABLE } from '../props';
 import { propProxies, wallProxies } from '../spray/aim';
 import { loadTexture } from '../textures';
@@ -17,6 +16,8 @@ export const gardenWall: Level = {
   title: 'Garden wall',
   saveKey: 'level1',
   photo: 'garden-wall.png',
+  // Alex's pick from the look spike (docs/art/look-spike.md): the garden chunk on a desk by a window.
+  look: { base: 'soil', backdrop: 'window' },
   build,
 };
 
@@ -24,20 +25,21 @@ const ease = (t: number) => t * t * (3 - 2 * t);
 const deg = THREE.MathUtils.degToRad;
 
 function build(kit: LevelKit): Diorama {
-  // The diorama stands on a round piece of garden: lawn on top, the soil cut like a cake on the side (src/look/). It
-  // is thicker than a turntable, so the engine lifts everything on it to stand it on the desk.
+  // The diorama stands on the base of its look (src/look/), a round piece of garden: lawn on top, the soil cut like a
+  // cake on the side. It is thicker than a turntable, so the engine lifts everything on it to stand it on the desk.
   const wallZ = -0.12;
   const frontZ = wallZ + WALL.T / 2;
-  const base = buildSoilBase(
-    [
+  const base = kit.base({
+    // Puddles where the spray runs off the wall.
+    wet: [
       { x: 0.4, z: frontZ + 0.08, r: 0.15 },
       { x: 0.22, z: frontZ + 0.12, r: 0.08 },
       { x: 0.6, z: frontZ + 0.16, r: 0.07 },
     ],
     wallZ,
     // The lawn is worn bare where people would stand in front of the bench.
-    new THREE.Vector2(-0.33, 0.2),
-  );
+    worn: new THREE.Vector2(-0.33, 0.2),
+  });
   const lift = -base.bottom;
   const root = new THREE.Group();
   root.add(base.group);
@@ -91,8 +93,8 @@ function build(kit: LevelKit): Diorama {
 
   return {
     root,
-    // The stream can land below the table top too: down the cut side to the desk.
-    footing: { bottom: base.bottom, floorR: 20 },
+    // The stream can land below the table top too: down the base's side, and onto the desk if there is one.
+    footing: base.footing,
     sources,
     // What the stream can hit, as boxes in turntable space (measured while the table is unturned).
     proxies: [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench, root), ...propProxies([lamp], FRAME.lamp, root)],

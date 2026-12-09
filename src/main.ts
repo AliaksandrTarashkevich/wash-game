@@ -17,12 +17,13 @@ import {
 import { N8AOPostPass } from 'n8ao';
 import { loadTexture, softDotTexture } from './textures';
 import { TABLE } from './props';
-import { buildWindowBackdrop } from './look/backdrop-window';
+import type { LevelLook } from './look/looks';
+import { World } from './look/world';
 import { LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { GLOW_LOOK } from './dirt/material';
 import { LEVELS, levelFor } from './levels';
-import type { DevKit } from './levels/level';
+import type { DevKit, Level } from './levels/level';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { AimDepth, FanTurn } from './spray/hand';
@@ -52,6 +53,7 @@ import { Finale, WashHistory } from './finale';
 import { SaveScheduler, type LevelState } from './save';
 import { Sparkles, sparkleCount } from './fx/sparkles';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
+import { aoFader, QualityFade } from './qualityFade';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
 import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
@@ -67,6 +69,7 @@ import { CameraBlend, mixViews, orbitPosition, shelfView, type OrbitView } from 
 import { TURNTABLE_KEYS } from './keyLine';
 import { escapeAction, SoundSwitch } from './pause';
 import { PauseMenu } from './pauseMenu';
+import { GameHints, cameraView } from './hintCard';
 
 // Every level lives on this one page, each on its own turntable (src/shelf/rig.ts): ?level=<id> puts one at the table
 // (src/levels/), the garden wall when none is named. ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH
@@ -100,11 +103,11 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-// Around the diorama: an oak desk by a window, a sheer curtain and a plant, a garden outside (src/look/).
-const backdrop = buildWindowBackdrop();
-scene.add(backdrop.group);
-scene.background = backdrop.background;
-scene.environmentIntensity = backdrop.env;
+// Around the diorama: the world its look names (src/look/), such as an oak desk by a window or the sky; the shelf
+// stands by the window. applyLook() puts one up, and does nothing when it already stands.
+const world = new World(scene, location.search);
+const applyLook = (l: Level | null) => world.apply(l);
+applyLook(hub.mode === 'play' ? level : null);
 
 // Every level's diorama on its round base (src/levels/), built once (src/shelf/rig.ts): everything on it that washes
 // shares one dirt atlas on the GPU, and starts fully grimy. Each stands on the shelf as a figurine, and a click flies it
@@ -118,7 +121,7 @@ const dirtLayers = {
 };
 const tableOnly = fixedSize && hub.mode === 'play';
 const rigs: LevelRig[] = await Promise.all(
-  LEVELS.filter((l) => !tableOnly || l === level).map((l) => buildRig(l, { renderer, time, layers: dirtLayers, audio: () => sound.heard })),
+  LEVELS.filter((l) => !tableOnly || l === level).map((l) => buildRig(l, { renderer, time, layers: dirtLayers, audio: () => sound.heard, search: location.search })),
 );
 /** When the levels were built and warmed, the frames could start and the first was drawn: ms since the page began loading (dev helper). */
 const startup = { built: performance.now(), warming: 0, warmed: 0, started: 0, drawn: 0 };
@@ -179,7 +182,6 @@ sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.012;
 sun.shadow.radius = 6;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(backdrop.hemi.sky, backdrop.hemi.ground, backdrop.hemi.intensity));
 const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
 rim.position.set(2.4, 1.7, -2.2);
 scene.add(rim);
@@ -213,7 +215,7 @@ const tablePose: Pose = { x: 0, y: 0, z: 0, scale: 1, yaw: 0, squash: 0 };
  * figurines left on the shelf fade with it while one flies, and stay out of sight while it is washed.
  */
 function placeTurntables(): void {
-  const fade = shelfOpacity(hub.mode, hub.progress);
+  const shows = shelfOpacity(hub.mode, hub.progress);
   for (const r of rigs) {
     const home = shelf.pose(spotOf(r), r.figure);
     let p = home;
@@ -229,7 +231,7 @@ function placeTurntables(): void {
     r.turntable.scale.set(s * wide, s * (1 - p.squash), s * wide);
     r.turntable.position.set(p.x, p.y + r.turntable.scale.y * r.lift, p.z);
     r.turntable.rotation.y = p.yaw;
-    r.fade.set(r === rig ? 1 : fade);
+    r.fade.set(r === rig ? 1 : shows);
   }
 }
 // Near the end the leftover dirt glows, so the last bits are easy to find; it breathes in play (glow.ts).
@@ -488,11 +490,10 @@ window.addEventListener('keydown', (e) => {
   }
   hud.showHint(`Water ${WATER_ORDER.indexOf(id) + 1}/${WATER_ORDER.length}: ${WATER_LOOKS[id].name} · V: next`);
 });
-stream.setLight(
-  sun.position.clone().sub(sun.target.position),
-  sun.color.clone().multiplyScalar(sun.intensity / Math.PI),
-  new THREE.Color(backdrop.hemi.sky).multiplyScalar(backdrop.hemi.intensity),
-);
+// The water is lit by the sun and the world's fill light.
+const lightWater = () => stream.setLight(sun.position.clone().sub(sun.target.position), sun.color.clone().multiplyScalar(sun.intensity / Math.PI), world.ambient);
+lightWater();
+world.onChange = lightWater;
 setWaterLook(waterLook);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
@@ -856,6 +857,7 @@ function clickShelf(i: number | null): void {
     hud.showHint(soonHint(spot));
   } else if (r) {
     firstPick.done();
+    hints.picked();
     useRig(r);
     controls.spin = 0;
     controls.spinVel = 0;
@@ -1006,9 +1008,11 @@ function tick(dt: number, draw = true): void {
   const arrived = hub.update(dt);
   const shelfShows = shelfOpacity(hub.mode, hub.progress);
   shelf.setOpacity(shelfShows);
-  // LOOKS: the world round the table cuts over here, while nothing of the shelf shows: the level's own world once the
-  // shelf has faded out behind the flight to the table, the shelf's as it starts to show on the way back. The one line:
-  // applyLook(shelfShows > 0 ? null : level);  (level: the level at the table, or flying to or from it)
+  // The world round the table cuts over in flight while nothing of the shelf shows: the level's own once the shelf has
+  // faded out behind the flight to the table, the shelf's by the window as the shelf starts to show on the way back.
+  // `level` is the level in flight, to the table or from it.
+  if (hub.flying || arrived) applyLook(shelfShows > 0 ? null : level);
+  world.update(dt);
   shelf.update(dt);
   placeTurntables();
   if (arrived) arrive(arrived);
@@ -1039,6 +1043,7 @@ function tick(dt: number, draw = true): void {
   dirt.breath.value = breath.at(time.value);
   if (dirt.glow.value > 0 && breath.moving) moving.push('breath');
   updateMenu();
+  fade.update(dt);
   if (draw) composer.render(dt);
 }
 
@@ -1092,6 +1097,7 @@ function stillMoving(): string[] {
     reaction: finale.active && reacting,
     level: levelMoving,
     save: saver.waiting,
+    quality: fade.busy,
   });
 }
 
@@ -1099,17 +1105,17 @@ function stillMoving(): string[] {
 // layer stays sharp either way. Fixed-size shots stay at full quality.
 const ladder = qualityLadder(renderer.getPixelRatio(), window.devicePixelRatio);
 const governor = new QualityGovernor(ladder);
+// The effects a rung turns on or off fade in or out over a second (qualityFade.ts): switched at once they flash the light.
+const fade = new QualityFade({ ao: aoFader(ao), edgeBlur, bloom });
 let aoMode = 'High';
-/** Puts a rung of the ladder on screen. */
-function applyQuality(q: Quality): void {
-  ao.enabled = q.ao !== 'off';
+/** Puts a rung of the ladder on screen; `instant` skips the fade (benchmarks, rungs held from the console). */
+function applyQuality(q: Quality, instant = false): void {
+  fade.set(q, instant);
   const mode = q.ao === 'medium' ? 'Medium' : 'High';
   if (q.ao !== 'off' && mode !== aoMode) {
     ao.setQualityMode(mode);
     aoMode = mode;
   }
-  edgeBlur.active = q.edgeBlur;
-  bloom.active = q.bloom;
   if (!fixedSize && q.ratio !== renderer.getPixelRatio()) {
     renderer.setPixelRatio(q.ratio);
     resize();
@@ -1132,6 +1138,20 @@ window.addEventListener('keydown', (e) => {
   hud.showHint(pacer.fps === 30 ? '30 fps, easy on the laptop · F: 60 fps' : '60 fps, the smoothest · F: 30 fps');
 });
 
+// Hints that show once each, at the moment they help (src/hints.ts): what the game looks like to them. The shelf can
+// call hints.picked() when a model is picked.
+const hints = new GameHints(storage, location.search, fixedSize, () => ({
+  at: hub.mode === 'shelf' ? 'shelf' : hub.mode !== 'play' ? 'away' : walk ? 'walk' : 'table',
+  busy: finale.active || paused || hud.toastOn,
+  spraying: input.active || scripted,
+  nozzle: tool.id,
+  percent,
+  partsDone: parts.doneParts.length,
+  view: walk ? cameraView(camera) : { turn: controls.spin, tilt: controls.elev, zoom: controls.dist },
+  water: waterLook,
+  picked: !firstPick.pending,
+}));
+
 /** One tick of the browser's frame clock; returns whether anything still moves. */
 function frame(now: number, woke: boolean): boolean {
   // Paused, nothing moves: the loop sleeps until Resume wakes it.
@@ -1139,7 +1159,7 @@ function frame(now: number, woke: boolean): boolean {
   // The first frame after a sleep draws at once and steps one frame: the sleep is no frame, and says nothing of speed.
   const pace = pacer.tick(now, woke);
   if (pace.sample !== null && !fixedSize && heldLevel === null) {
-    const q = governor.frame(pace.sample);
+    const q = governor.frame(pace.sample, input.active || scripted || stream.visible);
     if (q) applyQuality(q);
   }
   // Between frames at 30 fps: nothing to draw yet. Only a drawn frame decides that the picture has come to rest.
@@ -1181,9 +1201,17 @@ void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500)
       lensFov = camera.fov;
     }
     placeTurntables();
-    // LOOKS: every level's world (applyLook) must be in the scene by now, so it warms with the rest.
+    // Every world a flight can cut to is drawn once too, the shelf's and each level's (levels may share one).
+    const worlds = new Map<object, Level | null>();
+    for (const l of [null, ...rigs.map((r) => r.level)]) {
+      const b = world.prepare(l);
+      if (!worlds.has(b)) worlds.set(b, l);
+    }
     startup.warming = performance.now();
-    warmFlights(renderer, scene, camera, composer.inputBuffer, rigs, shelf, shelfOpacity(hub.mode, hub.progress));
+    warmFlights(renderer, scene, camera, composer.inputBuffer, rigs, shelf, shelfOpacity(hub.mode, hub.progress), {
+      put: [...worlds.values()].map((l) => () => applyLook(l)),
+      back: () => applyLook(hub.mode === 'play' ? level : null),
+    });
     startup.warmed = performance.now();
   })
   .catch(() => {})
@@ -1215,6 +1243,7 @@ if (import.meta.env.DEV) {
         ctx.drawImage(renderer.domElement, 0, 0);
         menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
+        hints.drawInto(ctx, c2.height / 820);
         pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
@@ -1301,10 +1330,13 @@ if (import.meta.env.DEV) {
         const level = heldLevel ?? governor.level;
         return { level, held: heldLevel !== null, ladder: ladder.levels, ...ladder.levels[level] };
       },
-      /** Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. */
-      setQuality(level: number | null): void {
+      /**
+       * Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. At
+       * once, unless `faded`: then its effects fade in or out as the governor's rungs do.
+       */
+      setQuality(level: number | null, faded = false): void {
         heldLevel = level === null ? null : THREE.MathUtils.clamp(Math.round(level), 0, ladder.levels.length - 1);
-        applyQuality(ladder.levels[heldLevel ?? governor.level]);
+        applyQuality(ladder.levels[heldLevel ?? governor.level], !faded);
       },
       get percent(): number {
         return percent;
@@ -1339,6 +1371,11 @@ if (import.meta.env.DEV) {
       /** The end card's buttons. */
       washAgain: () => hud.onAgain?.(),
       putOnShelf: () => goShelf(),
+      /** Which world stands around the table (src/look/), and another put up to try without a reload (null: the shelf's). */
+      get world(): string | null {
+        return world.current;
+      },
+      tryWorld: (look: LevelLook | null) => world.apply(look && { look }),
       /** Where the game is: on the shelf, at the table, or flying (t: 0 shelf … 1 table), and the level at the table. */
       get hub(): { mode: string; t: number; level: string } {
         return { mode: hub.mode, t: hub.t, level: level.id };
@@ -1474,6 +1511,7 @@ if (import.meta.env.DEV) {
       return l;
     },
   });
+  Object.assign(game, { hints: hints.dev });
   // A helper may change the picture: every call wakes the frame loop, as the player's input does.
   const wakeful = (o: object): object => {
     for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(o))) {

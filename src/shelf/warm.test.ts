@@ -6,7 +6,7 @@ import { warmFlights } from './warm';
 /** A stand-in renderer that notes, at each draw, what it would draw and where. */
 function fakeRenderer(start: THREE.WebGLRenderTarget | null, scene: THREE.Scene, rigs: LevelRig[], shelf: { o: number }) {
   let target = start;
-  const draws: { target: unknown; fades: number[]; shelf: number; culled: number; shadows: boolean }[] = [];
+  const draws: { target: unknown; fades: number[]; shelf: number; culled: number; shadows: boolean; world: string }[] = [];
   const calls: string[] = [];
   const renderer = {
     shadowMap: { needsUpdate: false },
@@ -20,7 +20,8 @@ function fakeRenderer(start: THREE.WebGLRenderTarget | null, scene: THREE.Scene,
       scene.traverse((o) => {
         if (o.frustumCulled) culled++;
       });
-      draws.push({ target, fades: rigs.map((r) => r.fade.value), shelf: shelf.o, culled, shadows: renderer.shadowMap.needsUpdate });
+      const world = scene.children.find((o) => o.name.startsWith('world:'))?.name ?? '';
+      draws.push({ target, fades: rigs.map((r) => r.fade.value), shelf: shelf.o, culled, shadows: renderer.shadowMap.needsUpdate, world });
       renderer.shadowMap.needsUpdate = false;
     },
     compile: () => {
@@ -55,8 +56,8 @@ describe('readying the GPU for flights at load', () => {
     const { scene, rigs, shelf, buffer, fake, camera } = setup();
     warmFlights(fake.renderer as unknown as THREE.WebGLRenderer, scene, camera, buffer, rigs, shelf, 0);
     expect(fake.draws).toEqual([
-      { target: buffer, fades: [1, 1], shelf: 1, culled: 0, shadows: true },
-      { target: buffer, fades: [0.5, 0.5], shelf: 0.5, culled: 0, shadows: true },
+      { target: buffer, fades: [1, 1], shelf: 1, culled: 0, shadows: true, world: '' },
+      { target: buffer, fades: [0.5, 0.5], shelf: 0.5, culled: 0, shadows: true, world: '' },
     ]);
     expect(fake.calls).toEqual(['render', 'compile', 'render', 'compile']);
   });
@@ -72,5 +73,36 @@ describe('readying the GPU for flights at load', () => {
       if (o !== sky) expect(o.frustumCulled).toBe(true);
     });
     expect(fake.renderer.shadowMap.needsUpdate).toBe(true);
+  });
+
+  it('draws each world a flight can cut to on its own first, then puts back the one that stood', () => {
+    const { scene, rigs, shelf, buffer, fake, camera } = setup();
+    const worldOf = (name: string) => {
+      const g = new THREE.Group();
+      g.name = `world:${name}`;
+      g.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial()));
+      return g;
+    };
+    const window = worldOf('window');
+    const sky = worldOf('sky');
+    const put = (g: THREE.Group) => () => {
+      scene.remove(window, sky);
+      scene.add(g);
+    };
+    put(window)();
+    warmFlights(fake.renderer as unknown as THREE.WebGLRenderer, scene, camera, buffer, rigs, shelf, 0, {
+      put: [put(window), put(sky)],
+      back: put(window),
+    });
+    expect(fake.draws.map((d) => [d.world, d.fades, d.shelf, d.culled])).toEqual([
+      ['world:window', [0, 0], 0, 0],
+      ['world:sky', [0, 0], 0, 0],
+      ['world:window', [1, 1], 1, 0],
+      ['world:window', [0.5, 0.5], 0.5, 0],
+    ]);
+    expect(scene.children).toContain(window);
+    expect(scene.children).not.toContain(sky);
+    expect(sky.children[0].frustumCulled).toBe(true);
+    expect(rigs.map((r) => r.fade.value)).toEqual([0, 1]);
   });
 });

@@ -8,6 +8,7 @@ import { SurfaceAtlas } from '../dirt/surfaces';
 import type { SparkleSpot } from '../fx/sparkles';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec, type ReadyDirt } from '../levels/dirt';
 import type { Diorama, Level } from '../levels/level';
+import { buildBase, lookFor } from '../look/looks';
 import { SaveStore, idbStore, type LevelState } from '../save';
 import { figurineScale } from './spots';
 
@@ -17,6 +18,8 @@ export interface RigKit {
   time: { value: number };
   layers: { mud: THREE.Texture; grime: THREE.Texture; moss: THREE.Texture };
   audio(): BaseAudioContext | null;
+  /** The address, which may ask for another base to try (?base=trunk). */
+  search: string;
 }
 
 /**
@@ -80,6 +83,7 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
       return made.mesh;
     },
     audio: () => kit.audio(),
+    base: (ground) => buildBase(lookFor(level, kit.search), ground),
   });
   const dirt = made.box ?? made.mesh;
   if (!dirt) throw new Error(`${level.id}: build() never called kit.dirt() or kit.meshDirt()`);

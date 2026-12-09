@@ -54,3 +54,33 @@ Everything is procedural or painted in code. Nothing was downloaded, so `CREDITS
 
 - The wall and the view are paintings on cards. They hold up for the turntable camera, which only zooms and tilts. A free camera would show that they are flat.
 - Frame time at 1536×1024: about 12.9 ms for the pick, against about 10.6 ms for m1.
+
+## Every level's look (2026-12-09)
+
+Each level now names its base and the world around the table, as `look` on the level (`src/levels/level.ts`). Both come from tables in `src/look/looks.ts`, and all six from the spike are in them:
+
+| Bases (`BASES`) | Worlds (`BACKDROPS`) |
+| --- | --- |
+| `soil`: garden chunk | `window`: desk by a window |
+| `trunk`: tree slice | `garden`: garden table |
+| `wood`: walnut & maple | `sky`: over the clouds (no desk: the base floats) |
+
+- A level that names no look stands where the shelf stands: the garden chunk on the desk by the window.
+- A look that names no base keeps the level's own: the cottage stands on the turntable in its model.
+- `?base=trunk&bg=sky` in the address tries another pair on any level.
+
+Until Alex picks, every level keeps the look it had: the wall and the pig on the garden chunk by the window, the cottage
+on its own turntable by the window. The pairs proposed for them, to try from the address:
+
+| Level | Today | Proposed | Try |
+| --- | --- | --- | --- |
+| Garden wall | garden chunk, window | (Alex's pick, unchanged) | |
+| Muddy pig | garden chunk, window | tree slice, garden table | `?level=pig&base=trunk&bg=garden` |
+| Cottage | its own turntable, window | garden chunk, over the clouds | `?level=cottage&base=soil&bg=sky` |
+
+Frames of every pair, as labelled grids, are in `media/007-wash-game/looks/` (`grid-wall.png`, `grid-pig.png`,
+`grid-cottage.png`), outside Git. A pick is one line: the level's `look`.
+- A new base or world is one row in its table. The dishes' kitchen would be a `kitchen` row in `BACKDROPS`.
+- The level's `build()` gets its base from `kit.base(ground)`. It tells the base where puddles lie, where a wall stands and where people stand, and puts `base.footing` into its Diorama. When the look names no base, the base is an empty group with no `id`. When it names one, the cottage hides its model's own turntable and lays its lawn over the base.
+- The world is put up by `applyLook(level)` in `src/main.ts` (`src/look/world.ts`). The shelf stands in its own world, `applyLook(null)`. A flight between the shelf and the table cuts over halfway, once the shelf has faded. Each world is built once and kept, so a swap is instant.
+- Not built yet, kept possible: stars unlocking bases and worlds on the shelf. A player's pick would go into `lookFor()`, between the address and the level's own look.

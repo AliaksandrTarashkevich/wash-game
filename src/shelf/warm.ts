@@ -10,9 +10,15 @@ import type { LevelRig } from './rig';
  * a shader only at its first draw. After each draw it compiles the shaders of whatever is hidden for now. All within
  * this call, so no frame shows the scene as it is drawn here.
  *
- * Other worlds a level brings (a look's base and backdrop) warm the same way if they are in the scene, shown or not,
- * when this runs: the draws send what is shown, compile() readies the shaders of the rest.
+ * First it draws each world a flight can cut to (`worlds`: the shelf's and every level's, its backdrop and its
+ * background), on its own: the figurines' shaders are the same in every world. Then it puts back the world that stood.
  */
+/** The worlds a flight can cut to: `put` puts up each in turn, `back` the one that stood. */
+export interface Worlds {
+  put: readonly (() => void)[];
+  back(): void;
+}
+
 export function warmFlights(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
@@ -21,21 +27,35 @@ export function warmFlights(
   rigs: readonly LevelRig[],
   shelf: { setOpacity(o: number): void },
   shelfOpacity: number,
+  worlds: Worlds = { put: [], back: () => {} },
 ): void {
   const fades = rigs.map((r) => r.fade.value);
-  const culled: THREE.Object3D[] = [];
-  scene.traverse((o) => {
-    if (!o.frustumCulled) return;
-    culled.push(o);
-    o.frustumCulled = false;
-  });
+  // Nothing is left out for being off screen; a world put up meanwhile brings its own, so each draw looks again.
+  const culled = new Set<THREE.Object3D>();
+  const draw = () => {
+    scene.traverse((o) => {
+      if (!o.frustumCulled) return;
+      culled.add(o);
+      o.frustumCulled = false;
+    });
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(scene, camera);
+  };
   const drawingTo = renderer.getRenderTarget();
   renderer.setRenderTarget(target);
+  if (worlds.put.length > 0) {
+    for (const r of rigs) r.fade.set(0);
+    shelf.setOpacity(0);
+    for (const put of worlds.put) {
+      put();
+      draw();
+    }
+    worlds.back();
+  }
   for (const amount of [1, 0.5]) {
     for (const r of rigs) r.fade.set(amount);
     shelf.setOpacity(amount);
-    renderer.shadowMap.needsUpdate = true;
-    renderer.render(scene, camera);
+    draw();
     renderer.compile(scene, camera);
   }
   rigs.forEach((r, i) => r.fade.set(fades[i]));
