@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CpuMask, type Layer } from './cpuMask';
-import { FACE, PASS, SETTLE, facing, sprayNormal, spotWork } from './mask';
+import { FACE, PASS, SETTLE, facing, sprayInputs, sprayNormal, spotWork } from './mask';
 import { StrokeTracker } from './stamp';
 import { layoutAtlas, patchSeed } from './atlas';
 import { FRAME, wallFrames } from '../level1/frames';
@@ -24,9 +24,9 @@ const NORMAL = 1;
 type Path = [number, number][];
 
 /** Sprays along `path`, one face point per frame. */
-function spray(mask: CpuMask, path: Path, nozzle: Nozzle = FAN, step = dt, dir = INTO): CpuMask {
+function spray(mask: CpuMask, path: Path, nozzle: Nozzle = FAN, step = dt, dir = INTO, turn = 0): CpuMask {
   const tracker = new StrokeTracker();
-  for (const [x, y] of path) mask.update(step, tracker.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir }, nozzle));
+  for (const [x, y] of path) mask.update(step, tracker.next({ point: new THREE.Vector3(x, y, 0), frame: FRAME.wall, dir }, nozzle, turn));
   return mask;
 }
 
@@ -313,5 +313,25 @@ describe('the starting dirt (CPU twin)', () => {
 
   it('starts with every texel showing dirt, so the meter starts at 0%', () => {
     expect(new CpuMask(STRIP).cleanCount()).toBe(0);
+  });
+});
+
+describe('the fan turned across the sweep', () => {
+  it('turned a quarter, its strip lies level', () => {
+    const stamp = { a: new THREE.Vector3(), b: new THREE.Vector3(), dir: INTO.clone(), frame: FRAME.wall, half: [0.0075, H] as [number, number], round: false, power: 1, wet: true };
+    expect(sprayInputs(dt, stamp).spread.y).toBeCloseTo(1, 6);
+    const level = sprayInputs(dt, { ...stamp, turn: Math.PI / 2 });
+    expect(Math.abs(level.spread.x)).toBeCloseTo(1, 6);
+    expect(Math.abs(level.across.y)).toBeCloseTo(1, 6);
+  });
+
+  it('turned level, one pass swept down the wall takes the mud off along a track as wide as the strip', () => {
+    const down: Path = [];
+    const n = Math.ceil(0.75 / (NORMAL * dt));
+    for (let k = 0; k <= n; k++) down.push([0.65, 0.95 - (0.75 * k) / n]);
+    const mask = spray(covered({ mud: 0.95 }), down, FAN, dt, INTO, Math.PI / 2);
+    expect(share(mask, 'mud', 0.45, 0.7, 0.65 - H + 0.01, 0.65 + H - 0.01)).toBe(0);
+    expect(share(mask, 'mud', 0.45, 0.7, 0.65 + H + 0.01, 0.65 + H + 0.03)).toBe(1);
+    expect(share(mask, 'mud', 0.45, 0.7, 0.65 - H - 0.03, 0.65 - H - 0.01)).toBe(1);
   });
 });

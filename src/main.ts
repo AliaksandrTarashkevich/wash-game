@@ -27,7 +27,7 @@ import type { DevKit } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
-import { AimDepth } from './spray/hand';
+import { AimDepth, FanTurn } from './spray/hand';
 import { aimDistance, waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
@@ -408,6 +408,9 @@ const aimNdc = new THREE.Vector2();
 
 // Crossing an edge, the depth aimed at eases over to the new one: the stream sweeps across instead of jumping.
 const depth = new AimDepth();
+// The fan's strip turns across the way the hand sweeps: level when swept up and down, upright side to side.
+const fan = new FanTurn();
+const aimed = new THREE.Vector3();
 
 /** Where the water lands this frame (dt seconds), in turntable space: from the nozzle toward what the aim points at. */
 function aimNow(dt: number): Landing & { bend?: THREE.Vector3 | null } {
@@ -417,14 +420,15 @@ function aimNow(dt: number): Landing & { bend?: THREE.Vector3 | null } {
   toTable.copy(turntable.matrixWorld).invert();
   const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
   const ray = raycaster.ray.clone().applyMatrix4(toTable);
+  const at = depth.next(dt, walk ? walk.aimDistance(ray) : aimDistance(ray, proxies, TABLE.topR, footing, shapes));
+  const turn = fan.next(dt, ray.at(at, aimed), ray.direction);
   // Walking, the water starts at the cleaner's lance and arcs over what is in its way.
   if (walk) {
     walk.nozzle(nozzle);
-    return walk.land(ray, reach, { at: depth.next(dt, walk.aimDistance(ray)), dt });
+    return walk.land(ray, reach, { at, dt, turn });
   }
   nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
-  const at = depth.next(dt, aimDistance(ray, proxies, TABLE.topR, footing, shapes));
-  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes, { at });
+  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes, { at, turn });
 }
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
@@ -445,7 +449,7 @@ const bendAt = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 /** The stream on the last frame it ran, in turntable space, for scripted checks; null while it is off. */
-let water: { kind: string; from: number[]; point: number[]; bend: number[] | null; dir: number[] } | null = null;
+let water: { kind: string; from: number[]; point: number[]; bend: number[] | null; dir: number[]; turn: number } | null = null;
 
 function spray(dt: number): SprayStamp | null {
   const on = (input.active || scripted) && hasPointer && !finale.active && hub.mode === 'play';
@@ -453,6 +457,7 @@ function spray(dt: number): SprayStamp | null {
   if (!on && !stream.visible) {
     water = null;
     depth.reset();
+    fan.reset();
     tracker.reset();
     splash.update(dt, null);
     sound.update({ on: false, distance: 0 });
@@ -465,6 +470,7 @@ function spray(dt: number): SprayStamp | null {
     point: hit.point.toArray(),
     bend: hit.bend ? hit.bend.toArray() : null,
     dir: hit.dir.toArray(),
+    turn: fan.angle,
   };
   const open = hit.kind === 'none';
   target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
@@ -472,14 +478,18 @@ function spray(dt: number): SprayStamp | null {
   // A lobbed stream bends through its arc's control point. Each slice of a straight fan ends where it lands; a lob's
   // sheet is measured along straight lines, so it ends whole where it lands.
   if (hit.bend) bendAt.copy(hit.bend).applyMatrix4(turntable.matrixWorld);
+  stream.setTurn(fan.angle);
   stream.update(dt, nozzle, target, on, open, hit.bend ? bendAt : undefined, hit.bend ? undefined : hit.sheet);
   const landing = stream.connected && !open;
   sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
   // Only the part of the strip that meets something splashes.
   splashAt.copy(hit.splash.point).applyMatrix4(turntable.matrixWorld);
-  splash.update(dt, landing ? { point: splashAt, normal: hitNormal, incoming: stream.incoming(incoming), reach: hit.splash.reach } : null);
+  splash.update(
+    dt,
+    landing ? { point: splashAt, normal: hitNormal, incoming: stream.incoming(incoming), reach: hit.splash.reach, turn: fan.angle } : null,
+  );
   if (landing && hit.kind === 'wash') {
-    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool);
+    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool, fan.angle);
     if (stamp) peekDirt(stamp, hit.contact, hit.normal);
     return stamp;
   }

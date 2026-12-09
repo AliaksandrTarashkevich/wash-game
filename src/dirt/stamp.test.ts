@@ -69,3 +69,11 @@ describe('StrokeTracker', () => {
     expect(s.a.equals(s.b)).toBe(true);
   });
 });
+
+describe('StrokeTracker and the lance', () => {
+  it('carries how far the fan is turned from upright', () => {
+    const t = new StrokeTracker();
+    expect(t.next(on(0.5, 0.2), NOZZLES.fan25, 0.7)!.turn).toBe(0.7);
+    expect(t.next(on(0.5, 0.25), NOZZLES.fan25)!.turn).toBe(0);
+  });
+});

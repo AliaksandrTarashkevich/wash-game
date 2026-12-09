@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { aim, type Footing, type Hit, type Proxy } from './aim';
 import { PASS } from '../dirt/mask';
+import { fanFrame } from './hand';
 import { TABLE } from '../props';
 
 /** Where the water lands this frame, in turntable space. `point` is the middle of the spot, where the stream ends. */
@@ -12,9 +13,10 @@ export interface Landing extends Hit {
   /** The part of the strip that meets the surface, where the water splashes: its middle and half its length. */
   splash: { point: THREE.Vector3; reach: number };
   /**
-   * How far each slice of the strip flies, bottom to top, in parts of the stream's length (from the nozzle to
-   * `point`). Infinity: the slice meets nothing near and flies on, over the top of the wall or into the sky. Without
-   * it (a landing found some other way, such as a lob), the whole stream ends where it lands.
+   * How far each slice of the strip flies, from one end of it to the other (bottom to top while the fan stands
+   * upright), in parts of the stream's length (from the nozzle to `point`). Infinity: the slice meets nothing near and
+   * flies on, over the top of the wall or into the sky. Without it (a landing found some other way, such as a lob), the
+   * whole stream ends where it lands.
    */
   sheet?: number[];
 }
@@ -33,7 +35,6 @@ const OPEN_PAST = 2.5;
 const PAST = NEAR;
 /** The strip is tested as rays across it, at most this far apart, in meters. */
 const STRIP_STEP = 0.015;
-const UP = new THREE.Vector3(0, 1, 0);
 
 /** How the player holds the lance this frame (spray/hand.ts). */
 export interface Hold {
@@ -41,6 +42,8 @@ export interface Hold {
   at?: number;
   /** The frame's length in seconds: over it a lobbed arc rises or flattens toward the one the spot needs (a walk). */
   dt?: number;
+  /** How far the fan's strip is turned from upright around the stream, in radians (FanTurn); upright without it. */
+  turn?: number;
 }
 
 /** A slice of the strip: how far above the stream's middle it flies, what it meets, and how far away. */
@@ -80,11 +83,9 @@ export function waterLanding(
   const aimed = view.at(hold.at ?? aimDistance(view, proxies, tableR, footing, shapes), new THREE.Vector3());
   const dir = aimed.clone().sub(nozzle).normalize();
 
-  // The strip: upright and square to the stream, as the spot that washes it (sprayInputs in dirt/mask.ts).
-  const across = new THREE.Vector3().crossVectors(dir, UP);
-  if (across.lengthSq() < 1e-6) across.set(1, 0, 0);
-  else across.normalize();
-  const spread = new THREE.Vector3().crossVectors(across, dir).normalize();
+  // The strip: square to the stream and turned as the lance is, like the spot that washes it (sprayInputs in
+  // dirt/mask.ts).
+  const { spread } = fanFrame(dir, hold.turn ?? 0);
   const n = Math.max(1, Math.ceil(reach / STRIP_STEP));
   const step = reach / n;
   const slices: Slice[] = [];

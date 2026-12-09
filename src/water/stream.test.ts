@@ -77,6 +77,12 @@ describe('Stream', () => {
     for (const e of ends(s)) expect(e).toBe(1);
   });
 
+  it("turns the fan's sheet with the lance", () => {
+    const s = new Stream();
+    s.setTurn(0.7);
+    expect(uniforms(s).uTurn.value).toBe(0.7);
+  });
+
   it('without a sheet, the whole stream ends where it lands', () => {
     const s = new Stream();
     run(s, 1, true);

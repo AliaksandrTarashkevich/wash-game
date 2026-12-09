@@ -22,7 +22,8 @@ export class StrokeTracker {
   private last: THREE.Vector3 | null = null;
   private lastFrame = -1;
 
-  next(landing: Landing | null, nozzle: Nozzle = NOZZLES.fan25): SprayStamp | null {
+  /** `turn`: how far the fan's strip is turned from upright around the stream, in radians (FanTurn). */
+  next(landing: Landing | null, nozzle: Nozzle = NOZZLES.fan25, turn = 0): SprayStamp | null {
     if (!landing) {
       this.last = null;
       return null;
@@ -41,6 +42,7 @@ export class StrokeTracker {
       round: nozzle.spot.round,
       power: nozzle.power,
       wet: true,
+      turn,
     };
   }
 

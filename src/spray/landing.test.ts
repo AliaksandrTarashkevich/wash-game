@@ -215,4 +215,14 @@ describe('waterLanding, as the lance holds it', () => {
     expect(hit.kind).toBe('wash');
     expect(hit.dir.dot(view.at(at, new THREE.Vector3()).sub(FRONT.nozzle).normalize())).toBeCloseTo(1, 6);
   });
+
+  it('turned level, the whole strip lands just under the top: none of it flies over', () => {
+    const spot = v(0.1, HEADER_TOP - 0.04, HEADER_FRONT);
+    const hit = waterLanding(toward(FRONT.eye, spot), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, undefined, { turn: Math.PI / 2 });
+    expect(hit.kind).toBe('wash');
+    for (const e of hit.sheet!) expect(Math.abs(e - 1)).toBeLessThan(0.05);
+    // The splash runs level along the wall, the whole strip long.
+    expect(hit.splash.reach).toBeCloseTo(FAN, 6);
+    expect(Math.abs(hit.splash.point.y - spot.y)).toBeLessThan(0.01);
+  });
 });

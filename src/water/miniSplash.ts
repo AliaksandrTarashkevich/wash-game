@@ -54,6 +54,7 @@ export class MiniSplash {
     this.local.normal.copy(emit.normal);
     this.local.incoming.copy(emit.incoming);
     this.local.reach = emit.reach / this.k;
+    this.local.turn = emit.turn;
     this.splash.update(dt, this.local);
   }
 }

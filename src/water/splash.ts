@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../rand';
 import { TABLE } from '../props';
+import { fanFrame } from '../spray/hand';
 
 /** Where the water lands this frame, in world space. */
 export interface SplashEmitter {
   point: THREE.Vector3;
   normal: THREE.Vector3;
   incoming: THREE.Vector3;
-  /** Half the length of the line the water lands along, upright and square to the stream: the fan's strip. */
+  /** Half the length of the line the water lands along, square to the stream: the fan's strip. */
   reach: number;
+  /** How far the fan's strip is turned from upright around the stream, in radians (FanTurn); upright without it. */
+  turn?: number;
 }
 
 /** How much of each layer [mud, grime, moss] shows where the spot is cutting in, 0..1. */
@@ -249,10 +252,8 @@ export class Splash {
     const alpha = alphaAttr.array as Float32Array;
 
     if (emit) {
-      // Upright and square to the stream: the line the fan's strip lands along.
-      this.along.copy(Splash.UP).addScaledVector(emit.incoming, -emit.incoming.y);
-      if (this.along.lengthSq() < 1e-6) this.along.set(1, 0, 0);
-      this.along.normalize();
+      // The line the fan's strip lands along: square to the stream, turned as the lance is.
+      this.along.copy(fanFrame(emit.incoming, emit.turn ?? 0).spread);
       this.dropAcc += dt * DROP_RATE;
       for (; this.dropAcc >= 1; this.dropAcc--) this.spawnDrop(emit);
       this.mistAcc += dt * MIST_RATE;

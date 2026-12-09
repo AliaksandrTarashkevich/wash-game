@@ -22,6 +22,7 @@ uniform vec3 uP2;
 uniform float uW0;
 uniform float uW1;
 uniform float uFan;
+uniform float uTurn;
 varying float vT;
 varying float vSide;
 void main() {
@@ -39,9 +40,13 @@ void main() {
     tang = normalize(d);
   }
   vec3 side = normalize(cross(tang, normalize(cameraPosition - p)));
-  // The fan's sheet stands upright: it spreads square to the stream, as near to vertical as it can.
-  vec3 up = vec3(0.0, 1.0, 0.0) - tang * tang.y;
-  if (uFan > 0.5 && dot(up, up) > 1e-6) side = normalize(up);
+  // The fan's sheet spreads square to the stream, turned uTurn from upright as the hand turns the lance (fanFrame in
+  // spray/hand.ts): upright, as near to vertical as it can; a quarter turn, level.
+  vec3 level = cross(tang, vec3(0.0, 1.0, 0.0));
+  if (uFan > 0.5 && dot(level, level) > 1e-6) {
+    level = normalize(level);
+    side = cos(uTurn) * normalize(cross(level, tang)) + sin(uTurn) * level;
+  }
   p += side * aSide * mix(uW0, uW1, t);
   vT = t;
   vSide = aSide;
@@ -159,6 +164,7 @@ export class Stream {
         uOpen: { value: 0 },
         uBright: { value: 1 },
         uFan: { value: 0 },
+        uTurn: { value: 0 },
         uEnds: { value: new Float32Array(ENDS).fill(1) },
       },
       transparent: true,
@@ -170,7 +176,12 @@ export class Stream {
     this.mesh.visible = false;
   }
 
-  /** The nozzle shapes the stream: the 0° jet is a thin, bright line; the fan an upright sheet as tall as its strip. */
+  /** The fan's sheet turned `turn` radians from upright around the stream, as the hand turns the lance (FanTurn). */
+  setTurn(turn: number): void {
+    this.mat.uniforms.uTurn.value = turn;
+  }
+
+  /** The nozzle shapes the stream: the 0° jet is a thin, bright line; the fan a sheet as long as its strip. */
   setNozzle(n: Nozzle): void {
     const u = this.mat.uniforms;
     u.uW0.value = n.width[0];
