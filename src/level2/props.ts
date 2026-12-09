@@ -5,9 +5,10 @@ import { PIG } from './pig';
 
 /**
  * The little wooden fence piece and the tin bucket by the pig, as in the concept
- * (media/007-wash-game/concepts/pig-A.png): the fence behind its turned head, the bucket by its tail. They get washed
- * too. `public/models/pig-props.glb` (made by tools/blender/pig_props.py): two washable parts, `wash:fence` and
- * `wash:bucket`, each with its origin on the ground under its middle; the fence runs along its own x and faces +z.
+ * (media/007-wash-game/concepts/pig-A.png): the fence behind its turned head, the bucket by its tail. They stand clean
+ * and the water stops at them, but only the pig is washed (Alex, 2026-12-09). `public/models/pig-props.glb` (made by
+ * tools/blender/pig_props.py): `wash:fence` and `wash:bucket`, made as washable parts in case they ever are, each with
+ * its origin on the ground under its middle; the fence runs along its own x and faces +z.
  */
 export const PROPS = {
   url: `${import.meta.env.BASE_URL}models/pig-props.glb`,
@@ -21,7 +22,6 @@ export const PROPS = {
 };
 
 export type PropKey = 'fence' | 'bucket';
-export const PROP_KEYS: readonly PropKey[] = ['fence', 'bucket'];
 
 /** A prop's footprint on the turntable, (x, z): the fence's four corners, points round the bucket's rim. */
 export function outline(key: PropKey): [number, number][] {

@@ -12,12 +12,9 @@ describe('pigStart', () => {
     expect(glsl).toContain('vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm)');
   });
 
-  it('dirties the fence and the bucket by rules of their own', () => {
+  it('has no dirt for the fence and the bucket: they stand clean by the pig, and only the pig is washed', () => {
     const glsl = pigStart({ order: PART_ORDER, origin: [0, 0.12, 0.05], turn: 0 });
-    expect(glsl).toContain('const int P_FENCE = 7;');
-    expect(glsl).toContain('const int P_BUCKET = 8;');
-    expect(glsl).toMatch(/part == P_FENCE/);
-    expect(glsl).toMatch(/part == P_BUCKET/);
+    expect(glsl).not.toMatch(/FENCE|BUCKET/);
   });
 
   it("turns points back into the pig's own frame, as the GLSL does", () => {
@@ -56,7 +53,7 @@ describe('faceWeight', () => {
 });
 
 describe('PART_ORDER', () => {
-  it("lists the pig's face first and its tail last, then the fence and the bucket by it, as the HUD shows them", () => {
-    expect(PART_ORDER).toEqual(['snout', 'head', 'back', 'belly', 'front_legs', 'hind_legs', 'tail', 'fence', 'bucket']);
+  it('lists the face first and the tail last, as the HUD shows them: only the pig, the fence and the bucket stay clean', () => {
+    expect(PART_ORDER).toEqual(['snout', 'head', 'back', 'belly', 'front_legs', 'hind_legs', 'tail']);
   });
 });

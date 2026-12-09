@@ -100,7 +100,9 @@ Before labelling, the mesh is cut along the planes, so the straight boundaries a
 
 ## 6. Fence and bucket for level 2: `tools/blender/pig_props.py`
 
-Made on 2026-12-09. Not from images: both props are built from code in Blender, after `media/007-wash-game/concepts/pig-A.png` (a rustic fence piece at the left behind the pig, a galvanized tin bucket at the right), toy-like to match the pig.
+Made on 2026-12-09. **In the game they stand clean, as decoration:** the water stops at them, but they are not in the parts list and the level is done when the pig is clean (Alex, 2026-12-09, once they were built and washable: «давай скипать забор и ведро» → «Оставить, но не мыть»). The model keeps the washable-part conventions below, in case they ever get washed again.
+
+Not from images: both props are built from code in Blender, after `media/007-wash-game/concepts/pig-A.png` (a rustic fence piece at the left behind the pig, a galvanized tin bucket at the right), toy-like to match the pig.
 
 ```
 blender --background --python tools/blender/pig_props.py -- [flags]
