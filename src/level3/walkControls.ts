@@ -38,9 +38,9 @@ interface SafariGestureEvent extends Event {
 }
 
 /**
- * Walking the cleaner, built for the MacBook trackpad first, with the same hands as the turntable: WASD walks; a
- * two-finger swipe sideways turns the view, up or down tilts it; pinch zooms. The garden follows the fingers.
- * With a mouse: right-button drag turns and tilts, the wheel zooms. Q/E turn.
+ * Walking the cleaner, built for the MacBook trackpad first: WASD walks; a two-finger swipe sideways turns the view
+ * the way the fingers go, up or down tilts it as on the turntable; pinch zooms. With a mouse: right-button drag turns
+ * and tilts the same way, the wheel zooms. Q/E turn.
  */
 export class WalkControls {
   private readonly keys = new Set<string>();
@@ -88,7 +88,8 @@ export class WalkControls {
         return;
       }
       if (this.drag) {
-        this.yaw += (p.clientX - this.drag.x) * LOOK.dragYaw;
+        // Turns the way the mouse goes, as the swipe does.
+        this.yaw -= (p.clientX - this.drag.x) * LOOK.dragYaw;
         this.pitch += (p.clientY - this.drag.y) * LOOK.dragTilt;
       }
       this.drag = { x: p.clientX, y: p.clientY };
@@ -172,9 +173,10 @@ export class WalkControls {
       this.zoom *= Math.exp(dy * LOOK.wheel);
       return;
     }
-    // The garden follows the fingers: swiping left takes it left (the view turns right); swiping down raises the
-    // camera to look from above, as on the turntable.
-    this.yaw -= dx * LOOK.swipeYaw;
+    // Sideways the view turns the way the fingers go, as a mouse looks around: fingers going left (deltaX > 0 with
+    // natural scrolling) turn it left, as Q does. The turntable's way, the garden following the fingers, felt
+    // backwards when walking. Up and down the two agree: swiping down raises the camera to look from above.
+    this.yaw += dx * LOOK.swipeYaw;
     this.pitch -= dy * LOOK.swipeTilt;
   }
 

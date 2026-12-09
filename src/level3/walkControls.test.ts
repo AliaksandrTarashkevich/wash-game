@@ -66,12 +66,13 @@ describe('WalkControls', () => {
     expect(controls.fwd).toBe(0);
   });
 
-  it('a two-finger swipe left turns the view right, a swipe down raises the camera, neither zooms', () => {
+  it('a two-finger swipe turns the view the way the fingers go, as a mouse looks; a swipe down raises the camera; neither zooms', () => {
     const { el, controls } = setup();
+    // Fingers going left on a Mac trackpad (natural scrolling) scroll right: deltaX > 0. The view turns left, as Q does.
     el.dispatchEvent(wheel({ deltaX: 12.5, timeStamp: 1000 }));
     el.dispatchEvent(wheel({ deltaX: 20.25, timeStamp: 1016 }));
     let look = controls.take(1 / 60);
-    expect(look.yaw).toBeCloseTo(-32.75 * LOOK.swipeYaw, 9);
+    expect(look.yaw).toBeCloseTo(32.75 * LOOK.swipeYaw, 9);
     expect(look.pitch).toBe(0);
     expect(look.zoom).toBe(1);
     el.dispatchEvent(wheel({ deltaY: -10.5, timeStamp: 2000 }));
@@ -106,13 +107,13 @@ describe('WalkControls', () => {
     expect(controls.take(0.5).yaw).toBe(0);
   });
 
-  it('a right-button drag turns and tilts, like grabbing the garden', () => {
+  it('a right-button drag turns the view the way the mouse goes and tilts as the swipe does', () => {
     const { el, controls } = setup();
     el.dispatchEvent(pointer('pointerdown', { button: 2, buttons: 2, clientX: 100, clientY: 100 }));
-    // Dragging left takes the garden left: the view turns right. Dragging down raises the camera.
+    // Dragging left turns the view left, as Q does. Dragging down raises the camera.
     el.dispatchEvent(pointer('pointermove', { buttons: 2, clientX: 60, clientY: 130 }));
     const look = controls.take(1 / 60);
-    expect(look.yaw).toBeCloseTo(-40 * LOOK.dragYaw, 9);
+    expect(look.yaw).toBeCloseTo(40 * LOOK.dragYaw, 9);
     expect(look.pitch).toBeCloseTo(30 * LOOK.dragTilt, 9);
     el.dispatchEvent(pointer('pointerup', { button: 2, buttons: 0, clientX: 60, clientY: 130 }));
     el.dispatchEvent(pointer('pointermove', { buttons: 0, clientX: 0, clientY: 0 }));
