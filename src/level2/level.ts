@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { geometryArea, maskSide, orbitEyes, uvCover, washParts } from '../dirt/meshAtlas';
 import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
 import type { Diorama, Level, LevelKit } from '../levels/level';
-import { buildSoilBase } from '../look/base-soil';
 import { TABLE } from '../props';
 import { MeshHit } from '../spray/meshHit';
 import { PART_ORDER, PIG_PAINT, pigStart } from './look';
@@ -22,24 +21,25 @@ export const muddyPig: Level = {
   title: 'Muddy pig',
   saveKey: 'pig',
   photo: 'muddy-pig.png',
+  // The garden chunk by the window, as the wall. To try: a tree slice on a garden table (?base=trunk&bg=garden).
+  look: { base: 'soil', backdrop: 'window' },
   build,
 };
 
 const deg = THREE.MathUtils.degToRad;
 
 async function build(kit: LevelKit): Promise<Diorama> {
-  // The pig stands in a muddy patch of lawn, on the same round piece of garden the wall stands on (src/look/). No
-  // wall here, so no lawn is kept clear for one.
+  // The pig stands on the base of its look (src/look/), in a wet patch where it has been rolling: on a lawn a muddy
+  // puddle, worn bare. No wall here, so no lawn is kept clear for one.
   const spot = PIG.spot;
-  const base = buildSoilBase(
-    [
+  const base = kit.base({
+    wet: [
       { x: 0.05, z: 0.12, r: 0.42 },
       { x: -0.38, z: 0.4, r: 0.12 },
       { x: 0.45, z: -0.32, r: 0.1 },
     ],
-    -5,
-    new THREE.Vector2(spot.x, spot.z),
-  );
+    worn: new THREE.Vector2(spot.x, spot.z),
+  });
   const lift = -base.bottom;
   const root = new THREE.Group();
   root.add(base.group);
@@ -125,7 +125,7 @@ async function build(kit: LevelKit): Promise<Diorama> {
 
   return {
     root,
-    footing: { bottom: base.bottom, floorR: 20 },
+    footing: base.footing,
     // No boxes: the pig is round, its own shapes catch the water (hit).
     proxies: [],
     parts: parts.map((p, i) => ({ id: i, name: p.label })),

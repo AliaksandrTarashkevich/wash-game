@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-// Painting soft, out-of-focus pictures on a 2D canvas for the backdrop. No canvas `filter`:
+// Painting soft, out-of-focus pictures on a 2D canvas for the backdrops. No canvas `filter`:
 // the blur is done here, so it looks the same in every browser.
 
 export function canvas2d(w: number, h: number): { c: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -75,6 +75,19 @@ function boxPass(src: Float32Array, dst: Float32Array, lines: number, len: numbe
 export function blob(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha = 1, core = 0.35): void {
   const g = ctx.createRadialGradient(x, y, r * core, x, y, r);
   g.addColorStop(0, withAlpha(color, alpha));
+  g.addColorStop(1, withAlpha(color, 0));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** A bokeh disc, as an out-of-focus highlight looks through a lens: flat, a slightly brighter rim, a soft edge. */
+export function bokeh(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number): void {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, withAlpha(color, alpha * 0.78));
+  g.addColorStop(0.72, withAlpha(color, alpha * 0.88));
+  g.addColorStop(0.88, withAlpha(color, alpha));
   g.addColorStop(1, withAlpha(color, 0));
   ctx.fillStyle = g;
   ctx.beginPath();

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { washParts } from '../dirt/meshAtlas';
 import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
 import type { Diorama, Level, LevelKit } from '../levels/level';
-import { COTTAGE, loadCottage } from './cottage';
+import { TABLE } from '../props';
+import { COTTAGE, loadCottage, modelName } from './cottage';
 import { cameraEyes, walkSpots, waterEyes } from './reach';
 import { cottageSurprises } from './surprises';
 import { partTexels, type PartTexels } from './texels';
@@ -14,6 +15,9 @@ export const cottage: Level = {
   title: 'Cottage',
   saveKey: 'cottage',
   photo: 'cottage.png',
+  // On the turntable in its model, by the window. To try: a tiny world over the clouds, on a round chunk of lawn and
+  // soil (?base=soil&bg=sky).
+  look: { backdrop: 'window' },
   build,
 };
 
@@ -40,6 +44,16 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
   return vec3(mud, grime, moss);
 }
 `;
+
+/** The model's own turntable (tools/blender/cottage.py), which gives way when the level's look names a base. */
+const TURNTABLE = new Set(['turntable_top', 'turntable_rim']);
+/** How far the model's lawn reaches from the axis: LAWN_R in tools/blender/cottage.py, and its wavy edge. */
+const LAWN_R = 1.07;
+/**
+ * The bases are built for the other levels' table (props.ts); the cottage's turntable is wider, so he can walk all round
+ * the house. A base named for it is widened to match, not made taller: its top reaches as far as the turntable's.
+ */
+const BASE_WIDEN = COTTAGE.tableR / TABLE.topR;
 
 /** The ground he can walk to, on a grid (meters): where the water and the camera can come from. */
 const SPOTS = { step: 0.05, every: 4, room: 0.02 };
@@ -109,13 +123,25 @@ async function build(kit: LevelKit): Promise<Diorama> {
   const lantern = lanternLight(c.parts.get('lantern')?.mesh);
   root.add(lantern.group);
 
+  // When the level's look names a base (src/look/), the model's turntable gives way to it, with the garden's lawn laid
+  // over its middle. The turntable stays in the model's hits, out of sight, so he walks and the water lands where they
+  // did: on the base's top, within a millimetre. With no base named, the group is empty and the turntable stays.
+  const base = kit.base({ wet: [], under: LAWN_R / BASE_WIDEN });
+  if (base.id) {
+    root.traverse((o) => {
+      if (TURNTABLE.has(modelName(o))) o.visible = false;
+    });
+    base.group.scale.set(BASE_WIDEN, 1, BASE_WIDEN);
+  }
+  root.add(base.group);
+  const lift = -base.bottom;
+
   return {
     root,
-    // The cottage's own turntable stands on the desk.
-    footing: { bottom: 0, floorR: 20 },
+    footing: base.footing,
     proxies: [],
     parts: parts.map((p, i) => ({ id: i, name: p.label })),
-    view: { look: new THREE.Vector3(0.03, 0.4, -0.1), dist: 3.1, elev: deg(24), azim: deg(18) },
+    view: { look: new THREE.Vector3(0.03, 0.4 + lift, -0.1), dist: 3.1, elev: deg(24), azim: deg(18) },
     focus: walk.focus,
     walk,
     react(t) {
