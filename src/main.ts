@@ -57,6 +57,7 @@ import { Finale, WashHistory } from './finale';
 import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
+import { aoFader, QualityFade } from './qualityFade';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
 import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
@@ -941,6 +942,7 @@ function tick(dt: number, draw = true): void {
   dirt.breath.value = breath.at(time.value);
   if (dirt.glow.value > 0 && breath.moving) moving.push('breath');
   updateMenu();
+  fade.update(dt);
   if (draw) composer.render(dt);
 }
 
@@ -995,6 +997,7 @@ function stillMoving(): string[] {
     reaction: finale.active && reacting,
     level: levelMoving,
     save: saver.waiting,
+    quality: fade.busy,
   });
 }
 
@@ -1002,17 +1005,17 @@ function stillMoving(): string[] {
 // layer stays sharp either way. Fixed-size shots stay at full quality.
 const ladder = qualityLadder(renderer.getPixelRatio(), window.devicePixelRatio);
 const governor = new QualityGovernor(ladder);
+// The effects a rung turns on or off fade in or out over a second (qualityFade.ts): switched at once they flash the light.
+const fade = new QualityFade({ ao: aoFader(ao), edgeBlur, bloom });
 let aoMode = 'High';
-/** Puts a rung of the ladder on screen. */
-function applyQuality(q: Quality): void {
-  ao.enabled = q.ao !== 'off';
+/** Puts a rung of the ladder on screen; `instant` skips the fade (benchmarks, rungs held from the console). */
+function applyQuality(q: Quality, instant = false): void {
+  fade.set(q, instant);
   const mode = q.ao === 'medium' ? 'Medium' : 'High';
   if (q.ao !== 'off' && mode !== aoMode) {
     ao.setQualityMode(mode);
     aoMode = mode;
   }
-  edgeBlur.active = q.edgeBlur;
-  bloom.active = q.bloom;
   if (!fixedSize && q.ratio !== renderer.getPixelRatio()) {
     renderer.setPixelRatio(q.ratio);
     resize();
@@ -1042,7 +1045,7 @@ function frame(now: number, woke: boolean): boolean {
   // The first frame after a sleep draws at once and steps one frame: the sleep is no frame, and says nothing of speed.
   const pace = pacer.tick(now, woke);
   if (pace.sample !== null && !fixedSize && heldLevel === null) {
-    const q = governor.frame(pace.sample);
+    const q = governor.frame(pace.sample, input.active || scripted || stream.visible);
     if (q) applyQuality(q);
   }
   // Between frames at 30 fps: nothing to draw yet. Only a drawn frame decides that the picture has come to rest.
@@ -1187,10 +1190,13 @@ if (import.meta.env.DEV) {
         const level = heldLevel ?? governor.level;
         return { level, held: heldLevel !== null, ladder: ladder.levels, ...ladder.levels[level] };
       },
-      /** Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. */
-      setQuality(level: number | null): void {
+      /**
+       * Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. At
+       * once, unless `faded`: then its effects fade in or out as the governor's rungs do.
+       */
+      setQuality(level: number | null, faded = false): void {
         heldLevel = level === null ? null : THREE.MathUtils.clamp(Math.round(level), 0, ladder.levels.length - 1);
-        applyQuality(ladder.levels[heldLevel ?? governor.level]);
+        applyQuality(ladder.levels[heldLevel ?? governor.level], !faded);
       },
       get percent(): number {
         return percent;
