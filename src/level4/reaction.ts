@@ -52,8 +52,8 @@ export const SNEEZE = {
 export const G = 9.8;
 
 /**
- * What counts as water in its face: landing within `reach` of its nose, or of its eyes (taken wide across, to have
- * both), on fur that looks ahead (the normal's forward part over `facing`).
+ * What counts as water in its face: landing within `reach` of its nose, or of the middle between its eyes (taken wide
+ * across, to have both), on fur that looks ahead (the normal's forward part over `facing`).
  */
 export const FACE_HIT = { reach: 0.13, facing: 0.2 };
 
@@ -63,7 +63,7 @@ type V3 = readonly [number, number, number];
 export function faceHit(q: V3, n: V3): boolean {
   const near = Math.min(
     Math.hypot(q[0] - FACE.nose[0], q[1] - FACE.nose[1], q[2] - FACE.nose[2]),
-    Math.hypot((q[0] - FACE.eyes[0]) * 0.6, q[1] - FACE.eyes[1], q[2] - FACE.eyes[2]),
+    Math.hypot(q[0] * 0.6, q[1] - FACE.eye[1], q[2] - FACE.eye[2]),
   );
   return near < FACE_HIT.reach && n[2] > FACE_HIT.facing;
 }

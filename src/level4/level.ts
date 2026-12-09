@@ -9,7 +9,7 @@ import { MeshHit } from '../spray/meshHit';
 import { DogVoice } from './bark';
 import { ANATOMY, DOG, loadDog } from './dog';
 import { DropCloud, sneezeDrops, spinDrops } from './drops';
-import { DOG_PAINT, dogStart, PART_ORDER, toDogLocal } from './look';
+import { dogPaint, dogStart, PART_ORDER, toDogLocal } from './look';
 import {
   barkLift,
   barksAhead,
@@ -130,11 +130,12 @@ async function build(kit: LevelKit): Promise<Diorama> {
   // Its coat gives under the water like the pig's skin (level2/jelly.ts), the collar with it; the tag is metal.
   const jelly = new Jelly();
   const jellyU = jellyUniforms();
+  const paint = dogPaint(place);
   parts.forEach((p, i) => {
     for (const m of p.meshes) {
       const mat = m.material as THREE.MeshStandardMaterial;
       attachDirt(m, root);
-      patchMeshDirtMaterial(mat, dirt, { part: i, paint: DOG_PAINT });
+      patchMeshDirtMaterial(mat, dirt, { part: i, paint });
       if (p.key === 'tag') patchDirtyMetal(mat);
       else patchJelly(mat, jellyU, m.matrixWorld.clone().invert().multiply(root.matrixWorld));
     }
@@ -267,10 +268,12 @@ async function build(kit: LevelKit): Promise<Diorama> {
           root.updateMatrixWorld(true);
           aimAtWorld(root.localToWorld(fromDog(x, y, z)));
         },
-        /** The mask [mud, grime, moss, wet] at the puppy's surface nearest a point of its own frame. */
+        /** The mask [mud, grime, moss, wet] at the surface of any of its parts nearest a point of its own frame. */
         dirtAtDog: (x: number, y: number, z: number) => mask.sample(uv(0, fromDog(x, y, z), new THREE.Vector3())),
         /** Its anatomy in its own frame (dog.ts ANATOMY): where the nose, the eyes, the tag are. */
         anatomy: () => ANATOMY,
+        /** A point of turntable space (where the water lands, say) in the puppy's own frame. */
+        toDog: (x: number, y: number, z: number) => toDogLocal([x, y, z], place),
         /** Each part's dirt mask side in texels, before the atlas scales them all to fit (meshAtlas.ts fitScale). */
         masks: () => parts.map((p) => ({ key: p.key, mask: p.mask })),
         /** The dents in the coat now: how deep each is (meters, in is +) and how deep the water presses it. */

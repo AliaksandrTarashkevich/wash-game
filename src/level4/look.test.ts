@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dogStart, FACE, faceWeight, PART_ORDER, toDogLocal } from './look';
+import { dirtShows, dogPaint, dogStart, FACE, furTint, PART_ORDER, toDogLocal } from './look';
 
 describe('dogStart', () => {
   it('knows each part by its place in the list', () => {
@@ -28,25 +28,68 @@ describe('dogStart', () => {
   });
 });
 
-describe('faceWeight', () => {
-  const ahead: [number, number, number] = [0, 0, 1];
+const lin = (c: number) => ((c / 255 + 0.055) / 1.055) ** 2.4;
+const srgb = (c: number) => Math.round((1.055 * c ** (1 / 2.4) - 0.055) * 255);
+const fromSrgb = (r: number, g: number, b: number) => [lin(r), lin(g), lin(b)] as const;
+const toSrgb = (c: readonly number[]) => c.map(srgb);
 
-  it('is face round its eyes and its nose, where it looks ahead: they stay clean, so its face reads', () => {
-    expect(faceWeight(FACE.nose, ahead)).toBe(1);
-    expect(faceWeight(FACE.eyes, ahead)).toBe(1);
-    // An eye, 6 cm to the side of the middle between them: still face.
-    expect(faceWeight([0.06, FACE.eyes[1], FACE.eyes[2]], ahead)).toBe(1);
+describe('dirtShows', () => {
+  const eyeDark = fromSrgb(45, 30, 22);
+  const nose = fromSrgb(38, 34, 34);
+  const fur = fromSrgb(224, 185, 74);
+
+  it('shows no dirt on its eyes and its nose, so its face reads', () => {
+    expect(dirtShows(FACE.eye, eyeDark)).toBe(0);
+    expect(dirtShows([-FACE.eye[0], FACE.eye[1], FACE.eye[2]], eyeDark)).toBe(0);
+    expect(dirtShows(FACE.nose, nose)).toBe(0);
   });
 
-  it('is no face on the back of its head, nor on fur that looks away', () => {
-    expect(faceWeight([0, 0.75, 0.2], [0, 0.6, -0.8])).toBe(0);
-    expect(faceWeight(FACE.nose, [0, 0, -1])).toBe(0);
+  it('shows it all on the fur round its eyes, between them too: no clean rings', () => {
+    expect(dirtShows(FACE.eye, fur)).toBe(1);
+    expect(dirtShows([0, FACE.eye[1], FACE.eye[2]], fur)).toBe(1);
   });
 
-  it('fades out across the cheeks: no seam where the clean face meets the muddy one', () => {
-    const near = faceWeight([FACE.nose[0], FACE.nose[1] - (FACE.inner + FACE.outer) / 2 / 1.3, FACE.nose[2]], ahead);
-    expect(near).toBeGreaterThan(0);
-    expect(near).toBeLessThan(1);
+  it('shows it all on what is dark anywhere else', () => {
+    expect(dirtShows([0.14, 0.05, 0.3], eyeDark)).toBe(1);
+    expect(dirtShows([FACE.eye[0], FACE.eye[1] + FACE.far + 0.01, FACE.eye[2]], eyeDark)).toBe(1);
+  });
+});
+
+describe('furTint', () => {
+  it("moves the texture's lemon fur close to the concept's amber", () => {
+    const [r, g, b] = toSrgb(furTint(fromSrgb(224, 185, 74)));
+    // The concept's fur: sRGB 229, 159, 61.
+    expect(Math.abs(r - 229)).toBeLessThan(8);
+    expect(Math.abs(g - 159)).toBeLessThan(8);
+    expect(Math.abs(b - 61)).toBeLessThan(8);
+  });
+
+  it('keeps the colors that are not the fur: tongue, eyes, collar, tag, white, black', () => {
+    for (const c of [
+      [222, 120, 122],
+      [90, 50, 30],
+      [200, 40, 40],
+      [160, 160, 166],
+      [255, 255, 255],
+      [0, 0, 0],
+    ]) {
+      expect(toSrgb(furTint(fromSrgb(c[0], c[1], c[2])))).toEqual(c);
+    }
+  });
+
+  it('barely touches the palest cream', () => {
+    const [, g] = toSrgb(furTint(fromSrgb(250, 236, 205)));
+    expect(g).toBeGreaterThan(228);
+  });
+});
+
+describe('dogPaint', () => {
+  it('reads points in the puppy\'s own frame, for where it stands', () => {
+    const glsl = dogPaint({ origin: [0.1, 0.2, 0.3], turn: Math.PI / 2 });
+    expect(glsl).toContain('vec3 dog_d = w_sp - vec3(0.100000, 0.200000, 0.300000);');
+    expect(glsl).toContain('vec3 dog_q = vec3(0.000000 * dog_d.x - 1.000000 * dog_d.z');
+    expect(glsl).toContain('w_vis *= 1.0 - dog_near');
+    expect(glsl).toContain('w_clean *= mix(vec3(1.0), vec3(1.000000, 0.760000, 0.850000), dog_fur);');
   });
 });
 

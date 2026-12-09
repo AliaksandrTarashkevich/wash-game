@@ -156,7 +156,8 @@ describe('FaceWatch', () => {
 describe('faceHit', () => {
   it('is its nose and its eyes, from the front', () => {
     expect(faceHit(FACE.nose, [0, 0, 1])).toBe(true);
-    expect(faceHit([0.06, FACE.eyes[1], FACE.eyes[2]], [0.3, 0.2, 0.9])).toBe(true);
+    expect(faceHit(FACE.eye, [0.3, 0.2, 0.9])).toBe(true);
+    expect(faceHit([0, FACE.eye[1], FACE.eye[2]], [0, 0.2, 0.95])).toBe(true);
   });
 
   it('is not the back of its head, its chest, or fur that looks away', () => {
