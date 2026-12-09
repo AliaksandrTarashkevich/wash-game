@@ -76,7 +76,7 @@ void main() {
 }
 `;
 
-const QUAD_VERT = /* glsl */ `
+export const QUAD_VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vUv = uv;
@@ -86,7 +86,7 @@ void main() {
 
 // Grows each patch's surfaces by a texel into the empty texels around them, within the patch, so the live mask
 // can be sampled with filtering right up to a silhouette. Grown texels don't count.
-const DILATE_FRAG = /* glsl */ `
+export const DILATE_FRAG = /* glsl */ `
 layout(location = 0) out highp vec4 oPos;
 layout(location = 1) out highp vec4 oNormal;
 layout(location = 2) out highp vec4 oPattern;
@@ -122,10 +122,10 @@ void main() {
 }
 `;
 
-const DILATE_PASSES = 3;
+export const DILATE_PASSES = 3;
 
 // Per 16×16 block: the mean of the points (uWhich 0) or normals (1) of the texels that count, and how many count.
-const BLOCK_MEAN_FRAG = /* glsl */ `
+export const BLOCK_MEAN_FRAG = /* glsl */ `
 uniform sampler2D uPos;
 uniform sampler2D uNormal;
 uniform int uWhich;
@@ -173,6 +173,11 @@ export class SurfaceAtlas {
   readonly frames: Frame[];
   readonly patches: Patch[];
   readonly uniforms: AtlasUniforms;
+  /** The atlas's size in texels (DirtSurfaces in mask.ts). */
+  readonly width = ATLAS.W;
+  readonly height = ATLAS.H;
+  /** Water runs down its side patches. */
+  readonly drips = true;
   /** Patch index of each 16×16 block of the atlas, −1 where none: R32F, one texel per block. */
   readonly blocks: THREE.DataTexture;
   readonly blockPatch: Int16Array;

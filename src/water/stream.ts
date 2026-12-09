@@ -135,8 +135,11 @@ export class Stream {
     u.uFan.value = n.spot.round ? 0 : 1;
   }
 
-  /** `open`: the stream hits nothing and fades out toward its far end. */
-  update(dt: number, nozzle: THREE.Vector3, target: THREE.Vector3, on: boolean, open: boolean): void {
+  /**
+   * `open`: the stream hits nothing and fades out toward its far end. `control`: the point its curve bends through (a
+   * lobbed arc); without it the stream bulges a little above the straight line.
+   */
+  update(dt: number, nozzle: THREE.Vector3, target: THREE.Vector3, on: boolean, open: boolean, control?: THREE.Vector3): void {
     if (on) {
       if (this.tail > 0) {
         this.head = 0;
@@ -154,8 +157,11 @@ export class Stream {
     const len = nozzle.distanceTo(target);
     u.uP0.value.copy(nozzle);
     u.uP2.value.copy(target);
-    u.uP1.value.copy(nozzle).add(target).multiplyScalar(0.5);
-    u.uP1.value.y += 0.05 * len;
+    if (control) u.uP1.value.copy(control);
+    else {
+      u.uP1.value.copy(nozzle).add(target).multiplyScalar(0.5);
+      u.uP1.value.y += 0.05 * len;
+    }
     u.uHead.value = this.head;
     u.uTail.value = this.tail;
     u.uTime.value += dt;

@@ -13,26 +13,28 @@ import {
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { loadTexture, softDotTexture } from './textures';
-import { buildWall, WALL, wallFrameAt, wallHeight } from './wall';
-import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, lightLamp, TABLE } from './props';
-import { buildSoilBase } from './look/base-soil';
+import { TABLE } from './props';
 import { buildWindowBackdrop } from './look/backdrop-window';
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
-import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
-import { finaleOff, GLOW_LOOK, patchDirtMaterial, patchMossTufts, type DirtLook } from './dirt/material';
-import { ATLAS, atlasUv } from './dirt/atlas';
-import { FRAME, WALL_GAP, behindProp, frameOccluders, levelFrames } from './level1/frames';
+import { SurfaceAtlas } from './dirt/surfaces';
+import { finaleOff, GLOW_LOOK, type DirtLook } from './dirt/material';
+import { ATLAS } from './dirt/atlas';
+import { MeshAtlas } from './dirt/meshAtlas';
+import type { MeshDirtLook } from './dirt/meshMaterial';
+import { LEVELS, levelFor } from './levels';
+import type { DevKit } from './levels/level';
+import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
-import { aim, propProxies, wallProxies, type Footing, type Hit } from './spray/aim';
+import { waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
+import { MiniSplash } from './water/miniSplash';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
 import { dirtShare } from './progress';
-import { PARTS, blockArea, blockParts } from './level1/parts';
 import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
 import { Breath, GlowSwitch } from './glow';
@@ -43,14 +45,31 @@ import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
 import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
+import { Hub, flightPose, shelfOpacity, smootherstep } from './shelf/hub';
+import { Shelf } from './shelf/shelf';
+import { BestStars } from './shelf/stars';
+import { figurineScale, shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
 
-// Level 1: the grimy garden wall on its turntable, with a mural under the grime.
+// One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
 const params = new URLSearchParams(location.search);
 const sizeParam = params.get('size')?.match(/^(\d+)x(\d+)$/);
 const SHOT_W = sizeParam ? Number(sizeParam[1]) : 1536;
 const SHOT_H = sizeParam ? Number(sizeParam[2]) : 1024;
 const fixedSize = params.has('shot') || Boolean(sizeParam);
+const level = levelFor(location.search);
+// The game opens on the shelf (src/shelf/), the title screen and hub, unless the address names a level or asks for a
+// fixed-size frame; a click on the level's figurine flies it to the table, Esc or the end card's "Put on shelf" flies it
+// back.
+const hub = new Hub(startsOnShelf(location.search) ? 'shelf' : 'play');
+// The browser's localStorage: the frame rate F chose, the stars each level earned.
+const storage = (() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.setPixelRatio(fixedSize ? 1 : Math.min(window.devicePixelRatio, 2));
@@ -68,39 +87,80 @@ scene.add(backdrop.group);
 scene.background = backdrop.background;
 scene.environmentIntensity = backdrop.env;
 
-// The diorama stands on a round piece of garden: lawn on top, the soil cut like a cake on the side (src/look/). It is
-// thicker than a turntable, so everything on it is lifted by LIFT to stand it on the desk.
-const wallZ = -0.12;
-const frontZ = wallZ + WALL.T / 2;
-const base = buildSoilBase(
-  [
-    { x: 0.4, z: frontZ + 0.08, r: 0.15 },
-    { x: 0.22, z: frontZ + 0.12, r: 0.08 },
-    { x: 0.6, z: frontZ + 0.16, r: 0.07 },
-  ],
-  wallZ,
-  // The lawn is worn bare where people would stand in front of the bench.
-  new THREE.Vector2(-0.33, 0.2),
-);
-const LIFT = -base.bottom;
+// The level's diorama on its round base (src/levels/). Everything on it that washes shares one dirt atlas on the GPU,
+// and starts fully grimy.
+const time = { value: 0 };
+const maskUniform: { value: THREE.Texture | null } = { value: null };
+const dirtLayers = {
+  mud: loadTexture('mud.webp', { tile: true }),
+  grime: loadTexture('grime.webp', { tile: true }),
+  moss: loadTexture('moss.webp', { tile: true }),
+};
+// The dirt atlas, made once by the level: boxes around its objects (kit.dirt, the wall) or its models' own unwraps
+// (kit.meshDirt, the pig).
+const made: { box?: DirtLook; mesh?: MeshDirtLook & { atlas: MeshAtlas }; spec?: MeshDirtSpec } = {};
+const shared = () => ({ mask: maskUniform, time, layers: dirtLayers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff() });
+const madeOnce = () => {
+  if (made.box || made.mesh) throw new Error(`${level.id}: the dirt atlas is made once`);
+};
+const diorama = await level.build({
+  dirt(frames) {
+    madeOnce();
+    made.box = { ...shared(), atlas: new SurfaceAtlas(frames) };
+    return made.box;
+  },
+  meshDirt(spec) {
+    madeOnce();
+    made.spec = spec;
+    made.mesh = { ...shared(), atlas: new MeshAtlas(spec.parts, { width: ATLAS.W, height: ATLAS.H, space: spec.space }) };
+    return made.mesh;
+  },
+  audio: () => sound.context,
+});
+const noDirt = (): never => {
+  throw new Error(`${level.id}: build() never called kit.dirt() or kit.meshDirt()`);
+};
+const dirt = made.box ?? made.mesh ?? noDirt();
+/** The box frames, for the dev helpers that name them; a mesh level has none. */
+const frames = made.box?.atlas.frames ?? [];
+const PARTS = diorama.parts;
+// The base is thicker than a turntable, so everything on it is lifted by LIFT to stand it on the desk.
+const LIFT = -diorama.footing.bottom;
 /** Where the stream can land below the table top: down the cut side to the desk. */
-const footing: Footing = { bottom: base.bottom, floorR: 20 };
+const footing = diorama.footing;
 
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
-// The camera looks at the wall and follows the lifted diorama a third of the way, so the base shows whole.
-const look = new THREE.Vector3(0, 0.5 + LIFT / 3, -0.02);
-const camAzim = THREE.MathUtils.degToRad(4);
+const look = diorama.view.look.clone();
+const camAzim = diorama.view.azim;
+// A level walked as the tiny cleaner (Diorama.walk) moves the camera itself, and the table's controls hear nothing.
+// The walk has the lens and the keys only while the level is at the table: from here if the page opens there, else
+// from the moment it lands (arrive), until it goes back to the shelf (goShelf).
+const walk = diorama.walk;
+if (hub.mode === 'play') walk?.setup(camera, renderer.domElement);
 // Swipe to turn and tilt, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-// 4.6 m back: the tall m2 wall and the thick base both fit between the cards at the top and the nozzle bar.
-const controls = new TurntableControls(renderer.domElement, { dist: 4.6, elev: THREE.MathUtils.degToRad(13) });
+const controls = new TurntableControls(walk ? document.createElement('div') : renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
+/** The view of the shelf: the whole plank, from a little higher than the table's. */
+const SHELF_VIEW = { look: new THREE.Vector3(-0.04, 0.6, -0.3), dist: 4.15, elev: THREE.MathUtils.degToRad(14), azim: THREE.MathUtils.degToRad(4) };
+const viewLook = new THREE.Vector3();
 function placeCamera(): void {
   const { dist, elev } = controls;
-  camera.position.set(
-    look.x + dist * Math.cos(elev) * Math.sin(camAzim),
-    look.y + dist * Math.sin(elev),
-    look.z + dist * Math.cos(elev) * Math.cos(camAzim),
-  );
-  camera.lookAt(look);
+  if (hub.mode === 'play') {
+    camera.position.set(
+      look.x + dist * Math.cos(elev) * Math.sin(camAzim),
+      look.y + dist * Math.sin(elev),
+      look.z + dist * Math.cos(elev) * Math.cos(camAzim),
+    );
+    camera.lookAt(look);
+    return;
+  }
+  // On the shelf, or flying between it and the table: the view eases from the one to the other.
+  const k = smootherstep(hub.t);
+  const d = THREE.MathUtils.lerp(SHELF_VIEW.dist, dist, k);
+  const e = THREE.MathUtils.lerp(SHELF_VIEW.elev, elev, k);
+  const a = THREE.MathUtils.lerp(SHELF_VIEW.azim, camAzim, k);
+  viewLook.lerpVectors(SHELF_VIEW.look, look, k);
+  camera.position.set(viewLook.x + d * Math.cos(e) * Math.sin(a), viewLook.y + d * Math.sin(e), viewLook.z + d * Math.cos(e) * Math.cos(a));
+  camera.lookAt(viewLook);
 }
 placeCamera();
 
@@ -129,73 +189,56 @@ scene.add(rim);
 // The diorama turns with its base.
 const turntable = new THREE.Group();
 turntable.position.y = LIFT;
-turntable.add(base.group);
+turntable.add(diorama.root);
 scene.add(turntable);
-// Everything on the table washes: the wall, its pillars, the bench and the lamp. Their dirt lives on the GPU in one
-// atlas, and starts fully grimy.
-const time = { value: 0 };
-const bench = buildBench();
-bench.position.set(-0.33, TABLE.H, frontZ + 0.13);
-bench.rotation.y = 0.04;
-const lamp = buildLamp();
-lamp.position.set(-0.6, TABLE.H, frontZ + 0.07);
-const frames = levelFrames(bench, lamp);
-const atlas = new SurfaceAtlas(frames);
-const maskUniform: { value: THREE.Texture | null } = { value: null };
-const dirtLayers = {
-  mud: loadTexture('mud.webp', { tile: true }),
-  grime: loadTexture('grime.webp', { tile: true }),
-  moss: loadTexture('moss.webp', { tile: true }),
-};
+// The shelf on the desk, where the diorama is washed: it fades away while one flies down to the table. The level on
+// this page stands on it as a figurine (the turntable itself moves there, scaled down); every other spot is covered.
+const best = new BestStars(storage);
+const spots = shelfSpots(LEVELS, level.id);
+const shelf = new Shelf(spots, (id) => best.get(id));
+scene.add(shelf.group);
+const liveSpot = spots.findIndex((s) => s.kind === 'live');
+const figure = figurineScale(new THREE.Box3().setFromObject(diorama.root).getSize(new THREE.Vector3()));
+/** The level is done and stands clean on the shelf: a click on it starts it afresh. */
+let finished = false;
+/** The plaque's stars once the diorama lands back on the shelf: its best now, and before this wash. */
+let landing: { stars: number; from: number } | null = null;
+/** Where the turntable is: at the table, on the shelf, or flying between them. */
+function placeTurntable(): void {
+  // A walked level's table doesn't turn: he walks round it instead.
+  const spin = walk ? 0 : controls.spin;
+  if (hub.mode === 'play') {
+    turntable.position.set(0, LIFT, 0);
+    turntable.scale.setScalar(1);
+    turntable.rotation.y = spin + finale.spin;
+    return;
+  }
+  const onShelf = shelf.pose(liveSpot, figure, LIFT);
+  const p = hub.mode === 'shelf' ? onShelf : flightPose(onShelf, { x: 0, y: LIFT, z: 0, scale: 1, yaw: spin }, hub.t);
+  turntable.position.set(p.x, p.y, p.z);
+  turntable.scale.setScalar(p.scale);
+  turntable.rotation.y = p.yaw;
+}
 // Near the end the leftover dirt glows, so the last bits are easy to find; it breathes in play (glow.ts).
 let glow = new GlowSwitch();
 const breath = new Breath();
-const dirt: DirtLook = {
-  mask: maskUniform,
-  atlas,
-  time,
-  layers: dirtLayers,
-  glow: { value: 0 },
-  breath: { value: 0 },
-  replay: { value: null },
-  finale: finaleOff(),
+const need = <T>(x: T | undefined, what: string): T => {
+  if (x === undefined) throw new Error(`${level.id}: a box level needs ${what}`);
+  return x;
 };
-const wall = buildWall({ mural: loadTexture('mural.webp'), dirt });
-wall.position.set(0, TABLE.H, wallZ);
-const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
-for (const [root, frame] of [[bench, FRAME.bench], [lamp, FRAME.lamp]] as const) {
-  for (const m of washable(root)) patchDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { frame });
-}
-const wallMeshes = washable(wall);
-const moss = buildMoss();
-const mossUv = moss.anchors.flatMap((a) => atlasUv(frames, atlas.patches, wallFrameAt(a.point), a.point, a.normal).toArray());
-moss.mesh.geometry.setAttribute('aMossUv', new THREE.InstancedBufferAttribute(Float32Array.from(mossUv), 2));
-patchMossTufts(moss.mesh, dirt);
-wall.add(moss.mesh, buildIvy());
-turntable.add(wall, bench, lamp);
-// The face right behind the bench is out of the stream's reach: it doesn't count, and comes clean with its parts.
-turntable.updateMatrixWorld(true);
-const benchBox = new THREE.Box3().setFromObject(bench).applyMatrix4(turntable.matrixWorld.clone().invert());
-const occluders = frameOccluders(wallZ, [behindProp(benchBox, frontZ)]);
-const sources: FrameSource[] = frames.map((frame) => ({
-  frame,
-  root: frame.id === FRAME.bench ? bench : frame.id === FRAME.lamp ? lamp : wall,
-  meshes: frame.id === FRAME.bench ? washable(bench) : frame.id === FRAME.lamp ? washable(lamp) : wallMeshes,
-  occluders: occluders[frame.id],
-  // The bench's and the lamp's backs face the wall from a few centimeters: out of reach, so they don't count.
-  wallBehind: frame.id === FRAME.bench || frame.id === FRAME.lamp ? { z: frontZ, gap: WALL_GAP } : undefined,
-}));
-atlas.render(renderer, sources);
-const mask = new DirtMask(renderer, atlas, maskUniform, dirt.replay);
+const ready = made.mesh
+  ? readyMeshDirt(renderer, made.mesh.atlas, made.spec!)
+  : readyBoxDirt(renderer, made.box!.atlas, need(diorama.sources, 'sources'), need(diorama.partAt, 'partAt'));
+const mask = new DirtMask(renderer, ready.surfaces, maskUniform, dirt.replay, { start: ready.start });
 mask.reset();
 // The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
-const blockPart = blockParts(frames, atlas.patches);
+const blockPart = ready.blockPart;
 mask.setParts(blockPart);
-let parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+let parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
 const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
 /** The atlas block of each sparkle spot (for the scripted checks). */
 const spotBlocks: number[][] = PARTS.map(() => []);
-atlas
+ready.surfaces
   .blockMeans(renderer)
   .then(({ points, normals }) => {
     blockPart.forEach((part, b) => {
@@ -211,17 +254,10 @@ const iconSheet = new THREE.TextureLoader().load(ICONS.url);
 iconSheet.colorSpace = THREE.SRGBColorSpace;
 const sparkles = new Sparkles(iconSheet, new THREE.Vector4(...iconUv(ICON.sparkle)));
 turntable.add(sparkles.points);
-turntable.add(
-  buildGrass([
-    [-0.63, frontZ + 0.03], [-0.55, frontZ + 0.1], [-0.18, frontZ + 0.02], [0.05, frontZ + 0.03], [0.7, frontZ + 0.04],
-    [0.62, frontZ + 0.02], [-0.72, frontZ + 0.02], [0.32, frontZ + 0.03], [-0.45, frontZ + 0.24], [0.55, frontZ + 0.3],
-  ]),
-  buildPlants([
-    [-0.66, frontZ + 0.06, 14], [-0.52, frontZ + 0.03, 8], [-0.2, frontZ + 0.03, 7], [0.66, frontZ + 0.05, 9], [0.12, frontZ + 0.02, 5],
-  ]),
-);
-// What the stream can hit, as boxes in turntable space (measured while the table is unturned).
-const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench, turntable), ...propProxies([lamp], FRAME.lamp, turntable)];
+// What the stream can hit, as boxes in turntable space.
+const proxies = diorama.proxies;
+// And the level's own shapes, for what boxes can't describe.
+const shapes = diorama.hit ? (ray: THREE.Ray) => diorama.hit!(ray) : undefined;
 
 // Post: ambient occlusion, tilt-shift on the table's near edge, bloom, filmic tone, vignette, anti-aliasing.
 // When frames run slow, the quality governor below turns the costly ones down before it touches the resolution.
@@ -239,7 +275,7 @@ ao.configuration.halfRes = true;
 composer.addPass(ao);
 // Everything on the table stays sharp; only its near edge goes soft, as in the concepts. It shares the grade's
 // pass, which saves a full-screen copy.
-const edgeBlur = new EdgeBlur(camera, new THREE.Vector3(0, LIFT + TABLE.H + wallHeight() * 0.5, frontZ));
+const edgeBlur = new EdgeBlur(camera, diorama.focus);
 const bloom = new SwitchableBloom({ luminanceThreshold: 0.78, luminanceSmoothing: 0.2, intensity: 0.55, mipmapBlur: true, radius: 0.7 });
 composer.addPass(
   new EffectPass(
@@ -287,15 +323,20 @@ const input = new SprayInput();
 const pointer = new THREE.Vector2();
 let hasPointer = false;
 let scripted = false;
-const hud = new Hud('Garden wall');
+const hud = new Hud(level.title);
 hud.setParts(PARTS);
+hud.setShelf(hub.mode !== 'play');
+if (walk) hud.setViewKeys(walk.keys);
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   hasPointer = true;
   hud.moveReticle(e.clientX, e.clientY);
 }
-canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
+canvas.addEventListener('pointerleave', () => {
+  hud.moveReticle(null);
+  if (hub.mode === 'shelf') hoverShelf(null);
+});
 // Browsers allow sound only after a gesture: the first click or key starts it.
 // Two kinds of wash to compare: ?water=patter adds soft drops drumming in it. ?mute: no sound at all (scripted checks).
 const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low', params.has('mute'));
@@ -316,6 +357,10 @@ window.addEventListener('keydown', (e) => {
 // as a move (or as the other button's pointerup), so the hold follows e.buttons.
 canvas.addEventListener('pointerdown', (e) => {
   setPointer(e);
+  if (hub.mode !== 'play') {
+    if (e.button === 0 && hub.mode === 'shelf') clickShelf(spotUnderPointer());
+    return;
+  }
   if (e.button !== 0 || finale.active) return;
   capture(canvas, e.pointerId);
   input.pointerDown(e.timeStamp);
@@ -323,6 +368,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   setPointer(e);
   input.syncButtons(e.buttons, e.timeStamp);
+  if (hub.mode === 'shelf') hoverShelf(spotUnderPointer());
 });
 canvas.addEventListener('pointerup', (e) => input.syncButtons(e.buttons, e.timeStamp));
 canvas.addEventListener('pointercancel', () => input.cancel());
@@ -330,7 +376,7 @@ window.addEventListener('blur', () => input.cancel());
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Space') return;
   e.preventDefault();
-  if (!e.repeat && !finale.active) input.keyDown();
+  if (!e.repeat && !finale.active && hub.mode === 'play') input.keyDown();
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') input.keyUp();
@@ -339,13 +385,14 @@ window.addEventListener('keyup', (e) => {
 /** The nozzle in use; the stream and the bar follow it. */
 let tool: Nozzle = NOZZLES.fan25;
 function pickNozzle(n: Nozzle): void {
-  tool = n;
+  // Walking, the cleaner's own lance: the same nozzles at his size.
+  tool = walk ? walk.nozzles[n.id] : n;
   hud.setNozzle(n.id);
-  stream.setNozzle(n);
+  stream.setNozzle(tool);
 }
 hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
-  if (finale.active) return;
+  if (finale.active || hub.mode !== 'play') return;
   const n = nozzleForKey(e.key);
   if (n && !e.repeat) pickNozzle(n);
   // By the key's place, not its letter, so it works on any keyboard layout.
@@ -358,20 +405,29 @@ const tracker = new StrokeTracker();
 // The aim trails the cursor by ~30 ms, like a lance in a hand, and smooths out trackpad jitter.
 const aimNdc = new THREE.Vector2();
 
-/** Where the aim's ray lands this frame, in turntable space. */
-function aimNow(): Hit {
+/** Where the water lands this frame, in turntable space: from the nozzle toward what the aim points at. */
+function aimNow(): Landing & { bend?: THREE.Vector3 | null } {
   camera.updateMatrixWorld();
   turntable.updateMatrixWorld();
   raycaster.setFromCamera(aimNdc, camera);
-  const ray = raycaster.ray.clone().applyMatrix4(toTable.copy(turntable.matrixWorld).invert());
-  return aim(ray, proxies, TABLE.topR, footing);
+  toTable.copy(turntable.matrixWorld).invert();
+  const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
+  const ray = raycaster.ray.clone().applyMatrix4(toTable);
+  // Walking, the water starts at the cleaner's lance and arcs over what is in its way.
+  if (walk) {
+    walk.nozzle(nozzle);
+    return walk.land(ray, reach);
+  }
+  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
+  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes);
 }
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
 const stream = new Stream();
 pickNozzle(tool);
 scene.add(stream.mesh);
-const splash = new Splash(softDotTexture());
+// Walking, the splash is drawn at the cleaner's size.
+const splash = walk ? new MiniSplash(softDotTexture(), walk.splash) : new Splash(softDotTexture());
 splash.tableTop = LIFT + TABLE.H;
 scene.add(splash.group);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
@@ -379,11 +435,12 @@ const nozzle = new THREE.Vector3();
 const target = new THREE.Vector3();
 const hitNormal = new THREE.Vector3();
 const incoming = new THREE.Vector3();
-const flight = new THREE.Vector3();
+const splashAt = new THREE.Vector3();
+const bendAt = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
-  const on = (input.active || scripted) && hasPointer && !finale.active;
+  const on = (input.active || scripted) && hasPointer && !finale.active && hub.mode === 'play';
   splash.setPointScale(mistScale);
   if (!on && !stream.visible) {
     tracker.reset();
@@ -392,24 +449,20 @@ function spray(dt: number): SprayStamp | null {
     return null;
   }
   const hit = aimNow();
-  nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
   const open = hit.kind === 'none';
-  if (open) {
-    target.copy(raycaster.ray.direction).multiplyScalar(controls.dist + 2.5).add(raycaster.ray.origin);
-  } else {
-    target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
-    hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
-  }
-  stream.update(dt, nozzle, target, on, open);
+  target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
+  if (!open) hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
+  // A lobbed stream bends through its arc's control point.
+  if (hit.bend) bendAt.copy(hit.bend).applyMatrix4(turntable.matrixWorld);
+  stream.update(dt, nozzle, target, on, open, hit.bend ? bendAt : undefined);
   const landing = stream.connected && !open;
   sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
-  const reach = tool.spot.round ? tool.spot.w / 2 : tool.spot.h / 2;
-  splash.update(dt, landing ? { point: target, normal: hitNormal, incoming: stream.incoming(incoming), reach } : null);
+  // Only the part of the strip that meets something splashes.
+  splashAt.copy(hit.splash.point).applyMatrix4(turntable.matrixWorld);
+  splash.update(dt, landing ? { point: splashAt, normal: hitNormal, incoming: stream.incoming(incoming), reach: hit.splash.reach } : null);
   if (landing && hit.kind === 'wash') {
-    // The way the water flies, in turntable space: from the nozzle to where it lands.
-    flight.copy(nozzle).applyMatrix4(toTable).negate().add(hit.point).normalize();
-    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: flight }, tool);
-    if (stamp) peekDirt(stamp, hit.normal);
+    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool);
+    if (stamp) peekDirt(stamp, hit.contact, hit.normal);
     return stamp;
   }
   splash.setDirt(null);
@@ -424,11 +477,11 @@ function spray(dt: number): SprayStamp | null {
  */
 const ahead = new THREE.Vector3();
 const showing = (m: number[], l: number) => Math.min(1, Math.max(0, (m[l] - LOW[l]) / (0.8 - LOW[l])));
-function peekDirt(stamp: SprayStamp, normal: THREE.Vector3): void {
-  ahead.copy(stamp.b).sub(stamp.a).clampLength(0, 0.03).add(stamp.b);
+function peekDirt(stamp: SprayStamp, at: THREE.Vector3, normal: THREE.Vector3): void {
+  ahead.copy(stamp.b).sub(stamp.a).clampLength(0, 0.03).add(at);
   let uv: THREE.Vector2;
   try {
-    uv = atlasUv(frames, atlas.patches, stamp.frame, ahead, normal);
+    uv = ready.uvAt(stamp.frame, ahead, normal);
   } catch {
     return;
   }
@@ -454,9 +507,11 @@ let lastReading = -1;
 const finale = new Finale();
 let history = new WashHistory();
 let stars = 1;
-/** The before/after split, 0–1 across the view; the lamp, 0–1 lit. */
+/** The before/after split, 0–1 across the view. */
 let compareX = 0.5;
-let lampLit = 0;
+/** Seconds since the finale began, for the level's own reaction (Diorama.react), and whether that still moves. */
+let finaleTime = 0;
+let reacting = false;
 let cardShown = false;
 function finishPart(e: PartEvent, i: number): void {
   const delay = i * CHIME.gap;
@@ -485,7 +540,7 @@ function readPercent(): void {
     .catch(() => {});
 }
 function measure(dt: number): void {
-  if (finale.active) return;
+  if (finale.active || hub.mode !== 'play') return;
   measureClock += dt;
   if (measureClock < 0.25) return;
   measureClock = 0;
@@ -506,9 +561,9 @@ function beginFinale(): void {
 
 // Close the tab and come back: the dirt, the points and the parts done are saved 2 s after the spray stops and when
 // the page is hidden, and put back before the first frame. A save from another atlas layout is dropped.
-const SAVE_KEY = 'level1';
-const layout = layoutKey(atlas.patches.map((p) => [p.frame, p.axis, p.rect]), ATLAS.W, ATLAS.H);
-const store = new SaveStore(idbStore(), ATLAS.W * ATLAS.H * 4);
+const SAVE_KEY = level.saveKey;
+const layout = ready.layout;
+const store = new SaveStore(idbStore(), ready.surfaces.width * ready.surfaces.height * 4);
 const saver = new SaveScheduler(async () => {
   if (finale.active) return;
   const { data, washTime } = await mask.exportState();
@@ -524,24 +579,24 @@ renderer.domElement.addEventListener('webglcontextlost', () => void saver.stop()
 renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 
 /** Puts a saved level back; gives up (and starts fresh) if it takes longer than `patience` ms. */
-async function restoreLevel(patience = 3000): Promise<void> {
+async function restoreLevel(patience = 3000): Promise<boolean> {
   const deadline = performance.now() + patience;
   const saved = await store.load(SAVE_KEY, layout);
-  if (!saved || performance.now() > deadline) return;
+  if (!saved || performance.now() > deadline) return false;
   // The tracker's first reading is the dirt as it started, so progress counts from there.
   const start = await mask.measure();
-  if (performance.now() > deadline) return;
+  if (performance.now() > deadline) return false;
   parts.read(start);
   parts.restore(saved.done);
   mask.importState(saved.mask, saved.washTime);
   score.restore(saved.score);
   history = WashHistory.from(saved.history);
   for (const p of saved.done) hud.tickPart(p);
+  return true;
 }
 
-const ease = (t: number) => t * t * (3 - 2 * t);
 const drawSize = new THREE.Vector2();
-/** Each frame of the finale: the lamp comes on, the surfaces replay the wash, then before and after, then the card. */
+/** Each frame of the finale: the level reacts (the lamp comes on), the surfaces replay the wash, then before and after, then the card. */
 function updateFinale(dt: number): void {
   finale.update(dt);
   const f = dirt.finale;
@@ -551,8 +606,8 @@ function updateFinale(dt: number): void {
   f.wetFor.value = Math.max(0.25, 0.04 * history.timeAt(1));
   f.compare.value = finale.phase === 'compare' ? compareX * renderer.getDrawingBufferSize(drawSize).x : -1;
   if (!finale.active) return;
-  lampLit = Math.min(1, lampLit + dt);
-  lightLamp(lamp, ease(lampLit));
+  finaleTime += dt;
+  reacting = diorama.react?.(finaleTime) ?? false;
   if (finale.phase === 'compare') hud.showCompare(compareX);
   if (finale.showCard && !cardShown) {
     cardShown = true;
@@ -564,10 +619,11 @@ hud.onCompare = (x) => {
   wake();
 };
 
-/** "Wash again": fresh dirt, a fresh score, the lamp off. */
-hud.onAgain = () => {
+/** "Wash again": fresh dirt, a fresh score, the level's reaction undone (the lamp off). */
+hud.onAgain = () => freshLevel();
+function freshLevel(): void {
   mask.reset();
-  parts = new PartTracker(blockPart, PARTS.length, blockArea(atlas.patches));
+  parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
   score = new Score();
   glow = new GlowSwitch();
   history = new WashHistory();
@@ -575,9 +631,10 @@ hud.onAgain = () => {
   lastReading = -1;
   percent = 0;
   compareX = 0.5;
-  lampLit = 0;
+  finaleTime = 0;
+  reacting = false;
   cardShown = false;
-  lightLamp(lamp, 0);
+  diorama.reset?.();
   hud.setParts(PARTS);
   hud.setPercent(0);
   hud.showCompare(null);
@@ -586,7 +643,100 @@ hud.onAgain = () => {
   saver.resume();
   readPercent();
   wake();
-};
+}
+
+/** The spot of the shelf under the pointer, or null. */
+function spotUnderPointer(): number | null {
+  if (!hasPointer) return null;
+  raycaster.setFromCamera(pointer, camera);
+  return spotAt(raycaster.ray, spots);
+}
+let hoverSpot: number | null = null;
+/** The pointer moved over the shelf: the spot under it rises, and the cursor says it can be clicked. */
+function hoverShelf(i: number | null): void {
+  if (i === hoverSpot) return;
+  hoverSpot = i;
+  shelf.hover(i);
+  hud.setShelf(true, i !== null);
+  wake();
+}
+/** A click on the shelf: the live level flies to the table; another level opens on its own page; one not built yet shivers. */
+function clickShelf(i: number | null): void {
+  if (i === null || hub.mode !== 'shelf') return;
+  const spot = spots[i];
+  if (spot.kind === 'soon') {
+    shelf.wiggle(i);
+    hud.showHint('Coming soon');
+  } else if (spot.kind === 'elsewhere') {
+    const p = new URLSearchParams(location.search);
+    p.delete('shelf');
+    p.set('level', spot.id);
+    location.search = p.toString();
+  } else {
+    // A level done before comes off the shelf with its dirt back on.
+    if (finished) freshLevel();
+    finished = false;
+    controls.spin = 0;
+    controls.spinVel = 0;
+    controls.dist = diorama.view.dist;
+    controls.elev = diorama.view.elev;
+    hoverShelf(null);
+    hud.setShelf(true);
+    hub.play();
+  }
+  wake();
+}
+/** Back to the shelf: from the end card (the clean diorama, its stars onto the plaque) or mid-wash (saved first). */
+function goShelf(): void {
+  if (hub.mode !== 'play') return;
+  if (finale.active) {
+    if (!cardShown) return;
+    const from = best.get(level.id);
+    best.record(level.id, stars);
+    landing = { stars: best.get(level.id), from };
+    finale.reset();
+    compareX = 0.5;
+    cardShown = false;
+    hud.showCompare(null);
+    hud.showCard(null);
+    finished = true;
+  } else {
+    saver.hidden();
+  }
+  input.cancel();
+  scripted = false;
+  hud.setShelf(true);
+  // He lets go of the lens and the keys: on the shelf they do nothing, and the view cuts to the table's.
+  walk?.release(camera);
+  hub.shelf();
+  wake();
+}
+hud.onShelf = goShelf;
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !e.repeat) goShelf();
+});
+/** A flight has landed: at the table the washing HUD comes back; on the shelf, new stars pop onto the plaque. */
+function arrive(at: 'play' | 'shelf'): void {
+  if (at === 'play') {
+    // A walked level: the flight ends on the table's view, and the camera cuts to him.
+    walk?.setup(camera, renderer.domElement);
+    hud.setShelf(false);
+    readPercent();
+    return;
+  }
+  if (!landing) return;
+  const { stars: now, from } = landing;
+  shelf.setStars(liveSpot, now, now > from);
+  // Each new star chimes as it pops in, one step up the scale.
+  for (let s = from; s < now; s++) chimes.play(2 * s, 0.25 + (s - from) * 0.18);
+  landing = null;
+}
+/** The level was done on an earlier visit (its save went when it was done): it stands clean on the shelf, the lamp on. */
+function showDone(): void {
+  for (let p = 0; p < PARTS.length; p++) mask.snap(p);
+  diorama.react?.(60);
+  finished = true;
+}
 
 /** "Save photo": the view as it is (with the before/after line, if it shows) as a PNG. */
 hud.onPhoto = () => {
@@ -603,7 +753,7 @@ hud.onPhoto = () => {
     if (!blob) return;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'garden-wall.png';
+    a.download = level.photo;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }, 'image/png');
@@ -611,10 +761,16 @@ hud.onPhoto = () => {
 
 /** One frame of the game: turn the table, aim, spray, render. */
 function tick(dt: number, draw = true): void {
-  controls.update(dt);
-  turntable.rotation.y = controls.spin + finale.spin;
+  if (hub.mode === 'play' && !walk) controls.update(dt);
+  const arrived = hub.update(dt);
+  shelf.setOpacity(shelfOpacity(hub.t));
+  shelf.update(dt);
+  placeTurntable();
+  if (arrived) arrive(arrived);
   time.value += dt;
-  placeCamera();
+  // At the table a walked level's camera follows him; on the shelf and in flight, the table's view (a cut between).
+  if (walk && hub.mode === 'play') walk.update(dt, camera);
+  else placeCamera();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   const stamp = spray(dt);
   mask.update(dt, stamp);
@@ -644,7 +800,9 @@ function stillMoving(): string[] {
   return restless({
     warmup: framesDrawn < WARMUP,
     spray: input.active || scripted || stream.visible,
-    turn: controls.moving,
+    turn: hub.mode === 'play' && (walk ? walk.moving : controls.moving),
+    flight: hub.flying,
+    shelf: shelf.busy,
     splash: splash.busy,
     sparkles: sparkles.busy,
     wet: mask.settling,
@@ -652,6 +810,7 @@ function stillMoving(): string[] {
     // The combo drifts down with each reading, and the points count up; in the finale the combo stands still.
     score: (score.draining && !finale.active) || hud.counting,
     finale: finale.active && !cardShown,
+    reaction: finale.active && reacting,
     save: saver.waiting,
   });
 }
@@ -682,13 +841,6 @@ let framesDrawn = 0;
 
 // 30 or 60 frames a second: F switches, and the choice is kept for the next visit. 30 at first: half the frames to
 // draw, so a fanless laptop stays cool. The governor still keeps every frame fit for 60 (FramePacer).
-const storage = (() => {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-})();
 const pacer = new FramePacer(storedFps(storage));
 hud.setFps(pacer.fps);
 window.addEventListener('keydown', (e) => {
@@ -734,10 +886,14 @@ window.addEventListener('pointermove', (e) => e.buttons !== 0 && wake(), wakeOn)
 document.addEventListener('visibilitychange', wake);
 THREE.DefaultLoadingManager.onProgress = wake;
 // The first frame waits for a saved level to come back.
-void Promise.race([restoreLevel(), new Promise((r) => setTimeout(r, 3000))])
-  .catch(() => {})
+void Promise.race([restoreLevel(), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))])
+  .catch(() => false)
+  .then((restored) => {
+    if (hub.mode === 'shelf' && !restored && best.get(level.id) > 0) showDone();
+  })
   .finally(() => {
-    readPercent();
+    // On the shelf the parts are read once the level reaches the table.
+    if (hub.mode === 'play') readPercent();
     playing = true;
     loop.start();
   });
@@ -768,9 +924,8 @@ if (import.meta.env.DEV) {
     return res.text();
   };
 
-  // Dev helpers for scripted checks: aim at a point of the wall's face (meters from its lower-left corner), or at any
-  // point on the table, and spray.
-  const frontUv = (x: number, y: number) => atlasUv(frames, atlas.patches, FRAME.wall, new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2), new THREE.Vector3(0, 0, 1));
+  // Dev helpers for scripted checks: aim at any point on the table, and spray. The level adds its own (Diorama.dev): the
+  // wall's aimAtFace, grimeAt, wetAt and replayAt take a point of its face, in meters from its lower-left corner.
   const aimAtWorld = (p: THREE.Vector3): void => {
     p.project(camera);
     pointer.set(p.x, p.y);
@@ -778,9 +933,6 @@ if (import.meta.env.DEV) {
   };
   Object.assign(window, {
     __game: {
-      aimAtFace(x: number, y: number): void {
-        aimAtWorld(new THREE.Vector3(x - WALL.W / 2, y, WALL.T / 2).applyMatrix4(wall.matrixWorld));
-      },
       /** Aims at a point in turntable space. */
       aimAt(x: number, y: number, z: number): void {
         turntable.updateMatrixWorld();
@@ -788,7 +940,7 @@ if (import.meta.env.DEV) {
       },
       /** The dirt mask at a point of a frame, in its root's space, on the face its normal points to. */
       maskAt(frame: number, p: [number, number, number], n: [number, number, number]): number[] {
-        return mask.sample(atlasUv(frames, atlas.patches, frame, new THREE.Vector3(...p), new THREE.Vector3(...n)));
+        return mask.sample(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n)));
       },
       frames,
       setSpray(on: boolean): void {
@@ -797,16 +949,17 @@ if (import.meta.env.DEV) {
       setNozzle(id: Nozzle['id']): void {
         pickNozzle(NOZZLES[id]);
       },
-      /** Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last. */
-      step(n = 1, dt = 1 / 60): void {
-        for (let i = 0; i < n; i++) tick(dt, i === n - 1);
+      /**
+       * Runs n frames of dt seconds right now, without waiting for the browser's frame clock; draws only the last, or
+       * none with draw false (fast scripted strokes).
+       */
+      step(n = 1, dt = 1 / 60, draw = true): void {
+        for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1);
       },
-      grimeAt: (x: number, y: number) => mask.sample(frontUv(x, y))[1],
       /** The dirt the splash throws off right now, and how many bits are flying. */
       get splashDirt(): { levels: number[]; flying: number } {
         return splash.dirtState;
       },
-      wetAt: (x: number, y: number) => mask.sample(frontUv(x, y))[3],
       /** Renders n frames back to back and waits for the GPU: milliseconds per frame, free of rAF throttling. */
       bench(n = 30): number {
         const gl = renderer.getContext();
@@ -874,14 +1027,25 @@ if (import.meta.env.DEV) {
           washTime: mask.washTime,
         };
       },
-      /** The replay attachment at a point of the wall's face: [clean time, start mud, grime, moss]. */
-      replayAt: (x: number, y: number) => mask.sampleReplay(frontUv(x, y)),
       /** Drags the before/after line to x (0–1), as the player would. */
       compareAt(x: number): void {
         compareX = x;
       },
       /** The end card's buttons. */
       washAgain: () => hud.onAgain?.(),
+      putOnShelf: () => goShelf(),
+      /** Where the game is: on the shelf, at the table, or flying (t: 0 shelf … 1 table). */
+      get hub(): { mode: string; t: number } {
+        return { mode: hub.mode, t: hub.t };
+      },
+      /** The shelf's spots, left to right, and the best stars of each. */
+      get shelfSpots(): { id: string; kind: string; stars: number }[] {
+        return spots.map((s) => ({ id: s.id, kind: s.kind, stars: best.get(s.id) }));
+      },
+      /** Clicks spot i of the shelf, as the player would. */
+      pickSpot: (i: number) => clickShelf(i),
+      /** Forgets every level's stars (takes a reload to show). */
+      forgetStars: () => storage?.removeItem('wash-game.stars'),
       /** Saves the level now, as a pause in the spray would. */
       saveNow: () => {
         saver.update(0, true);
@@ -924,8 +1088,10 @@ if (import.meta.env.DEV) {
       /** Per patch of the atlas: its frame and face, the texels that count, and how many of them show dirt. */
       async patchStats(): Promise<{ frame: string; axis: number; counted: number; dirty: number }[]> {
         const stats = await mask.measure();
-        const out = atlas.patches.map((p) => ({ frame: frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
-        atlas.blockPatch.forEach((pi, b) => {
+        const box = made.box?.atlas;
+        if (!box) return [];
+        const out = box.patches.map((p) => ({ frame: frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
+        box.blockPatch.forEach((pi, b) => {
           if (pi < 0) return;
           out[pi].dirty += stats[b * 4];
           out[pi].counted += stats[b * 4 + 1];
@@ -945,8 +1111,10 @@ if (import.meta.env.DEV) {
       },
     },
   });
-  // A helper may change the picture: every call wakes the frame loop, as the player's input does.
   const game = (window as unknown as { __game: object }).__game;
+  const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
+  Object.assign(game, diorama.dev?.(devKit));
+  // A helper may change the picture: every call wakes the frame loop, as the player's input does.
   for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
     const fn: unknown = d.value;
     if (typeof fn !== 'function') continue;
