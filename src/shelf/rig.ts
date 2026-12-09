@@ -93,6 +93,9 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
   mask.reset();
   mask.setParts(ready.blockPart);
 
+  // Its first frame's answer, before it is first drawn: a level that sets itself up in update() (the pig's skin) does
+  // so on the shelf too, where its update() is not called until it comes to the table.
+  diorama.update?.(0, null);
   // The base is thicker than a turntable, so everything on it is lifted to stand it on the desk. Its pieces stand as
   // they do on the shelf when it is measured for its place (the dirt was laid out where they stand at the table).
   const lift = -diorama.footing.bottom;

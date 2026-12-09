@@ -29,7 +29,7 @@ export const SHELF = {
 };
 
 /** The plaque on the plank's front edge under each place: its top flush with the plank's. */
-export const PLAQUE = { w: 0.46, h: 0.13, thick: 0.018 };
+export const PLAQUE = { w: 0.62, h: 0.17, thick: 0.018 };
 
 /**
  * The places on the shelf, in reading order (top row left to right, then the next row): the levels as they come in

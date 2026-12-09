@@ -1339,6 +1339,10 @@ if (import.meta.env.DEV) {
       },
       /** Materials two figurines share: each must fade on its own, so there should be none. */
       sharedMaterials: () => sharedMaterials(rigs),
+      /** The scene, the renderer and every level's rig, to look into from the console. */
+      get debug(): { scene: THREE.Scene; renderer: THREE.WebGLRenderer; rigs: LevelRig[] } {
+        return { scene, renderer, rigs };
+      },
       /**
        * Runs n frames of dt seconds right now, each drawn and waited for on the GPU: milliseconds each took, to find a
        * frame that stalls (a shader compiling mid-flight).
