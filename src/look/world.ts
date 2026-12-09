@@ -32,16 +32,23 @@ export class World {
     return this.id;
   }
 
-  /** Puts up the world of a level's look, or the shelf's for null. Does nothing when it already stands. */
-  apply(level: Pick<Level, 'look'> | null): Backdrop {
+  /** Builds the world of a level's look (the shelf's for null) without putting it up, so putting it up later is instant. */
+  prepare(level: Pick<Level, 'look'> | null): Backdrop {
     const id = lookFor(level, this.search).backdrop;
-    if (this.now && id === this.id) return this.now;
-    if (this.now) this.scene.remove(this.now.group);
     let b = this.built.get(id);
     if (!b) {
       b = BACKDROPS[id].build();
       this.built.set(id, b);
     }
+    return b;
+  }
+
+  /** Puts up the world of a level's look, or the shelf's for null. Does nothing when it already stands. */
+  apply(level: Pick<Level, 'look'> | null): Backdrop {
+    const id = lookFor(level, this.search).backdrop;
+    if (this.now && id === this.id) return this.now;
+    if (this.now) this.scene.remove(this.now.group);
+    const b = this.prepare(level);
     this.scene.add(b.group);
     this.scene.background = b.background;
     this.scene.environmentIntensity = b.env;
@@ -59,4 +66,18 @@ export class World {
   update(dt: number): void {
     this.now?.update?.(dt);
   }
+}
+
+/**
+ * Compiles a world's shaders and uploads its pictures before it is first put up, so the cut to it doesn't stutter.
+ * The scene gives the lights the shaders are compiled for.
+ */
+export function warmUp(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene, group: THREE.Object3D): void {
+  group.traverse((o) => {
+    const mats = (o as THREE.Mesh).material;
+    for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) {
+      for (const v of Object.values(m)) if ((v as THREE.Texture)?.isTexture) renderer.initTexture(v as THREE.Texture);
+    }
+  });
+  renderer.compileAsync(group, camera, scene).catch(() => {});
 }

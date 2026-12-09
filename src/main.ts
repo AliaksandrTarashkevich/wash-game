@@ -18,7 +18,7 @@ import { N8AOPostPass } from 'n8ao';
 import { loadTexture, softDotTexture } from './textures';
 import { TABLE } from './props';
 import { buildBase, lookFor, type LevelLook } from './look/looks';
-import { World } from './look/world';
+import { warmUp, World } from './look/world';
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas } from './dirt/surfaces';
@@ -205,6 +205,8 @@ scene.add(sun, sun.target);
 const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
 rim.position.set(2.4, 1.7, -2.2);
 scene.add(rim);
+// Both worlds this page can show, the shelf's and the level's, are painted and compiled now: the cut doesn't stutter.
+for (const l of [null, level]) warmUp(renderer, camera, scene, world.prepare(l).group);
 
 // The diorama turns with its base.
 const turntable = new THREE.Group();
