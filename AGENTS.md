@@ -21,6 +21,19 @@ A personal browser 3D toy: pressure-wash dirty objects clean, as satisfying as p
 - After a milestone, add an event to the build log: expectation, what happened, commit or tag, footage path, Alex's own words if any.
 - Screenshots and screen recordings go to `../../media/007-wash-game/`, never into Git.
 
+## Checks
+
+- `npm test` and `npm run build` pass before anything merges.
+- `npm run check` opens every level in a headless Chrome that draws on the real GPU, silently. It fails on a level that doesn't load, any console error or failed request, and software rendering. It prints each level's load time and frame time at the top quality rung, and saves a frame per level to `../../media/007-wash-game/check/`.
+  - It starts its own dev server on a free port with a fresh browser profile, so it never touches Alex's save or his server on :5212.
+  - Frames run at full speed, without the hidden pane's 1–2 fps throttling or its 45-second call limit.
+- Options: `--level pig,cottage`, `--size 2560x1600`, `--shots <folder>`, `--bench 0`, `--json`.
+  - `--eval "<expression>"` runs in each level, with the dev-only `__game` helpers; it may `await`.
+  - `--run my-check.mjs` hands a module's default export `{ page, level, shot, log }` (`page` is Playwright's) for checks with several steps.
+- It takes a GPU slot itself (`../.gpu-slot-1` or `-2`, at most two WebGL checks at once) and waits while both are taken. Pass `--no-slot` only when you already hold one.
+- Frame times compare only within one run: other sessions load the same GPU. For a before/after, put both variants in one `--run` script, interleave them and compare medians.
+- It can't judge taste: frames that change the look still go to Alex as pairs.
+
 ## Assets and originality
 
 - Third-party assets only under licenses that allow it: CC0 first, CC-BY with credit. Every asset gets a row in `CREDITS.md`: file, author, source URL, license.
