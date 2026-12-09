@@ -17,6 +17,12 @@ describe('dogStart', () => {
     expect(glsl).toMatch(/part == P_COLLAR \|\| part == P_TAG/);
   });
 
+  it('leaves no crust under the wet mud, so washing the mud off shows the clean fur', () => {
+    const glsl = dogStart({ order: PART_ORDER, origin: [0, 0.12, 0.04], turn: 0 });
+    expect(glsl).toContain('const float MUD_FULL = 0.800000;');
+    expect(glsl).toMatch(/dogFilm\(q, pos\.w\) \* \(1\.0 - smoothstep\(MUD_FULL, MUD_FULL \+ 0\.05, mud\)\)/);
+  });
+
   it("turns points back into the puppy's own frame, as the GLSL does", () => {
     // Turned 90° (its nose toward +x): a point 0.5 m ahead of it is 0.5 m along its own z.
     const q = toDogLocal([0.5, 0.42, 0.04], { origin: [0, 0.12, 0.04], turn: Math.PI / 2 });

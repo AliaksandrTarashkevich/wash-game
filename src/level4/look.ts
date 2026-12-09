@@ -1,14 +1,17 @@
+import { SPREAD } from '../dirt/glsl';
 import { NOISE3_GLSL } from '../dirt/glsl3';
 
 /**
  * How the puppy is dirty, after the concept (media/007-wash-game/concepts/dog-A.png): it has rolled in mud. Thick wet
- * lumps cake its back, its fluffy chest and the tip of its tail, its paws are dipped in mud and the ends of its ears
- * dragged through it, splashes and round specks run up its legs and belly, and a pale dried film covers the rest, its
- * face too: only its eyes and its nose show through (dogPaint), so its face reads, and its muzzle is smeared. The face
- * has mud to come off, and the water in its face makes it sneeze (reaction.ts). The collar and the name tag are one thick cake of mud: nobody
- * knows they are there until the water finds them. In the mask's three layers:
- * - R (mud: one pass): the wet mud of the paws, the ears, the muzzle, splashes and specks;
- * - G (grime: one pass): the dried film;
+ * lumps cake its back, its fluffy chest and the tip of its tail; its legs are muddy to the knees, wet mud is thrown up
+ * its flanks and runs down them, specks fly up to its belly and the ends of its ears dragged through it; a brown crust
+ * of dried mud covers the rest of its body, and its head is a grubby gold (Alex at the first playable: «он грязный
+ * какой-то бледный, а надо грязный»: a pale dust over all of it read as a pale dog, not a dirty one). Only its
+ * eyes and its nose show through (dogPaint), so its face reads, and its muzzle is smeared. The face has mud to come
+ * off, and the water in its face makes it sneeze (reaction.ts). The collar and the name tag are one thick cake of mud:
+ * nobody knows they are there until the water finds them. In the mask's three layers:
+ * - R (mud: one pass): the wet mud of the legs, the flanks, the ears, the muzzle, and specks;
+ * - G (grime: one pass): the dried crust, and the dust on its head;
  * - B (moss: two passes, and running water doesn't take it): the thick lumps, and the cake over the collar and tag.
  * Where the stream can barely reach (the underside, the fur under the collar), no dirt starts at all.
  *
@@ -116,6 +119,8 @@ export function dogStart(opts: DogPlace & { order: readonly string[] }): string 
 ${NOISE3_GLSL}
 const vec3 DOG_O = vec3(${f(ox)}, ${f(oy)}, ${f(oz)});
 const vec2 DOG_CS = vec2(${f(Math.cos(opts.turn))}, ${f(Math.sin(opts.turn))});
+// From this much on, the wet mud shows everywhere, whatever its pattern (SPREAD).
+const float MUD_FULL = ${f(0.5 + SPREAD.mud / 2)};
 const vec3 DOG_MUZZLE = ${v3(FACE.muzzle)};
 ${PART_ORDER.map((k) => `const int P_${k.toUpperCase()} = ${part(k)};`).join('\n')}
 vec3 dogLocal(vec3 d) {
@@ -157,19 +162,26 @@ float dogLumps(vec3 q) {
   float cake = max(max(saddle, chest * 0.9), tail * 0.85);
   return max(cake * mix(0.42, 0.95, lumps), dripping * 0.9);
 }
-// The wet mud (R): paws dipped in it, splashes up the legs and the belly, specks on the flanks, the ends of the ears,
-// and a smear over the muzzle and the chin.
+// The wet mud (R): legs muddy to the knees and the elbows, soft blotches thrown up the flanks and the haunches as it
+// rolled and streaks running down them, splashes and specks, the ends of the ears, and a smear over the muzzle and the
+// chin. There's no crust under it (startDirt), so it costs no pass more.
 float dogMud(vec3 q) {
   float h = q.y;
-  float sock = 1.0 - smoothstep(0.08, 0.13 + 0.07 * w_noise3(q * 14.0), h);
+  float boots = 1.0 - smoothstep(0.16, 0.23 + 0.08 * w_noise3(q * 9.0), h);
+  // Its body below the head and the saddle's top, the front of its chest left to the lumps.
+  float body = smoothstep(0.12, 0.2, h) * (1.0 - smoothstep(0.5, 0.6, h)) * (1.0 - smoothstep(0.3, 0.38, q.z));
+  float blotch = smoothstep(0.42, 0.58, w_fbm3(q * 5.0 + 7.7)) * body;
+  float runs = smoothstep(0.6, 0.78, w_noise3(vec3(q.x * 26.0, h * 2.5, q.z * 26.0))) * body;
   float splash = smoothstep(0.55, 0.7, w_fbm3(q * 14.0 + 3.1)) * (1.0 - smoothstep(0.22, 0.5, h));
   float low = 1.0 - smoothstep(0.2, 0.7, h);
   float speck = max(dogSpeck(q, 0.03, 0.35, 0.009) * low, dogSpeck(q + 1.3, 0.045, 0.2, 0.006));
   float ears = smoothstep(0.16, 0.2, abs(q.x)) * (1.0 - smoothstep(0.58, 0.64 + 0.04 * w_noise3(q * 12.0), h)) * smoothstep(0.48, 0.52, h) * smoothstep(0.2, 0.3, q.z);
   float muzzle = (1.0 - smoothstep(0.05, ${f(FACE.smear)}, length(q - DOG_MUZZLE) + 0.025 * w_noise3(q * 20.0)));
-  return max(max(sock * 0.92, splash * 0.85), max(speck * 0.85, max(ears * 0.9, muzzle * 0.88)));
+  float body3 = max(max(boots * 0.92, blotch * 0.88), max(runs * 0.85, splash * 0.85));
+  return max(body3, max(speck * 0.85, max(ears * 0.9, muzzle * 0.88)));
 }
-// The dried film (G): dust over the whole puppy, its face too, heavier low down and in the folds.
+// The dried film (G) over the whole puppy, its face too, heavier low down and in the folds: a crust of mud on its body,
+// dust on its head (the paint tells them apart).
 float dogFilm(vec3 q, float ao) {
   float h = q.y;
   float crust = 0.62 + 0.16 * w_fbm3(q * 6.0) + 0.1 * (1.0 - smoothstep(0.1, 0.45, h)) + 0.1 * (1.0 - ao);
@@ -182,16 +194,19 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
   float reach = smoothstep(0.25, 0.5, texelFetch(uPattern, t, 0).a);
   // The collar and the tag: one thick cake, so nobody sees what is under it until it comes off.
   if (part == P_COLLAR || part == P_TAG) return vec3(0.0, 1.0, 0.97) * reach;
-  return vec3(dogMud(q), dogFilm(q, pos.w), dogLumps(q)) * reach;
+  // No crust under the wet mud, where the mud shows in full (MUD_FULL): washing it off shows the clean fur, so the mud
+  // costs no pass more than the crust would. (The layers come off one after another: mud on the crust would be two.)
+  float mud = dogMud(q);
+  return vec3(mud, dogFilm(q, pos.w) * (1.0 - smoothstep(MUD_FULL, MUD_FULL + 0.05, mud)), dogLumps(q)) * reach;
 }
 `;
 }
 
 /**
  * The puppy's colors (MeshDirtOptions.paint), linear, for where it stands. Clean: its fur's gold moved toward the
- * concept's amber (FUR). Dirty: wet mud dark and glossy, the dried film a pale grey-tan dust with the gold of the fur
- * showing through where it's thin, the thick lumps a warm mid brown, lighter where they bulge; and none of it on what is
- * dark round its eyes and its nose (FACE).
+ * concept's amber (FUR). Dirty: wet mud dark chocolate and glossy, the dried film a brown crust on its body and a
+ * grubby gold on its head, the fur showing through where it's thin, the thick lumps a deep brown, lighter where they
+ * bulge; and none of it on what is dark round its eyes and its nose (FACE).
  */
 export function dogPaint(place: DogPlace): string {
   const [ox, oy, oz] = place.origin;
@@ -210,14 +225,18 @@ vec3 dog_d = w_sp - vec3(${f(ox)}, ${f(oy)}, ${f(oz)});
 vec3 dog_q = vec3(${f(c)} * dog_d.x - ${f(s)} * dog_d.z, dog_d.y, ${f(s)} * dog_d.x + ${f(c)} * dog_d.z);
 float dog_near = 1.0 - smoothstep(${f(FACE.near)}, ${f(FACE.far)}, min(length(vec3(abs(dog_q.x), dog_q.yz) - ${v3(FACE.eye)}), length(dog_q - ${v3(FACE.nose)})));
 w_vis *= 1.0 - dog_near * (1.0 - smoothstep(${f(FACE.dark[0])}, ${f(FACE.dark[1])}, dot(w_clean, ${v3(LUMA)})));
-w_mud = vec3(0.1, 0.062, 0.036) * (0.8 + 0.4 * w_noise3(w_sp * 30.0)) * w_rim.r;
+// Wet mud: dark chocolate. The film: a brown crust of dried mud on its body; on its head a grubby gold, the fur's own
+// gold dulled with the same mud, so its face reads and still looks dirty (a grey-beige dust there read pale).
+float dog_head = smoothstep(0.5, 0.58, dog_q.y) * smoothstep(0.16, 0.26, dog_q.z);
+w_mud = vec3(0.11, 0.05, 0.022) * (0.8 + 0.4 * w_noise3(w_sp * 30.0)) * w_rim.r;
 float dog_thin = smoothstep(0.35, 0.85, w_noise3(w_sp * 5.0 + 2.0));
-vec3 dog_dust = vec3(0.34, 0.26, 0.17) * (0.86 + 0.28 * w_noise3(w_sp * 55.0));
-w_grime = mix(dog_dust, w_clean, 0.1 + 0.3 * dog_thin) * w_rim.g;
+vec3 dog_crust = vec3(0.16, 0.085, 0.038);
+vec3 dog_dust = mix(dog_crust, mix(w_clean * 0.55, dog_crust, 0.5), dog_head) * (0.84 + 0.32 * w_noise3(w_sp * 55.0));
+w_grime = mix(dog_dust, w_clean, 0.04 + 0.12 * dog_thin) * w_rim.g;
 // The lumps' own bumps, lit from above: lighter on their tops, darker underneath.
 float dog_bump = w_fbm3(w_sp * 6.0);
 float dog_lit = clamp(0.85 + 5.0 * (w_fbm3(w_sp * 6.0 + vec3(0.0, 0.15, 0.0)) - dog_bump), 0.55, 1.25);
-w_moss = vec3(0.19, 0.105, 0.05) * (0.75 + 0.5 * dog_bump) * dog_lit * w_rim.b;
+w_moss = vec3(0.15, 0.075, 0.032) * (0.75 + 0.5 * dog_bump) * dog_lit * w_rim.b;
 w_gloss = max(w_vis.r * 0.75, w_vis.b * 0.85);
 `;
 }
