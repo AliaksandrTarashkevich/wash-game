@@ -70,6 +70,7 @@ import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/m
 import { ShelfMenu } from './shelf/menuHud';
 import { escapeAction, SoundSwitch } from './pause';
 import { PauseMenu } from './pauseMenu';
+import { GameHints, cameraView } from './hintCard';
 
 // One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -1044,6 +1045,20 @@ window.addEventListener('keydown', (e) => {
   hud.showHint(pacer.fps === 30 ? '30 fps, easy on the laptop · F: 60 fps' : '60 fps, the smoothest · F: 30 fps');
 });
 
+// Hints that show once each, at the moment they help (src/hints.ts): what the game looks like to them. The shelf can
+// call hints.picked() when a model is picked.
+const hints = new GameHints(storage, location.search, fixedSize, () => ({
+  at: hub.mode === 'shelf' ? 'shelf' : hub.mode !== 'play' ? 'away' : walk ? 'walk' : 'table',
+  busy: finale.active || paused || hud.toastOn,
+  spraying: input.active || scripted,
+  nozzle: tool.id,
+  percent,
+  partsDone: parts.doneParts.length,
+  view: walk ? cameraView(camera) : { turn: controls.spin, tilt: controls.elev, zoom: controls.dist },
+  water: waterLook,
+  picked: !firstPick.pending,
+}));
+
 /** One tick of the browser's frame clock; returns whether anything still moves. */
 function frame(now: number, woke: boolean): boolean {
   // Paused, nothing moves: the loop sleeps until Resume wakes it.
@@ -1112,6 +1127,7 @@ if (import.meta.env.DEV) {
         ctx.drawImage(renderer.domElement, 0, 0);
         menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
+        hints.drawInto(ctx, c2.height / 820);
         pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
@@ -1342,6 +1358,7 @@ if (import.meta.env.DEV) {
   });
   const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
   Object.assign(game, diorama.dev?.(devKit));
+  Object.assign(game, { hints: hints.dev });
   // A helper may change the picture: every call wakes the frame loop, as the player's input does.
   for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
     const fn: unknown = d.value;

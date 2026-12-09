@@ -18,6 +18,7 @@ Run it: `npm install`, then `npm run dev` and open http://localhost:5199.
 - 1 and 2 switch the nozzle; G turns the glow on or off; M mutes the water (the chimes stay); F switches between 30 and 60 frames a second. `?mute` keeps the game silent, for checks run in a browser nobody listens to. `?water=patter` in the address tries a second kind of wash, with soft drops drumming in it.
 - To compare how fast the dirt comes off, add knobs to the address, e.g. `?strip=0.3&grime=1&moss=2&mud=0.8&swipe=4` (the defaults): the fan's strip in meters, the passes each kind of dirt takes, and the speed in m/s up to which a sweep counts in full (at twice that it counts for nothing).
 - Two fingers on the trackpad: swipe left/right to turn the table, up/down to tilt it (down to look from above), pinch to zoom. With a mouse: right-drag turns, the wheel zooms. Q/E turn, W/S tilt.
+- Hints come once each, at the moment they help: how to spray, turn, tilt and zoom, that V switches the water and 2 the wide fan, how to walk in the cottage, and to click a model on the shelf. Someone who finds a trick alone never gets its hint. `?hints=reset` shows them all again, `?hints=off` none.
 
 Next: m3, the painted look as a preset on level 1, side by side with this one. The design and the plans are in `docs/`.
 
