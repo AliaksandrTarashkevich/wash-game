@@ -140,14 +140,15 @@
   @keyframes rise-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   @keyframes star-pop { 0% { transform: scale(0.3); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
   /* The shelf: the title screen and hub. The washing HUD steps aside, out of sight once it has faded and out of reach
-     at once (hud.setShelf makes it inert); the plaques are in the 3D picture. */
-  .hud, .parts, .score, .nozzles { transition: opacity 0.4s, visibility 0.4s; }
+     at once (hud.setShelf makes it inert); the plaques are in the 3D picture. The line of keys gives way to the call
+     to action, so its "shelf-keys" part never shows now. */
+  .hud, .parts, .score, .nozzles, #hint { transition: opacity 0.4s, visibility 0.4s; }
   body.shelf .hud, body.shelf .parts, body.shelf .score, body.shelf .nozzles, body.shelf .reticle, body.shelf .compare,
-  body.shelf .end { opacity: 0; visibility: hidden; pointer-events: none; }
+  body.shelf .end, body.shelf #hint { opacity: 0; visibility: hidden; pointer-events: none; }
   body.shelf canvas { cursor: default; }
   body.shelf.pick canvas { cursor: pointer; }
   #hint .shelf-keys, body.shelf #hint .play-keys { display: none; }
-  body.shelf #hint .shelf-keys { display: inline; }
+  body.shelf .toast { top: 104px; }
   .toast {
     position: fixed; left: 50%; top: 18px; transform: translate(-50%, -6px); padding: 0 18px; height: 40px;
     display: flex; align-items: center; white-space: nowrap; border-radius: 20px; background: rgba(255, 248, 238, 0.92);
@@ -155,6 +156,61 @@
     opacity: 0; transition: opacity 0.4s, transform 0.4s; pointer-events: none; user-select: none;
   }
   .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  /* The title screen over the shelf (src/shelf/menuHud.ts, which paints the same into screenshots): the game's name,
+     the stars earned, what to do, an arrow on the first visit, and a card over the diorama under the pointer. Only on
+     the shelf: at the table it is out of sight and out of reach. */
+  .menu {
+    position: fixed; inset: 0; color: var(--ink); font-family: var(--round); user-select: none; pointer-events: none;
+    opacity: 0; visibility: hidden; transition: opacity 0.35s ease-out, visibility 0.35s;
+  }
+  .menu.on { opacity: 1; visibility: visible; }
+  .menu-title {
+    position: absolute; left: 0; right: 0; top: 22px; margin: 0; text-align: center; font: 800 64px/64px var(--round);
+    color: #2f7fc4; -webkit-text-stroke: 10px #fff8ee; paint-order: stroke fill;
+    text-shadow: 0 6px 16px rgba(120, 60, 30, 0.24);
+  }
+  .menu-stars {
+    position: absolute; top: 18px; right: 18px; height: 56px; box-sizing: border-box; padding: 0 20px 0 12px;
+    display: flex; align-items: center; gap: 8px; border-radius: 28px; background: rgba(255, 248, 238, 0.92);
+    box-shadow: 0 6px 18px rgba(120, 60, 30, 0.18); font: 700 24px/1 var(--round); font-variant-numeric: tabular-nums;
+  }
+  .menu-stars .icon { width: 34px; height: 34px; flex: none; background-repeat: no-repeat; }
+  .menu-stars.up .icon, .menu-stars.up .count { animation: mult-pop 0.45s ease-out; }
+  .menu-cta {
+    position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); height: 52px; box-sizing: border-box;
+    padding: 0 26px 0 14px; display: flex; align-items: center; gap: 10px; white-space: nowrap; border-radius: 26px;
+    background: rgba(255, 248, 238, 0.95); box-shadow: 0 6px 18px rgba(120, 60, 30, 0.2); font: 700 20px/1 var(--round);
+  }
+  .menu-cta .icon { width: 30px; height: 30px; flex: none; background-repeat: no-repeat; }
+  .menu-arrow { position: absolute; left: 0; top: 0; width: 46px; height: 58px; margin: -64px 0 0 -23px; display: none; }
+  .menu-arrow.on { display: block; }
+  .menu-arrow svg {
+    display: block; width: 46px; height: 58px; overflow: visible; animation: arrow-bob 1.3s ease-in-out infinite;
+    filter: drop-shadow(0 4px 3px rgba(120, 60, 30, 0.3));
+  }
+  @keyframes arrow-bob { 0%, 100% { transform: translateY(-10px); } 50% { transform: translateY(0); } }
+  .menu-card {
+    position: absolute; left: 0; top: 0; min-width: 152px; box-sizing: border-box; padding: 11px 16px 13px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: 18px; background: #fff8ee;
+    box-shadow: 0 8px 22px rgba(120, 60, 30, 0.22); translate: -50% calc(-100% - 14px); transform-origin: 50% 100%;
+    opacity: 0; scale: 0.94; transition: opacity 0.14s ease-out, scale 0.14s ease-out;
+  }
+  .menu-card.on { opacity: 1; scale: 1; }
+  .menu-card::after {
+    content: ''; position: absolute; left: 50%; bottom: -8px; margin-left: -9px; border: 9px solid transparent;
+    border-bottom: 0; border-top-color: #fff8ee;
+  }
+  .menu-card .title { font: 700 17px/22px var(--round); white-space: nowrap; }
+  .menu-card .stars { display: flex; gap: 3px; height: 22px; }
+  .menu-card .star { width: 22px; height: 22px; background-repeat: no-repeat; }
+  .menu-card .action {
+    height: 26px; padding: 0 12px; display: flex; align-items: center; border-radius: 13px; background: #2678b8;
+    color: #fff; font: 700 13px/1 var(--round); white-space: nowrap;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .menu-arrow svg { animation: none; transform: translateY(-5px); }
+    .menu-card { transition: none; }
+  }
   #hint {
     position: fixed; left: 18px; bottom: 14px; font: 13px/1.4 var(--round); color: var(--ink);
     opacity: 0.7; user-select: none; pointer-events: none;

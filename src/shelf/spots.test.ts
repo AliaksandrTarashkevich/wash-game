@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { POP, SHELF, figurineScale, plaqueFor, plaqueStars, shelfSpots, spotAt, startsOnShelf } from './spots';
+import { POP, SHELF, figurineScale, plaqueFor, plaqueStars, shelfSpots, spotAt, starsShown, startsOnShelf } from './spots';
 
 const wall = { id: 'wall', title: 'Garden wall' };
 const pig = { id: 'pig', title: 'Muddy pig' };
@@ -139,5 +139,22 @@ describe('the stars on a plaque', () => {
     const [kept, fresh] = plaqueStars(2, 1, 0);
     expect(kept).toEqual([gold]);
     expect(fresh).toEqual([outline]);
+  });
+});
+
+describe('the stars a plaque shows so far (for the counter in the corner)', () => {
+  it('shows all its stars when none is popping', () => {
+    expect(starsShown(2, 2, Infinity)).toBe(2);
+    expect(starsShown(0, 0, Infinity)).toBe(0);
+  });
+
+  it('counts a new star once it has grown halfway, one after another', () => {
+    expect(starsShown(3, 1, 0)).toBe(1);
+    expect(starsShown(3, 1, POP.time / 2)).toBe(2);
+    expect(starsShown(3, 1, POP.gap + POP.time / 2)).toBe(3);
+  });
+
+  it('ends at every star once the pop is over', () => {
+    expect(starsShown(3, 0, 10)).toBe(3);
   });
 });

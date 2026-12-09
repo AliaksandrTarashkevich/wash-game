@@ -21,7 +21,7 @@ const BAR = { button: 76, gap: 8, pad: 8, bottom: 16 };
 const LIST = { top: 96, row: 20, tick: 14, gap: 8, padX: [12, 18], padY: 9, font: 13 };
 
 /** CSS background for an icon of the sheet at a size (the shown size by default). */
-function iconStyle(icon: number, s: number = ICONS.shown): string {
+export function iconStyle(icon: number, s: number = ICONS.shown): string {
   const x = -(icon % ICONS.cols) * s;
   const y = -Math.floor(icon / ICONS.cols) * s;
   return `background-image: url(${ICONS.url}); background-size: ${ICONS.cols * s}px auto; background-position: ${x}px ${y}px`;
@@ -66,6 +66,8 @@ const END_BUTTONS = [
   { cls: 'photo', label: 'Save photo', fill: '#f6c453', ink: '#5a3622', glyph: GLYPH.photo },
   { cls: 'shelf', label: 'Put on shelf', fill: '#2a8452', ink: '#ffffff', glyph: GLYPH.shelf },
 ] as const;
+/** How far below the top the hint shows, in CSS px; on the shelf, under the game's name. Keep in step with index.html. */
+const HINT_TOP = { play: 18, shelf: 104 };
 
 /** Points as the score card shows them. */
 const formatPoints = (p: number) => Math.round(p).toLocaleString('en-US');
@@ -465,7 +467,7 @@ export class Hud {
     const w = ctx.measureText(text).width + 36 * s;
     const h = 40 * s;
     const x = ctx.canvas.width / 2 - w / 2;
-    const y = 18 * s;
+    const y = (document.body.classList.contains('shelf') ? HINT_TOP.shelf : HINT_TOP.play) * s;
     ctx.save();
     ctx.shadowColor = 'rgba(120, 60, 30, 0.18)';
     ctx.shadowBlur = 18 * s;

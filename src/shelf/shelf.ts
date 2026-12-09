@@ -5,7 +5,7 @@ import { woodTexture } from '../textures';
 import { clothGeometry, type ClothShape } from './cloth';
 import type { Pose } from './hub';
 import { RIBBON } from './menu';
-import { PLAQUE, POP, SHELF, plaqueFor, plaqueStars, type Spot } from './spots';
+import { PLAQUE, POP, SHELF, plaqueFor, plaqueStars, starsShown, type Spot } from './spots';
 
 const FONT = 'ui-rounded, "Arial Rounded MT Bold", "SF Pro Rounded", system-ui, sans-serif';
 const INK = '#6b4630';
@@ -15,6 +15,8 @@ const PX = { w: 1024, h: Math.round((1024 * PLAQUE.h) / PLAQUE.w) };
 const HOVER = { lift: 0.035, ease: 0.08 };
 /** A covered spot shivers when clicked, for this long. */
 const WIGGLE = 0.6;
+/** The glow round a diorama under the pointer fades in, and out, over this long, in seconds. */
+const GLOW_FADE = 0.12;
 /**
  * The "Coming soon" ribbon across the cloth of a level not built yet, in meters: its length and width, how high its
  * middle runs above the plank, how far it stands off the cloth, how deep its swallowtail ends are cut, and its tilt
@@ -187,9 +189,14 @@ export class Shelf {
   private readonly materials: THREE.Material[] = [];
   private readonly plaques: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; stars: number; popFrom: number; pop: number }[] = [];
   private readonly covers: (THREE.Mesh | null)[] = [];
+  /** How tall what stands in each spot is, above the plank: the figurine (set once it is known), or the cloth. */
+  private readonly heights: number[];
   private readonly lift: number[];
   private readonly wiggles: number[];
   private hovered: number | null = null;
+  /** The spot that glows, and how much (0 to 1): a glow fades out before the next one fades in. */
+  private glowAt: number | null = null;
+  private glowK = 0;
   private readonly icons = new Image();
 
   constructor(
@@ -198,6 +205,7 @@ export class Shelf {
   ) {
     this.lift = spots.map(() => 0);
     this.wiggles = spots.map(() => 0);
+    this.heights = spots.map(() => 0);
     const wood = woodTexture('#c09064', '#8d6340', '#dcb488', 29, 180);
     wood.repeat.set(1, 0.35);
     const oak = this.material(new THREE.MeshStandardMaterial({ map: wood, color: new THREE.Color(0.95, 0.9, 0.84), roughness: 0.58 }));
@@ -258,6 +266,8 @@ export class Shelf {
       );
       cloth.position.set(spot.x, SHELF.top, SHELF.z - 0.02);
       cloth.rotation.y = cover.yaw;
+      cloth.geometry.computeBoundingBox();
+      this.heights[i] = cloth.geometry.boundingBox?.max.y ?? 0;
       // A level not built yet wears a ribbon: coming soon.
       if (spot.kind === 'soon' && ribbon) {
         const look = this.material(new THREE.MeshStandardMaterial({ map: ribbon, roughness: 0.55, emissive: '#ffffff', emissiveMap: ribbon, emissiveIntensity: 0.2 }));
@@ -286,6 +296,33 @@ export class Shelf {
   pose(i: number, scale: number, lift: number): Pose {
     const spot = this.spots[i];
     return { x: spot.x, y: SHELF.top + scale * lift + this.lift[i], z: SHELF.z - 0.02, scale, yaw: LIVE_YAW[spot.id] ?? 0 };
+  }
+
+  /** How tall the live level's figurine stands above the plank, once it is known. */
+  setLiveHeight(h: number): void {
+    const i = this.spots.findIndex((s) => s.kind === 'live');
+    if (i >= 0) this.heights[i] = h;
+  }
+
+  /** The point just over what stands in spot i (its figurine or its cloth, risen as it is now): where a hint points. */
+  anchor(i: number, out: THREE.Vector3): THREE.Vector3 {
+    return out.set(this.spots[i].x, SHELF.top + this.heights[i] + this.lift[i] + 0.02, SHELF.z - 0.02);
+  }
+
+  /** The cloth over spot i (null: the live level's figurine stands there). */
+  cover(i: number): THREE.Mesh | null {
+    return this.covers[i];
+  }
+
+  /** How many stars plaque i shows right now: while new ones pop in, those that have. */
+  shownStars(i: number): number {
+    const p = this.plaques[i];
+    return starsShown(p.stars, p.popFrom, p.pop);
+  }
+
+  /** Which spot glows under the pointer, and how much (0 to 1). */
+  get glow(): { spot: number | null; amount: number } {
+    return { spot: this.glowAt, amount: this.glowK * this.glowK * (3 - 2 * this.glowK) };
   }
 
   /** 0 hides the shelf, 1 shows it all. */
@@ -318,7 +355,9 @@ export class Shelf {
     return (
       this.lift.some((l, i) => Math.abs(l - this.liftTarget(i)) > 1e-4) ||
       this.wiggles.some((w) => w > 0) ||
-      this.plaques.some((p) => p.pop < this.popEnd(p))
+      this.plaques.some((p) => p.pop < this.popEnd(p)) ||
+      this.glowAt !== this.glowWanted() ||
+      (this.glowAt !== null && this.glowK < 1)
     );
   }
 
@@ -326,11 +365,23 @@ export class Shelf {
     return this.hovered === i && this.spots[i].kind !== 'soon' ? HOVER.lift : 0;
   }
 
+  /** Only a spot that does something on a click glows under the pointer. */
+  private glowWanted(): number | null {
+    return this.hovered !== null && this.spots[this.hovered].kind !== 'soon' ? this.hovered : null;
+  }
+
   private popEnd(p: { stars: number; popFrom: number }): number {
     return (p.stars - p.popFrom) * POP.gap + POP.time;
   }
 
   update(dt: number): void {
+    const want = this.glowWanted();
+    if (this.glowAt !== want) {
+      this.glowK = Math.max(0, this.glowK - dt / GLOW_FADE);
+      if (this.glowK === 0) this.glowAt = want;
+    } else if (want !== null) {
+      this.glowK = Math.min(1, this.glowK + dt / GLOW_FADE);
+    }
     this.spots.forEach((_, i) => {
       const target = this.liftTarget(i);
       const k = 1 - Math.exp(-dt / HOVER.ease);

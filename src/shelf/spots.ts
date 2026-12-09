@@ -96,6 +96,13 @@ export function plaqueStars(stars: number, popFrom: number, pop: number): StarLa
   });
 }
 
+/** How many stars a plaque shows so far: those it had, then each new one once it has grown halfway in. */
+export function starsShown(stars: number, popFrom: number, pop: number): number {
+  let shown = Math.min(popFrom, stars);
+  for (let s = popFrom; s < stars; s++) if (pop >= (s - popFrom) * POP.gap + POP.time / 2) shown++;
+  return shown;
+}
+
 /**
  * The game opens on the shelf, unless the address names a level (?level=) or asks for a fixed-size frame (?shot,
  * ?size: the scripted checks and benchmarks, which look at a level). ?shelf opens the shelf anyway.
