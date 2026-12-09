@@ -69,26 +69,35 @@ export class EdgeBlur extends DepthOfFieldEffect {
   }
 
   private height = 1;
-  private on = true;
+  private level = 1;
 
   /** Sizes the blur for a picture `height` pixels tall. */
   setHeight(height: number): void {
     this.height = height;
-    if (this.on) this.bokehScale = EDGE.radius * height;
+    this.bokehScale = EDGE.radius * height * this.level;
   }
 
   /**
-   * Whether the blur runs. It shares an effect pass with the grade, so it can't be switched off by disabling a
-   * pass: off, it skips its own passes and its blur scale is zero, so the shared pass shows the picture as it is.
-   * Switching never recompiles the shader.
+   * How strong the blur is, 0…1 (see qualityFade.ts): its radius scales with it, so it fades rather than snaps. It
+   * shares an effect pass with the grade, so it can't be switched off by disabling a pass: at 0 it skips its own
+   * passes and its blur scale is zero, so the shared pass shows the picture as it is. Nothing recompiles.
    */
+  get strength(): number {
+    return this.level;
+  }
+
+  set strength(s: number) {
+    this.level = s;
+    this.bokehScale = EDGE.radius * this.height * s;
+  }
+
+  /** Whether the blur runs at all. */
   get active(): boolean {
-    return this.on;
+    return this.level > 0;
   }
 
   set active(on: boolean) {
-    this.on = on;
-    this.bokehScale = on ? EDGE.radius * this.height : 0;
+    this.strength = on ? 1 : 0;
   }
 
   /**
@@ -96,7 +105,7 @@ export class EdgeBlur extends DepthOfFieldEffect {
    * starts every buffer at zero) and adds nothing to the picture.
    */
   override update(renderer: THREE.WebGLRenderer, inputBuffer: THREE.WebGLRenderTarget): void {
-    if (!this.on) return;
+    if (this.level <= 0) return;
     const p = this as unknown as DofParts;
     if (this.target !== null) this.cocMaterial.focusDistance = this.calculateFocusDistance(this.target);
     p.cocPass.render(renderer, null, p.renderTargetCoC);

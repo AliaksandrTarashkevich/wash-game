@@ -1,6 +1,6 @@
 # Cottage — the level 3 diorama
 
-A cottage with a garden on the round turntable, explored on foot by the tiny cleaner (about 0.1 m tall). It is modelled entirely from code by [`tools/blender/cottage.py`](../../tools/blender/cottage.py) in Blender 5.3 and exported to `public/models/cottage.glb`. Look A, cozy miniature; the target is `media/007-wash-game/concepts/cottage-A.png`.
+A cottage with a garden on the round turntable, an open lawn all round the house and no fence, explored on foot by the tiny cleaner (about 0.1 m tall). It is modelled entirely from code by [`tools/blender/cottage.py`](../../tools/blender/cottage.py) in Blender 5.3 and exported to `public/models/cottage.glb`. Look A, cozy miniature; the target is `media/007-wash-game/concepts/cottage-A.png`.
 
 ## Build it
 
@@ -16,7 +16,7 @@ It writes:
 
 | File | What |
 | --- | --- |
-| `public/models/cottage.glb` | The diorama: 38 meshes, ~148k triangles, Draco-compressed, about 2.4 MB. In Git. |
+| `public/models/cottage.glb` | The diorama: 37 meshes, ~142k triangles, two surprise anchors, Draco-compressed, about 2.2 MB. In Git. |
 | `media/007-wash-game/cottage/cottage-preview.png` | 1536×1024 render with the camera of `cottage-A.png`. Outside Git. |
 | `media/007-wash-game/cottage/cottage-vs-concept.png` | The concept on the left, the render on the right. Outside Git. |
 
@@ -58,7 +58,7 @@ Handy runs:
 
 ## Washable parts
 
-25 parts. The label is the English name for the parts list in the UI. The mask size is a suggestion for the dirt mask (and is the size of the baked AO): `700 × √(area / 0.6)` rounded to a power of two, between 128 and 1024, which gives about 700 texels per metre when 60% of the square is in use. "In use" is the real share of the UV2 square covered by faces; the rest is padding between islands.
+24 parts. The label is the English name for the parts list in the UI. The mask size is a suggestion for the dirt mask (and is the size of the baked AO): `700 × √(area / 0.6)` rounded to a power of two, between 128 and 1024, which gives about 700 texels per metre when 60% of the square is in use. "In use" is the real share of the UV2 square covered by faces; the rest is padding between islands.
 
 | Key | Label | Mask | In use |
 | --- | --- | ---: | ---: |
@@ -84,22 +84,24 @@ Handy runs:
 | `lantern` | Lantern | 128 | 41% |
 | `mailbox` | Mailbox | 128 | 50% |
 | `path` | Garden path | 512 | 49% |
-| `fence_left` | Fence, left | 512 | 54% |
-| `fence_right` | Fence, right | 512 | 51% |
 | `pots` | Flower pots | 128 | 32% |
+| `glass` | Window panes | 256 | 72% |
 
 The two halves of the main roof sit either side of a rounding step (0.635 and 0.666 m²), so one gets 512 and the other 1024. If the difference shows in the dirt, give both the same size.
 
-Not washable, no prefix: `turntable_rim`, `turntable_top`, `lawn`, `roof_boards`, `glass`, `curtains`, `soil`, `leaves`, `flowers`, `grass`, `rocks`, `tree_trunk`, `tree_leaves`.
+The window panes are washable so that a surprise can hide on one (below); their glow is dimmed by the dirt on them.
+
+Not washable, no prefix: `turntable_rim`, `turntable_top`, `lawn`, `roof_boards`, `lantern_glass`, `curtains`, `soil`, `leaves`, `flowers`, `grass`, `rocks`, `tree_trunk`, `tree_leaves`.
 
 ## Conventions
 
 - **Names.** Every washable part is one mesh object named `wash:<key>` with one material `wash_<key>`. Its custom properties go into the glTF extras: `washPart` (the key), `washLabel` (the UI label) and `washMask` (the suggested mask size). Everything else has no prefix.
-- **Units and axes.** Metres. Blender is Z-up; the exporter writes glTF Y-up, so the house front, which faces −Y in Blender, faces +Z in three.js. The turntable has radius 1.0 and its walnut top sits at 0.1209 m, the same numbers as `buildTurntable` in `src/props.ts`; the garden ground is 0.012 m higher.
+- **Units and axes.** Metres. Blender is Z-up; the exporter writes glTF Y-up, so the house front, which faces −Y in Blender, faces +Z in three.js. The turntable has radius 1.2 (`TABLE_R`), wider than the 1.0 of `buildTurntable` in `src/props.ts`, so the cleaner can walk all round the house; its walnut top sits at 0.1209 m like there. The lawn reaches radius 1.05 (`LAWN_R`), and the garden ground is 0.012 m above the walnut.
 - **UV layers.** `UVMap` is TEXCOORD_0 (`uv` in three.js): a box projection at 4 UV units per metre, so tiling textures keep one size everywhere. `UV2` is TEXCOORD_1 (`uv1` in three.js): smart project at 60°, islands packed by bounding box, no overlaps, at least 4 texels between islands at the mask size. UV2 is for the dirt mask and the AO.
 - **Ambient occlusion.** Baked per part with Cycles into UV2 at the mask size (AO distance 0.15 m, 256 samples, a light 3×3 blur, 4-texel margin), stored as the glTF occlusion texture with `texCoord` 1, JPEG quality 90.
 - **Colour.** Every mesh carries its colour per vertex in the `Col` attribute, in linear RGB, exported as COLOR_0. The script writes its palette as sRGB hex and converts it with `lin()`. Base colour factors stay white, so the vertex colour is the colour. The turntable and the glass use plain material colours instead.
 - **Materials.** Render-only detail (plaster noise, wood grain, bump, sheen) lives in the Blender materials for the preview and is stripped before export: the GLB carries flat colours, roughness, metalness and the baked AO. Sheen has to go because the glTF exporter writes the sheen colour at full strength whatever the weight, which frosts leaves white in three.js. The glass glows (emissive strength 4). The turntable's maple is `#e2b37b`, the base colour of the maple wood in `buildTurntable`.
+- **Surprise anchors.** A picture hidden under the dirt (it shows only once that spot is washed) is placed by an empty named `surprise_<name>`. Its position is the picture's centre on the surface; its extras give `surprisePart` (the washable part it sits on), `surpriseNormal` (out of the surface), `surpriseUp` (the picture's up) and `surpriseSize` (width and height in metres), all in glTF axes (Y up). The model holds only these anchors; the game draws the pictures (`src/surprise/`). Now: `surprise_cat`, a cat sitting in the lower right pane of the ground-floor window on the right wall (`glass`), and `surprise_number`, a house number on the door under its window (`door`).
 - **Preview look.** Warm golden sun, a soft neutral fill and a golden rim light, a cream-peach backdrop, Khronos PBR Neutral, depth of field at f/2.2 on the house front. It affects only the preview frames, not the GLB.
 
 ## In three.js
@@ -123,11 +125,12 @@ What the loader gives you (checked with three r187):
 - GLTFLoader strips `:` from names (`PropertyBinding.sanitizeNodeName`): `wash:wall_front` arrives as `object.name = "washwall_front"`, with the original in `object.userData.name`. Find parts by `userData.washPart`; `washLabel` and `washMask` are next to it.
 - UV2 is `geometry.attributes.uv1`; the AO is `material.aoMap` with `aoMap.channel === 1`. three.js applies `aoMap` to indirect light only (hemisphere, ambient, environment); tune it with `aoMapIntensity`.
 - The vertex colours are `geometry.attributes.color` with `material.vertexColors === true`, already linear.
-- The GLB brings its own turntable (`turntable_rim`, `turntable_top`) with the same profile as `buildTurntable`; use one or the other.
+- The GLB brings its own turntable (`turntable_rim`, `turntable_top`) with the profile of `buildTurntable` at radius 1.2; use one or the other.
 - Draco needs `DRACOLoader` with a decoder path; m1 does not load GLBs yet.
 
 ## How it was checked
 
 - `--check`: no overlapping cells and no UVs outside 0..1 in any part.
-- Re-imported into an empty Blender scene: 25 `wash:*` objects, each with two UV layers and one AO image of its mask size on the second layer; 25 images in all.
-- Loaded in Node with three r187 `GLTFLoader` + `DRACOLoader`: 25 parts found by `userData.washPart`, each with `uv`, `uv1`, `color` and an `aoMap` on channel 1 at its mask size; scene bounds 2.0 × 0.97 × 2.0 m.
+- Re-imported into an empty Blender scene: 25 `wash:*` objects, each with two UV layers and one AO image of its mask size on the second layer; 25 images in all. (Done with the fence, before the garden opened up.)
+- Loaded in Node with three r187 `GLTFLoader` + `DRACOLoader`: 25 parts found by `userData.washPart`, each with `uv`, `uv1`, `color` and an `aoMap` on channel 1 at its mask size; scene bounds 2.0 × 0.97 × 2.0 m. (Also with the fence.)
+- Open garden (2026-12-09): `--check` clean for all 24 parts; the GLB's accessor bounds give a scene of 2.4 × 0.96 × 2.4 m; the game loads it with 24 parts and both anchors.
