@@ -37,6 +37,8 @@ export class Sequence {
   readonly stage: Stage[];
   /** Seconds each thing has spent in its stage (negative while a flight back waits its turn). */
   readonly time: number[];
+  /** Things washed clean before they reached the stand. */
+  private readonly early = new Set<number>();
 
   constructor(
     readonly count: number,
@@ -80,8 +82,10 @@ export class Sequence {
 
   /** A thing came clean while in play: it rests, then goes out, and the next one follows. */
   done(item: number): void {
-    if (this.stage[item] !== 'play') return;
-    this.set(item, 'clean');
+    const s = this.stage[item];
+    if (s === 'play') this.set(item, 'clean');
+    // Clean before it got here (nothing to wash on it): it comes in, lands and goes straight on.
+    else if (s === 'waiting' || s === 'in' || s === 'back') this.early.add(item);
   }
 
   /**
@@ -90,6 +94,7 @@ export class Sequence {
    */
   restore(done: Iterable<number>): void {
     const isDone = new Set(done);
+    this.early.clear();
     let next = true;
     for (let i = 0; i < this.count; i++) {
       if (isDone.has(i)) this.set(i, 'away');
@@ -108,6 +113,7 @@ export class Sequence {
   /** "Wash again": what was put away flies back to the pile one after another, then the first comes in. */
   reset(): StageEvent[] {
     const events: StageEvent[] = [];
+    this.early.clear();
     let k = 0;
     for (let i = 0; i < this.count; i++) {
       const from = this.stage[i];
@@ -131,7 +137,10 @@ export class Sequence {
       if (s === 'waiting' || s === 'play' || s === 'away') continue;
       this.time[i] += dt;
       const t = this.time[i];
-      if (s === 'in' && t >= T.inFor) events.push(this.step(i, 'play'));
+      if (s === 'in' && t >= T.inFor) {
+        events.push(this.step(i, 'play'));
+        if (this.early.delete(i)) events.push(this.step(i, 'clean'));
+      }
       else if (s === 'clean' && t >= T.rest) events.push(this.step(i, 'out'));
       else if (s === 'out' && t >= T.outFor) events.push(this.step(i, 'away'));
       else if (s === 'back' && t >= T.backFor) events.push(this.step(i, 'waiting'));

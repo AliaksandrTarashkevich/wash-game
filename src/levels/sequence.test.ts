@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Sequence, type SequenceTiming, type StageEvent } from './sequence';
+import { Sequence, SEQUENCE_TIMING, type SequenceTiming, type StageEvent } from './sequence';
 
 const T: SequenceTiming = { inFor: 1, outFor: 1, backFor: 0.5, rest: 0.5, overlap: 0.5, stagger: 0.1 };
 
@@ -81,5 +81,17 @@ describe('a sequence of things washed one at a time', () => {
     run(s, 0.5 + 0.25);
     expect(s.progress(0)).toBeCloseTo(0.25, 1);
     expect(s.progress(1)).toBe(1);
+  });
+
+  it('lets a thing washed before it got to the stand land and go straight on', () => {
+    const seq = new Sequence(3, SEQUENCE_TIMING);
+    seq.done(1);
+    seq.done(0);
+    const events: string[] = [];
+    for (let i = 0; i < 400 && seq.stage[1] !== 'away'; i++) for (const e of seq.update(1 / 60)) events.push(`${e.item}:${e.to}`);
+    expect(events).toContain('1:play');
+    expect(events.indexOf('1:clean')).toBe(events.indexOf('1:play') + 1);
+    expect(seq.stage[1]).toBe('away');
+    expect(seq.stage[2]).not.toBe('waiting');
   });
 });
