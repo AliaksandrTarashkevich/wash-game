@@ -1,0 +1,69 @@
+import type { Level } from '../levels/level';
+import type { Footing } from '../spray/aim';
+import { buildGardenBackdrop } from './backdrop-garden';
+import { buildSkyBackdrop } from './backdrop-sky';
+import { buildWindowBackdrop } from './backdrop-window';
+import { buildSoilBase } from './base-soil';
+import { buildTrunkBase } from './base-trunk';
+import { buildWoodBase } from './base-wood';
+import type { Backdrop, Base, Ground } from './types';
+
+// The bases and the worlds around them, as tables: a level's look names one of each (Level.look), and a new one is a
+// row here. Labels are for people: frames, and one day the shelf, where stars may unlock them for any level.
+
+/** What the diorama can stand on. */
+export const BASES = {
+  soil: { label: 'Garden chunk', build: buildSoilBase },
+  trunk: { label: 'Tree slice', build: buildTrunkBase },
+  wood: { label: 'Walnut & maple', build: buildWoodBase },
+} satisfies Record<string, { label: string; build(ground: Ground): Base }>;
+
+/** The worlds around the table. `desk`: something stands under the base, so the stream can land on it; without one the base floats. */
+export const BACKDROPS = {
+  window: { label: 'Desk by a window', desk: true, build: buildWindowBackdrop },
+  garden: { label: 'Garden table', desk: true, build: buildGardenBackdrop },
+  sky: { label: 'Over the clouds', desk: false, build: buildSkyBackdrop },
+} satisfies Record<string, { label: string; desk: boolean; build(): Backdrop }>;
+
+export type BaseId = keyof typeof BASES;
+export type BackdropId = keyof typeof BACKDROPS;
+
+/** A level's base and the world around it. */
+export interface LevelLook {
+  base: BaseId;
+  backdrop: BackdropId;
+}
+
+/** The shelf's own world, and the look of a level that names none: the garden chunk on a desk by the window. */
+export const HOME: LevelLook = { base: 'soil', backdrop: 'window' };
+
+/** How far the desk reaches from the table's axis: past anything the camera sees. */
+const DESK_R = 20;
+
+const isBase = (id: string | null): id is BaseId => id !== null && Object.hasOwn(BASES, id);
+const isBackdrop = (id: string | null): id is BackdropId => id !== null && Object.hasOwn(BACKDROPS, id);
+
+/**
+ * The look a level plays in: the level's own, unless the address asks for another base or world to try
+ * (?base=trunk&bg=sky). The shelf (no level) always stands in its own world. A pick the player unlocks with stars would
+ * slot in between the address and the level's own.
+ */
+export function lookFor(level: Pick<Level, 'look'> | null, search = ''): LevelLook {
+  if (!level) return HOME;
+  const own = level.look ?? HOME;
+  const p = new URLSearchParams(search);
+  const base = p.get('base');
+  const bg = p.get('bg');
+  return { base: isBase(base) ? base : own.base, backdrop: isBackdrop(bg) ? bg : own.backdrop };
+}
+
+/** A base built for a level, and the footing it gives the stream: down its side, and onto the desk if there is one. */
+export interface LevelBase extends Base {
+  footing: Footing;
+}
+
+/** Builds the base of a level's look, with what the level says about the ground on it. */
+export function buildBase(look: LevelLook, ground: Ground): LevelBase {
+  const base = BASES[look.base].build(ground);
+  return { ...base, footing: { bottom: base.bottom, floorR: BACKDROPS[look.backdrop].desk ? DESK_R : 0 } };
+}
