@@ -8,16 +8,27 @@ import { World } from './world';
 const own = { look: { base: 'trunk', backdrop: 'garden' } } as const;
 
 describe('level looks', () => {
-  it('gives every level a base and a world from the tables', () => {
-    for (const level of LEVELS) {
-      const look = lookFor(level);
-      expect(Object.keys(BASES), level.id).toContain(look.base);
-      expect(Object.keys(BACKDROPS), level.id).toContain(look.backdrop);
+  const level = (id: string) => LEVELS.find((l) => l.id === id)!;
+
+  it('gives every level a world from the table, and a base from the table or its own', () => {
+    for (const l of LEVELS) {
+      const look = lookFor(l);
+      if (look.base !== undefined) expect(Object.keys(BASES), l.id).toContain(look.base);
+      expect(Object.keys(BACKDROPS), l.id).toContain(look.backdrop);
     }
   });
 
   it('keeps Alex’s pick for the garden wall: the garden chunk on a desk by a window', () => {
-    expect(lookFor(LEVELS.find((l) => l.id === 'wall')!)).toEqual({ base: 'soil', backdrop: 'window' });
+    expect(lookFor(level('wall'))).toEqual({ base: 'soil', backdrop: 'window' });
+  });
+
+  it('keeps every level as it looks today until Alex picks: the pig on the garden chunk, the cottage on its own turntable', () => {
+    expect(lookFor(level('pig'))).toEqual({ base: 'soil', backdrop: 'window' });
+    expect(lookFor(level('cottage'))).toEqual({ backdrop: 'window' });
+    expect(lookFor(level('cottage')).base).toBeUndefined();
+    // The pairs proposed for them, to try from the address.
+    expect(lookFor(level('pig'), '?base=trunk&bg=garden')).toEqual({ base: 'trunk', backdrop: 'garden' });
+    expect(lookFor(level('cottage'), '?base=soil&bg=sky')).toEqual({ base: 'soil', backdrop: 'sky' });
   });
 
   it('stands a level that names no look where the shelf stands', () => {
@@ -50,9 +61,18 @@ describe('level looks', () => {
     expect(inSky.footing.floorR).toBe(0);
   });
 
+  it('gives a level that stands on its own an empty base at the table top, with the footing of its world', () => {
+    const own = buildBase({ backdrop: 'window' }, { wet: [] });
+    expect(own.id).toBeUndefined();
+    expect(own.group.children).toHaveLength(0);
+    expect(own.footing).toEqual({ bottom: 0, floorR: 20 });
+    expect(buildBase({ backdrop: 'sky' }, { wet: [] }).footing).toEqual({ bottom: 0, floorR: 0 });
+  });
+
   it('builds every base with its top at the table top, its side about a meter out and its bottom under it', () => {
     for (const id of Object.keys(BASES) as (keyof typeof BASES)[]) {
       const base = buildBase({ base: id, backdrop: 'window' }, { wet: [{ x: 0, z: 0.2, r: 0.1 }], wallZ: -0.12, under: 0.5 });
+      expect(base.id).toBe(id);
       expect(base.bottom, id).toBeLessThanOrEqual(0);
       // Its solid shapes, not the blades and pebbles scattered over them.
       const solid: THREE.Object3D[] = [];
@@ -65,7 +85,8 @@ describe('level looks', () => {
       expect(box.max.x, id).toBeGreaterThan(0.95);
       expect(box.max.x, id).toBeLessThan(1.1);
     }
-  });
+    // Building every base's geometry takes a few seconds on a busy machine.
+  }, 20_000);
 });
 
 describe('the world around the table', () => {

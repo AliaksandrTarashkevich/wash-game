@@ -29,8 +29,9 @@ export interface Level {
   photo: string;
   /**
    * What it stands on and the world around the table, by name from the tables in look/looks.ts: the garden chunk on
-   * a desk by a window when it names none. The engine puts up the world (applyLook); build() gets the base from
-   * kit.base(). ?base= and ?bg= in the address try others.
+   * a desk by a window when it names no look; a base of its own when the look names no base (the cottage's turntable).
+   * The engine puts up the world (applyLook); build() gets the base from kit.base(). ?base= and ?bg= in the address
+   * try others.
    */
   look?: LevelLook;
   /** Builds the diorama; may load models first. Called once per page. */
@@ -56,6 +57,7 @@ export interface LevelKit {
   /**
    * The base of the level's look, built for what the level says about the ground on it (puddles, a wall, where people
    * stand). Add its group to the root and give its footing to the Diorama; the engine lifts everything by -bottom.
+   * When the look names no base, the group is empty and has no id: the level stands on its own.
    */
   base(ground: Ground): LevelBase;
 }

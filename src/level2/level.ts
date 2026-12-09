@@ -20,8 +20,8 @@ export const muddyPig: Level = {
   title: 'Muddy pig',
   saveKey: 'pig',
   photo: 'muddy-pig.png',
-  // A slice of a tree trunk on a garden table, the garden far out of focus behind.
-  look: { base: 'trunk', backdrop: 'garden' },
+  // The garden chunk by the window, as the wall. To try: a tree slice on a garden table (?base=trunk&bg=garden).
+  look: { base: 'soil', backdrop: 'window' },
   build,
 };
 
