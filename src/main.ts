@@ -681,8 +681,12 @@ function finishPart(e: PartEvent, i: number): void {
   score.partDone();
 }
 function readPercent(): void {
+  // A reading counts only for the parts' count it was taken for: one still on its way when everything is soaped (or
+  // the level starts afresh) belongs to the old count.
+  const counting = parts;
   (soap ? soap.measure() : mask.measure())
     .then((stats) => {
+      if (counting !== parts) return;
       const events = parts.read(stats);
       if (lastReading >= 0) score.add(parts.removed * 1e4, time.value - lastReading);
       lastReading = time.value;
