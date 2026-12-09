@@ -22,14 +22,32 @@ export function toTexture(c: HTMLCanvasElement, wrap = false): THREE.CanvasTextu
 
 /** Gaussian-like blur (three box passes) of the whole canvas, with premultiplied alpha so edges don't go dark. */
 export function blur(c: HTMLCanvasElement, radius: number): void {
-  const r = Math.max(1, Math.round(radius));
   const ctx = c.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
-  const w = c.width;
-  const h = c.height;
-  const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data;
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  blurPixels(img.data, c.width, c.height, radius);
+  ctx.putImageData(img, 0, 0);
+}
+
+/** The blur of RGBA bytes, in place. */
+export function blurPixels(d: Uint8ClampedArray, w: number, h: number, radius: number): void {
+  const r = Math.max(1, Math.round(radius));
   const a = new Float32Array(w * h * 4);
+  // A picture with no see-through pixel (most backdrops: they are painted over a full gradient) skips the alpha: times
+  // and divided by an alpha of one, every color comes out as it went in.
+  let opaque = true;
+  for (let i = 3; i < d.length; i += 4) {
+    if (d[i] !== 255) {
+      opaque = false;
+      break;
+    }
+  }
+  if (opaque) {
+    a.set(d);
+    blurPremultiplied(a, w, h, r);
+    d.set(a);
+    return;
+  }
   for (let i = 0; i < w * h; i++) {
     const al = d[i * 4 + 3] / 255;
     a[i * 4] = d[i * 4] * al;
@@ -37,11 +55,7 @@ export function blur(c: HTMLCanvasElement, radius: number): void {
     a[i * 4 + 2] = d[i * 4 + 2] * al;
     a[i * 4 + 3] = d[i * 4 + 3];
   }
-  const b = new Float32Array(a.length);
-  for (let pass = 0; pass < 3; pass++) {
-    boxPass(a, b, w, h, r, 1, w); // rows
-    boxPass(b, a, h, w, r, w, 1); // columns
-  }
+  blurPremultiplied(a, w, h, r);
   for (let i = 0; i < w * h; i++) {
     const al = a[i * 4 + 3];
     const k = al > 0.5 ? 255 / al : 0;
@@ -50,23 +64,70 @@ export function blur(c: HTMLCanvasElement, radius: number): void {
     d[i * 4 + 2] = a[i * 4 + 2] * k;
     d[i * 4 + 3] = al;
   }
-  ctx.putImageData(img, 0, 0);
 }
 
-/** One box-blur pass along lines of length `len`; `step` walks along a line, `lineStep` from line to line (in pixels). */
-function boxPass(src: Float32Array, dst: Float32Array, lines: number, len: number, r: number, lineStep: number, step: number): void {
+/**
+ * Three box passes, each down the columns and then along the rows, of an RGBA picture in floats, in place. Both passes
+ * walk the memory in order, and all four channels go together: the sums are the same, in the same order, as one channel
+ * of one line at a time would make them, so the picture comes out the same to the bit, several times faster.
+ */
+export function blurPremultiplied(a: Float32Array, w: number, h: number, r: number): void {
+  const b = new Float32Array(a.length);
+  const acc = new Float64Array(w * 4);
+  for (let pass = 0; pass < 3; pass++) {
+    columnPass(a, b, w, h, r, acc);
+    rowPass(b, a, w, h, r);
+  }
+}
+
+/** One box pass down every column at once: a running sum per column and channel, moved a row at a time. */
+function columnPass(src: Float32Array, dst: Float32Array, w: number, h: number, r: number, acc: Float64Array): void {
   const inv = 1 / (2 * r + 1);
-  for (let l = 0; l < lines; l++) {
-    const base = l * lineStep;
-    for (let ch = 0; ch < 4; ch++) {
-      let acc = 0;
-      for (let k = -r; k <= r; k++) acc += src[(base + Math.min(len - 1, Math.max(0, k)) * step) * 4 + ch];
-      for (let i = 0; i < len; i++) {
-        dst[(base + i * step) * 4 + ch] = acc * inv;
-        const add = Math.min(len - 1, i + r + 1);
-        const sub = Math.max(0, i - r);
-        acc += src[(base + add * step) * 4 + ch] - src[(base + sub * step) * 4 + ch];
-      }
+  const n = w * 4;
+  acc.fill(0);
+  for (let k = -r; k <= r; k++) {
+    const row = Math.min(h - 1, Math.max(0, k)) * n;
+    for (let j = 0; j < n; j++) acc[j] += src[row + j];
+  }
+  for (let i = 0; i < h; i++) {
+    const at = i * n;
+    const add = Math.min(h - 1, i + r + 1) * n;
+    const sub = Math.max(0, i - r) * n;
+    for (let j = 0; j < n; j++) {
+      dst[at + j] = acc[j] * inv;
+      acc[j] += src[add + j] - src[sub + j];
+    }
+  }
+}
+
+/** One box pass along every row, the four channels of a pixel together. */
+function rowPass(src: Float32Array, dst: Float32Array, w: number, h: number, r: number): void {
+  const inv = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const base = y * w;
+    let r0 = 0;
+    let g0 = 0;
+    let b0 = 0;
+    let a0 = 0;
+    for (let k = -r; k <= r; k++) {
+      const p = (base + Math.min(w - 1, Math.max(0, k))) * 4;
+      r0 += src[p];
+      g0 += src[p + 1];
+      b0 += src[p + 2];
+      a0 += src[p + 3];
+    }
+    for (let i = 0; i < w; i++) {
+      const p = (base + i) * 4;
+      dst[p] = r0 * inv;
+      dst[p + 1] = g0 * inv;
+      dst[p + 2] = b0 * inv;
+      dst[p + 3] = a0 * inv;
+      const add = (base + Math.min(w - 1, i + r + 1)) * 4;
+      const sub = (base + Math.max(0, i - r)) * 4;
+      r0 += src[add] - src[sub];
+      g0 += src[add + 1] - src[sub + 1];
+      b0 += src[add + 2] - src[sub + 2];
+      a0 += src[add + 3] - src[sub + 3];
     }
   }
 }
