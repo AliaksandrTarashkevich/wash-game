@@ -1,6 +1,17 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { modelName } from './cottage';
+import { modelName, stopsCamera } from './cottage';
+
+describe('stopsCamera', () => {
+  it('stops the camera at the house, but not at the low fence it looks over, nor at what is soft', () => {
+    expect(stopsCamera('wash:door')).toBe(true);
+    expect(stopsCamera('wash:back_wall')).toBe(true);
+    expect(stopsCamera('wash:fence_left')).toBe(false);
+    expect(stopsCamera('wash:fence_right')).toBe(false);
+    expect(stopsCamera('grass')).toBe(false);
+    expect(stopsCamera('tree_leaves')).toBe(false);
+  });
+});
 
 describe('modelName', () => {
   it('reads the name the model gave a mesh, through what GLTFLoader does to it', () => {

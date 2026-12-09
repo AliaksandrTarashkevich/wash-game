@@ -70,7 +70,8 @@ async function build(kit: LevelKit): Promise<Diorama> {
   // The water goes through what is soft (grass, flowers, leaves), so only the solid stands in its way.
   const occluders = c.meshes.filter((_, i) => c.solid(i));
   const water = waterEyes(spots, WATER);
-  const views = cameraEyes(c.hits, c.solid, spots, { ...VIEWS, floor: COTTAGE.tableY });
+  // The views are the real camera's: it looks over the low fence, so the fence does not pull them in.
+  const views = cameraEyes(c.hits, c.camera, spots, { ...VIEWS, floor: COTTAGE.tableY });
   const look = kit.meshDirt({
     parts,
     space: root,
@@ -95,6 +96,7 @@ async function build(kit: LevelKit): Promise<Diorama> {
     root,
     hits: c.hits,
     solid: c.solid,
+    camera: c.camera,
     edge: COTTAGE.edge,
     cleaner: c.cleaner,
     start: COTTAGE.start,

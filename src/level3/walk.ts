@@ -30,8 +30,10 @@ export interface WalkSetup {
   root: THREE.Object3D;
   /** What the water lands on and what he walks on, in the root's space. */
   hits: MeshHit;
-  /** What blocks and carries him and stops the camera. */
+  /** What blocks and carries him. */
   solid: SourceFilter;
+  /** What stops the camera: by default what is solid. */
+  camera?: SourceFilter;
   /** How far from the table's axis he may walk. */
   edge: number;
   /** The cleaner figure, feet at its origin, facing +z. */
@@ -136,7 +138,7 @@ export class CottageWalk {
     const [wx, wz] = walkDir(this.cam.yaw, fwd, side);
     this.walker.update(dt, wx, wz);
     this.gait.update(dt, this.walker.vel.length());
-    this.cam.update(dt, this.walker.pos, this.hits, this.s.solid);
+    this.cam.update(dt, this.walker.pos, this.hits, this.s.camera ?? this.s.solid);
     this.s.root.updateWorldMatrix(true, false);
     const toWorld = this.s.root.matrixWorld;
     camera.position.copy(this.cam.position).applyMatrix4(toWorld);

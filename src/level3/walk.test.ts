@@ -1,13 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { MeshHit } from '../spray/meshHit';
+import { MeshHit, type HitSource } from '../spray/meshHit';
 import { CottageWalk } from './walk';
+
+/** Where the low fence of `garden({ fence: true })` stands: 12 cm south (+z) of his start, behind him. */
+const FENCE_Z = 0.12;
 
 /**
  * A garden on a lifted, turned table, like the engine's turntable: a round floor and one washable wall 0.3 m north
- * (-z) of where the cleaner starts.
+ * (-z) of where the cleaner starts; with `fence`, a low fence behind him that the camera looks over.
  */
-function garden() {
+function garden(o: { fence?: boolean } = {}) {
   const table = new THREE.Group();
   table.position.y = 0.25;
   table.rotation.y = 0.7;
@@ -18,12 +21,21 @@ function garden() {
   const wall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.02));
   wall.position.set(0, 0.32, -0.3);
   root.add(floor, wall);
+  const sources: HitSource[] = [{ mesh: floor, key: null }, { mesh: wall, key: 'wall' }];
+  if (o.fence) {
+    // A fence across the garden 12 cm behind him, a little taller than his chest: it stops him, not the camera.
+    const fence = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 0.02));
+    fence.position.set(0, 0.12 + 0.07, FENCE_Z);
+    root.add(fence);
+    sources.push({ mesh: fence, key: 'fence' });
+  }
   table.updateMatrixWorld(true);
-  const hits = new MeshHit([{ mesh: floor, key: null }, { mesh: wall, key: 'wall' }], root);
+  const hits = new MeshHit(sources, root);
   const walk = new CottageWalk({
     root,
     hits,
     solid: () => true,
+    camera: (s) => s !== 2,
     edge: 0.9,
     cleaner: new THREE.Group(),
     start: new THREE.Vector3(0, 0.2, 0),
@@ -83,6 +95,31 @@ describe('CottageWalk', () => {
     expect(walk.keys).toContain('Q / E: turn');
     expect(walk.keys).not.toContain('W / S: tilt');
     walk.release(camera);
+  });
+
+  it('looks over the low fence instead of pulling in at it, while the fence still stops him', () => {
+    const g = garden({ fence: true });
+    // Off the floor's middle line, where a ray straight down runs along the seam of its triangles.
+    g.walk.place(0.031, 0, Math.PI);
+    settle(g);
+    const dist = g.walk.cam.dist;
+    const arms: number[] = [];
+    const walkFor = (stick: [number, number], frames: number) => {
+      g.walk.stick = stick;
+      for (let i = 0; i < frames; i++) {
+        g.walk.update(1 / 60, g.camera);
+        arms.push(g.walk.cam.arm);
+      }
+    };
+    // Backing into the fence: it stops him, and the camera stays out beyond it.
+    walkFor([-1, 0], 90);
+    expect(g.walk.walker.pos.z).toBeLessThan(FENCE_Z);
+    expect(g.walk.walker.pos.z).toBeGreaterThan(FENCE_Z - 0.06);
+    // Along it, where the camera used to jump in at every post: it keeps its length.
+    walkFor([0, 1], 90);
+    walkFor([0, -1], 90);
+    g.walk.stick = null;
+    expect(Math.min(...arms)).toBeGreaterThan(dist - 0.01);
   });
 
   it('puts the camera behind him in world space, wherever the table stands', () => {
