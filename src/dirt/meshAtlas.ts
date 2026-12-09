@@ -257,6 +257,7 @@ uniform sampler2D uNormal;
 uniform sampler2D uDist;
 uniform samplerCube uDistCube;
 uniform int uCube;
+uniform int uClip;
 uniform vec3 uEye;
 uniform mat4 uViewProj;
 uniform float uBias;
@@ -278,6 +279,8 @@ void main() {
     vec4 c = uViewProj * vec4(P, 1.0);
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (c.w > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) stored = texture2D(uDist, uv).r;
+    // A camera's view: what it doesn't frame, it doesn't see.
+    else if (uClip == 1) { gl_FragColor = vec4(0.0); return; }
   }
   // A depth-map pixel spans more depth on a surface seen at a slant: allow for it.
   float slack = uBias + 2.0 * d * uTexel / max(cosE, 0.15);
@@ -324,10 +327,15 @@ function mrtTarget(W: number, H: number): THREE.WebGLRenderTarget {
   return t;
 }
 
-/** An eye for the reach bake. `toward`: what an eye outside the scene looks at, covered by one depth map; without it, a cube around the eye. */
+/**
+ * An eye for the reach bake. `toward`: what an eye outside the scene looks at, covered by one depth map. `view`: a
+ * camera's own view (a follow camera's): the point it looks at and its field of view in degrees; what it doesn't frame
+ * isn't seen. With neither, a cube around the eye.
+ */
 export interface ReachEye {
   point: THREE.Vector3;
   toward?: THREE.Sphere;
+  view?: { at: THREE.Vector3; fov: number };
 }
 
 export interface MeshAtlasOptions {
@@ -520,7 +528,8 @@ export class MeshAtlas implements DirtSurfaces {
   /**
    * Which texels the stream can reach: for each eye, a depth map of the occluders (meshes anywhere in the scene, moved
    * into the atlas's space), then every texel the eye sees gets how squarely it faces it; the best over all eyes is
-   * its reach (pattern.a). Texels under `counts` stop counting, so a level never asks for dirt nobody can wash.
+   * its reach (pattern.a). Texels under `counts` stop counting, so a level never asks for dirt nobody can wash. One that
+   * doesn't count stays so: a second bake (other eyes) only takes more away.
    */
   bakeReach(renderer: THREE.WebGLRenderer, eyes: ReachEye[], occluders: THREE.Mesh[], opts: ReachOptions = {}): void {
     const size = opts.size ?? 512;
@@ -556,7 +565,7 @@ export class MeshAtlas implements DirtSurfaces {
       generateMipmaps: false,
     } as const;
     const flat = new THREE.WebGLRenderTarget(size, size, mapOpts);
-    const cubeTarget = eyes.some((e) => !e.toward) ? new THREE.WebGLCubeRenderTarget(size, mapOpts) : null;
+    const cubeTarget = eyes.some((e) => !e.toward && !e.view) ? new THREE.WebGLCubeRenderTarget(size, mapOpts) : null;
     const cubeCam = cubeTarget ? new THREE.CubeCamera(0.005, 50, cubeTarget) : null;
     const reach = new THREE.WebGLRenderTarget(W, H, { ...mapOpts, depthBuffer: false });
     const acc = new THREE.ShaderMaterial({
@@ -568,6 +577,7 @@ export class MeshAtlas implements DirtSurfaces {
         uDist: { value: flat.texture },
         uDistCube: { value: cubeTarget?.texture ?? null },
         uCube: { value: 0 },
+        uClip: { value: 0 },
         uEye: { value: new THREE.Vector3() },
         uViewProj: { value: new THREE.Matrix4() },
         uBias: { value: opts.bias ?? 0.012 },
@@ -591,18 +601,26 @@ export class MeshAtlas implements DirtSurfaces {
       distMat.uniforms.uEye.value.copy(eye.point);
       distMat.uniformsNeedUpdate = true;
       renderer.autoClear = true;
-      if (eye.toward) {
-        const d = eye.point.distanceTo(eye.toward.center);
-        const r = eye.toward.radius;
-        const dir = new THREE.Vector3().subVectors(eye.toward.center, eye.point).normalize();
+      if (eye.toward || eye.view) {
+        const at = eye.view?.at ?? eye.toward!.center;
+        const d = eye.point.distanceTo(at);
+        const dir = new THREE.Vector3().subVectors(at, eye.point).normalize();
         cam.position.copy(eye.point);
         cam.up.set(0, 1, 0);
         if (Math.abs(dir.y) > 0.99) cam.up.set(0, 0, 1);
-        cam.lookAt(eye.toward.center);
-        cam.fov = THREE.MathUtils.radToDeg(2 * Math.asin(Math.min(0.99, (r * 1.05) / d)));
+        cam.lookAt(at);
         cam.aspect = 1;
-        cam.near = Math.max(0.005, d - 1.5 * r);
-        cam.far = d + 1.5 * r;
+        if (eye.view) {
+          cam.fov = eye.view.fov;
+          cam.near = 0.005;
+          cam.far = 50;
+        } else {
+          const r = eye.toward!.radius;
+          cam.fov = THREE.MathUtils.radToDeg(2 * Math.asin(Math.min(0.99, (r * 1.05) / d)));
+          cam.near = Math.max(0.005, d - 1.5 * r);
+          cam.far = d + 1.5 * r;
+        }
+        u.uClip.value = eye.view ? 1 : 0;
         cam.updateProjectionMatrix();
         cam.updateMatrixWorld();
         renderer.setRenderTarget(flat);

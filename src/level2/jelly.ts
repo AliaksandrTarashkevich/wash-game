@@ -20,8 +20,11 @@ export const JELLY = {
    */
   press: 0.012,
   deepest: 0.024,
-  /** Along the fan's upright sheet a dent reaches this share of the sheet's half height, never less than across. */
-  sheet: 1,
+  /**
+   * Along the fan's sheet a dent reaches this share of the sheet's half length, never less than across: a little past
+   * the 25 cm strip's ends, 15 cm, as long as Alex tried and liked it when the strip was 30 cm.
+   */
+  sheet: 1.2,
   /**
    * Which way the skin gives: 0 straight in, 1 the way the water flies. Seen from the camera, straight in hardly
    * shows; dragged along with the water, the mud on the skin moves and wobbles back.

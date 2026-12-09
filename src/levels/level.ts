@@ -7,6 +7,8 @@ import type { MeshDirtLook } from '../dirt/meshMaterial';
 import type { FrameSource } from '../dirt/surfaces';
 import type { PartAt } from '../parts';
 import type { Footing, Hit, Proxy } from '../spray/aim';
+import type { Hold, Landing } from '../spray/landing';
+import type { Nozzle } from '../spray/nozzles';
 import type { MeshDirtSpec } from './dirt';
 
 /**
@@ -77,6 +79,11 @@ export interface Diorama {
    */
   hit?(ray: THREE.Ray): Hit | null;
   /**
+   * A level you walk through as the tiny cleaner instead of turning the table (the cottage). With it, the walk moves
+   * the camera, the water starts at the cleaner's lance and lands where walk.land() says, and the table doesn't turn.
+   */
+  walk?: Walk;
+  /**
    * The view at the start, in world space (the base already lifted): the point the camera looks at, how far back it
    * stands, how high it looks down (elev) and how far it sits round to the right (azim), both in radians.
    */
@@ -108,4 +115,31 @@ export interface DevKit {
   uv(frame: number, p: THREE.Vector3, n: THREE.Vector3): THREE.Vector2;
   /** Points the aim (and the stream, while it sprays) at a point in world space. */
   aimAtWorld(p: THREE.Vector3): void;
+}
+
+/** A level walked as the tiny cleaner (Diorama.walk). Points are in turntable space unless they say otherwise. */
+export interface Walk {
+  /** Takes over the camera's lens and listens to the keys and the trackpad on the canvas: each time the level gets the table. */
+  setup(camera: THREE.PerspectiveCamera, el: HTMLElement): void;
+  /** Gives the lens back as setup found it and stops listening: the level is going back to the shelf. */
+  release(camera: THREE.PerspectiveCamera): void;
+  /** Moves the cleaner and puts the camera behind him. Called every frame, before the water. */
+  update(dt: number, camera: THREE.PerspectiveCamera): void;
+  /** Whether he, his camera or a held key still moves anything: the game doesn't sleep until all are still. */
+  readonly moving: boolean;
+  /** Where the stream starts, in world space: the tip of his lance. */
+  nozzle(out: THREE.Vector3): THREE.Vector3;
+  /**
+   * Where the water lands when he aims along `view`, and the point its arc bends through (null: the stream's own
+   * bulge). `hold`: the depth along the view the aim eases to, and the frame's length, over which the arc eases.
+   */
+  land(view: THREE.Ray, reach: number, hold?: Hold): Landing & { bend: THREE.Vector3 | null };
+  /** How far along `view` he aims: to what it meets. */
+  aimDistance(view: THREE.Ray): number;
+  /** The nozzles at his size, by id. */
+  nozzles: Record<Nozzle['id'], Nozzle>;
+  /** How much smaller than the wall's the splash is drawn. */
+  splash: number;
+  /** How he walks and looks, for the line of keys under the game, in place of the turntable's turn and tilt. */
+  readonly keys: string;
 }

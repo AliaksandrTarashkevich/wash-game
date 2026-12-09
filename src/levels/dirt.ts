@@ -17,12 +17,23 @@ export interface MeshDirtSpec {
   space: THREE.Object3D;
   /** GLSL defining `vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm)`: the mud, grime and moss a texel starts with (DirtMaskOptions). */
   start: string;
-  /** For the reach bake: where the water can come from, what stands in its way, and the reach under which a texel doesn't count. */
-  reach: { eyes: ReachEye[]; occluders: THREE.Mesh[]; counts?: number };
+  /**
+   * For the reach bake: where the water can come from, what stands in its way, and the reach under which a texel
+   * doesn't count. Several bakes run in turn, and each only stops texels counting: a texel counts if every one reaches
+   * it (where the water can come from, and what the player can see to aim at).
+   */
+  reach: ReachSpec | ReachSpec[];
   /** The level's hit test over its washable meshes, keyed by part: it finds the texel under a point. */
   hits: MeshHit;
   /** GLSL defining `vec3 layerPatterns3(vec3 p, vec3 n)`, if not the default (MESH_PATTERNS_GLSL). */
   patterns?: string;
+}
+
+/** One reach bake: its eyes, what stands in their way, and the reach under which a texel doesn't count. */
+export interface ReachSpec {
+  eyes: ReachEye[];
+  occluders: THREE.Mesh[];
+  counts?: number;
 }
 
 /** What the engine needs from a level's dirt atlas once it is drawn, whichever kind it is. */
@@ -55,7 +66,7 @@ export function readyBoxDirt(renderer: THREE.WebGLRenderer, atlas: SurfaceAtlas,
 /** Draws a mesh level's atlas (kit.meshDirt), then finds which of its texels the water can reach. */
 export function readyMeshDirt(renderer: THREE.WebGLRenderer, atlas: MeshAtlas, spec: MeshDirtSpec): ReadyDirt {
   atlas.render(renderer, spec.patterns);
-  atlas.bakeReach(renderer, spec.reach.eyes, spec.reach.occluders, { counts: spec.reach.counts });
+  for (const r of [spec.reach].flat()) atlas.bakeReach(renderer, r.eyes, r.occluders, { counts: r.counts });
   const uv = meshUvAt(atlas, spec.hits);
   return {
     surfaces: atlas,
