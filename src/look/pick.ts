@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import type { Level } from '../levels/level';
 import type { Footing } from '../spray/aim';
-import { BACKDROPS, floorFor, HOME, isBackdrop, type BackdropId } from './looks';
+import { BACKDROPS, floorFor, HOME, isBackdrop, type BackdropId, type LevelLook } from './looks';
 import type { World } from './world';
 
 // The player picks the world round the table: B goes to the next one (Shift+B: the one before), for the level at the
@@ -43,10 +43,10 @@ export class WorldPicks {
   }
 }
 
-/** The worlds B goes through for a level: its own first, then the others in WORLD_ORDER. */
+/** The worlds B goes through for a level: its own first, then the others its look names, else those in WORLD_ORDER. */
 export function worldsFor(level: Pick<Level, 'look'>): BackdropId[] {
-  const own = (level.look ?? HOME).backdrop;
-  return [own, ...WORLD_ORDER.filter((id) => id !== own)];
+  const look: LevelLook = level.look ?? HOME;
+  return [look.backdrop, ...(look.worlds ?? WORLD_ORDER).filter((id) => id !== look.backdrop)];
 }
 
 /** The next world round a level (step -1: the one before), wrapping round; from a world not in the round, its first. */
@@ -96,6 +96,10 @@ export function bindWorldKey(k: WorldKey): void {
     if (!k.allowed()) return;
     const level = k.level();
     const round = worldsFor(level);
+    if (round.length < 2) {
+      k.hint(`One world here: ${BACKDROPS[round[0]].label}`);
+      return;
+    }
     const id = nextWorld(level, k.world.current, e.shiftKey ? -1 : 1);
     k.picks.set(level.id, id);
     // An address that names a world follows the pick, or a reload would bring the old one back.

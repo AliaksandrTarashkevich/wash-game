@@ -69,6 +69,11 @@ describe('the round of worlds B goes through', () => {
     expect(worldsFor({})).toEqual(['window', 'garden', 'sky']);
   });
 
+  it('keeps to the worlds a level names, or to its own when it names none', () => {
+    expect(worldsFor({ look: { backdrop: 'garden', worlds: ['sky'] } })).toEqual(['garden', 'sky']);
+    expect(worldsFor({ look: { backdrop: 'garden', worlds: [] } })).toEqual(['garden']);
+  });
+
   it('goes round, and back with a step of -1', () => {
     expect(nextWorld(pig, 'window')).toBe('garden');
     expect(nextWorld(pig, 'garden')).toBe('sky');
@@ -180,6 +185,23 @@ describe('B at the table', () => {
     press(named.win);
     expect(named.world.current).toBe('window');
     expect(named.win.location.search).toBe('?level=pig&bg=window&shelf');
+  });
+
+  it('leaves a level that keeps its own world in it, and says so', () => {
+    const win = browser('?level=kitchen');
+    const store = memory({ [WORLD_KEY]: '{"kitchen":"sky"}' });
+    const picks = new WorldPicks(store);
+    const world = new World(new THREE.Scene(), '?level=kitchen', picks);
+    const hints: string[] = [];
+    const kitchen = { id: 'kitchen', look: { base: 'wood', backdrop: 'garden', worlds: [] } } as const;
+    bindWorldKey({ world, picks, level: () => kitchen, footing: { bottom: 0, floorR: 20 }, allowed: () => true, hint: (t) => hints.push(t) });
+    // A pick kept from before the level kept its world counts for nothing.
+    world.apply(kitchen);
+    expect(world.current).toBe('garden');
+    press(win);
+    expect(world.current).toBe('garden');
+    expect(hints).toEqual(['One world here: Garden table']);
+    expect(picks.get('kitchen')).toBe('sky');
   });
 
   it('builds and compiles the world after the next one while the player looks', () => {

@@ -73,6 +73,8 @@ Each level now names its base and the world around the table, as `look` on the l
   beats the level's own world but not the address's `?bg=`, and B rewrites a `?bg=` it finds, so a reload keeps the
   pick. The stream lands on the desk of the world that stands, and over the clouds only down the base's side. The base
   stays the level's own: it is built with the level, so changing it means rebuilding the level.
+- A level's look can name the worlds B goes through after its own (`worlds`). `worlds: []` keeps the level in its own
+  world, for a kitchen that holds props the level needs: B then only says there is one world here.
 
 Until Alex picks, every level keeps the look it had: the wall and the pig on the garden chunk by the window, the cottage
 on its own turntable by the window. The pairs proposed for them, to try from the address:

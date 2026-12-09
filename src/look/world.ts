@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Level } from '../levels/level';
 import { BACKDROPS, lookFor, type BackdropId } from './looks';
+import { worldsFor } from './pick';
 import type { Backdrop } from './types';
 
 /** What the world needs of a level: its look, and its id for the world the player picked for it with B. */
@@ -48,10 +49,13 @@ export class World {
     return this.id;
   }
 
-  /** Which world a level stands in (the shelf's for null): the address's, else the player's pick, else the level's own. */
+  /**
+   * Which world a level stands in (the shelf's for null): the address's, else the player's pick if the level still lets
+   * B go there, else the level's own.
+   */
   worldOf(level: LookOf | null): BackdropId {
     const picked = level?.id ? (this.picks?.get(level.id) ?? null) : null;
-    return lookFor(level, this.search, picked).backdrop;
+    return lookFor(level, this.search, picked && level && worldsFor(level).includes(picked) ? picked : null).backdrop;
   }
 
   /** Builds the world of a level's look (the shelf's for null) without putting it up, so putting it up later is instant. */

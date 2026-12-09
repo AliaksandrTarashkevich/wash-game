@@ -34,10 +34,15 @@ export interface LevelLook {
   /** None: the level stands on a base of its own, as the cottage on the turntable in its model. */
   base?: BaseId;
   backdrop: BackdropId;
+  /**
+   * The worlds B goes through at the table, after the level's own. None: the shared round (WORLD_ORDER, look/pick.ts).
+   * Empty: the level keeps its own world, as a kitchen whose props the level needs.
+   */
+  worlds?: readonly BackdropId[];
 }
 
 /** The shelf's own world, and the look of a level that names none: the garden chunk on a desk by the window. */
-export const HOME: Required<LevelLook> = { base: 'soil', backdrop: 'window' };
+export const HOME: Required<Omit<LevelLook, 'worlds'>> = { base: 'soil', backdrop: 'window' };
 
 /** How far the desk reaches from the table's axis: past anything the camera sees. */
 const DESK_R = 20;
