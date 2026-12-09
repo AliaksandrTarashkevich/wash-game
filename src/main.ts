@@ -58,6 +58,7 @@ import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { aoFader, QualityFade } from './qualityFade';
+import { ShadowCache } from './shadowCache';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
 import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
@@ -95,6 +96,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'h
 renderer.setPixelRatio(fixedSize ? 1 : Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+// The sun's shadow map is drawn only when a shadow could change, not every frame (shadowCache.ts).
+const shadows = new ShadowCache(renderer);
 renderer.toneMapping = THREE.NoToneMapping;
 document.body.appendChild(renderer.domElement);
 
@@ -699,6 +702,7 @@ async function restoreLevel(patience = 3000): Promise<boolean> {
   parts.read(start);
   parts.restore(saved.done);
   mask.importState(saved.mask, saved.washTime);
+  shadows.refresh();
   score.restore(saved.score);
   history = WashHistory.from(saved.history);
   for (const p of saved.done) hud.tickPart(p);
@@ -734,6 +738,7 @@ hud.onCompare = (x) => {
 hud.onAgain = () => freshLevel();
 function freshLevel(): void {
   mask.reset();
+  shadows.refresh();
   parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
   score = new Score();
   glow = new GlowSwitch();
@@ -943,6 +948,7 @@ function tick(dt: number, draw = true): void {
   if (dirt.glow.value > 0 && breath.moving) moving.push('breath');
   updateMenu();
   fade.update(dt);
+  shadows.update(scene, stamp !== null || finale.active);
   if (draw) composer.render(dt);
 }
 
