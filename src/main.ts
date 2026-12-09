@@ -949,7 +949,6 @@ function arrive(at: 'play' | 'shelf'): void {
     walk?.setup(camera, renderer.domElement);
     hud.setShelf(false);
     readPercent();
-    soap?.greet();
     return;
   }
   if (!landing) return;
@@ -1135,6 +1134,8 @@ const hints = new GameHints(storage, location.search, fixedSize, () => ({
   view: walk ? cameraView(camera) : { turn: controls.spin, tilt: controls.elev, zoom: controls.dist },
   water: waterLook,
   picked: !firstPick.pending,
+  // A level that soaps first: its step, for the "Soap first, then rinse" card.
+  stage: soap?.step,
 }));
 
 /** One tick of the browser's frame clock; returns whether anything still moves. */
@@ -1181,7 +1182,6 @@ void Promise.race([restoreLevel(), new Promise<boolean>((r) => setTimeout(() => 
   .finally(() => {
     // On the shelf the parts are read once the level reaches the table.
     if (hub.mode === 'play') readPercent();
-    if (hub.mode === 'play') soap?.greet();
     playing = true;
     loop.start();
   });

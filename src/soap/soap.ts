@@ -17,10 +17,11 @@ export type SoapStep = 'soap' | 'switch' | 'rinse' | 'done';
 /** pause: seconds from the last part soaped to the water coming on. */
 export const SOAP = { pause: 1.4 };
 
-/** What the player reads. The hints lane may reword them, or show them its own way (SoapWash.hint). */
+/**
+ * What the player reads as a one-line toast (SoapWash.hint). The card that says what to do at the start, "Soap first,
+ * then rinse", is the hints' own (hints.ts), shown once: main.ts passes them the step.
+ */
 export const SOAP_HINTS = {
-  /** At the table, before the first foam. */
-  start: 'Soap first: cover everything in foam, then rinse it off',
   /** Everything is soaped: the water comes on. */
   rinse: 'All soaped! Now rinse it off, foam and dirt together',
   /** Near the end of the soap stage the bare spots glow (the rinse keeps the game's own glow hint). */
@@ -141,11 +142,6 @@ export class SoapWash {
     this.left = SOAP.pause;
     this.go('switch');
     this.hint(SOAP_HINTS.rinse);
-  }
-
-  /** The player reaches the table: before any foam, says what to do. */
-  greet(): void {
-    if (this.now === 'soap') this.hint(SOAP_HINTS.start);
   }
 
   /** The level is clean (the finale), or was on an earlier visit: no foam left. */

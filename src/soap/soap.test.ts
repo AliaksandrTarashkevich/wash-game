@@ -130,12 +130,11 @@ describe('SoapWash', () => {
     expect(foam.calls.at(-1)).toBe('fill 0');
   });
 
-  it('greets only before the soap is done', () => {
+  it('says once that the water comes on, when everything is soaped', () => {
     const { soap, hints } = setup();
-    soap.greet();
     soap.allSoaped(1);
-    soap.greet();
-    expect(hints).toEqual([SOAP_HINTS.start, SOAP_HINTS.rinse]);
+    soap.allSoaped(1);
+    expect(hints).toEqual([SOAP_HINTS.rinse]);
   });
 
   it('done: no foam, the dirt washes as on any level; wash again starts soaping afresh', () => {
