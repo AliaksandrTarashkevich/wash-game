@@ -25,6 +25,17 @@ export const COTTAGE = {
 export const SOFT = new Set(['grass', 'flowers', 'leaves', 'tree_leaves', 'curtains']);
 
 /**
+ * What stops him but not the camera: the garden's low fence, all posts and gaps. The camera looks over it, rather than
+ * jumping in and out at every post as he walks along it.
+ */
+export const SEE_OVER = new Set(['wash:fence_left', 'wash:fence_right']);
+
+/** Whether a mesh of the model, by its name (modelName), stops the camera. */
+export function stopsCamera(name: string): boolean {
+  return !SOFT.has(name) && !SEE_OVER.has(name);
+}
+
+/**
  * A mesh's own name as the model names it. GLTFLoader drops ':' (`wash:door` arrives as `washdoor`, with the original in
  * userData.name) and names the pieces of a many-material mesh `name_1`, `name_2` under a group called `name`.
  */
@@ -45,8 +56,10 @@ export interface Cottage {
   parts: Map<string, { mesh: THREE.Mesh; label: string; maskSize: number }>;
   /** Everything the stream can land on, in world space. */
   hits: MeshHit;
-  /** What blocks and carries the cleaner and stops the camera: everything but SOFT scenery. */
+  /** What blocks and carries the cleaner: everything but SOFT scenery. */
   solid: SourceFilter;
+  /** What stops the camera: what is solid but the low fence, which it looks over. */
+  camera: SourceFilter;
   /** The cleaner figure, feet at its origin, facing +z. */
   cleaner: THREE.Object3D;
 }
@@ -70,12 +83,14 @@ export async function loadCottage(): Promise<Cottage> {
     const key = m.userData.washPart as string | undefined;
     if (key) parts.set(key, { mesh: m, label: String(m.userData.washLabel ?? key), maskSize: Number(m.userData.washMask ?? 256) });
   });
-  const soft = meshes.map((m) => SOFT.has(modelName(m)));
+  const names = meshes.map(modelName);
+  const soft = names.map((n) => SOFT.has(n));
+  const stops = names.map(stopsCamera);
   const hits = new MeshHit(meshes.map((mesh) => ({ mesh, key: (mesh.userData.washPart as string | undefined) ?? null })));
 
   const cleaner = figure.scene;
   cleaner.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) o.castShadow = true;
   });
-  return { root, meshes, parts, hits, solid: (s) => !soft[s], cleaner };
+  return { root, meshes, parts, hits, solid: (s) => !soft[s], camera: (s) => stops[s], cleaner };
 }
