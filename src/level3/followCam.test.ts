@@ -116,6 +116,66 @@ describe('FollowCam', () => {
     expect(cam.dist).toBeGreaterThanOrEqual(CAM.distMin);
   });
 
+  it('glides in front of a house corner coming between them as he walks, never through it, instead of jumping in', () => {
+    // A block behind him to his right (+x is the screen's left at yaw 0): he walks toward +x until it is behind him.
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1, 0.3));
+    box.position.set(0.5, 0.5, -0.4);
+    box.updateMatrixWorld(true);
+    const house = new MeshHit([{ mesh: box, key: null }]);
+    const cam = new FollowCam({ yaw: 0, pitch: 0.2, dist: 0.6 });
+    const feet = new THREE.Vector3(-0.3, 0.13, 0);
+    settle(cam, feet, house);
+    expect(cam.arm).toBeCloseTo(0.6, 3);
+    const ray = new THREE.Ray();
+    let maxDrop = 0;
+    for (let i = 0; i < 120; i++) {
+      feet.x += 0.3 / 60;
+      const before = cam.arm;
+      cam.update(1 / 60, feet, house, all);
+      maxDrop = Math.max(maxDrop, before - cam.arm);
+      // Never through it: nothing between him and the camera.
+      ray.origin.copy(cam.target);
+      cam.back(ray.direction);
+      expect(house.raycast(ray, cam.arm, all)).toBeNull();
+    }
+    // The block's face is 0.25 m behind him: it came in all the way, over many frames, not in one.
+    expect(cam.arm).toBeLessThan(0.26);
+    expect(maxDrop).toBeLessThan(0.05);
+  });
+
+  it('stays in past a row of posts behind him, instead of pumping in and out at each', () => {
+    const posts: THREE.Mesh[] = [];
+    for (let x = -0.6; x <= 0.6; x += 0.13) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.4, 0.02));
+      post.position.set(x, 0.2, -0.3);
+      post.updateMatrixWorld(true);
+      posts.push(post);
+    }
+    const row = new MeshHit(posts.map((mesh) => ({ mesh, key: null })));
+    const cam = new FollowCam({ yaw: 0, pitch: 0.2, dist: 0.6 });
+    const feet = new THREE.Vector3(-0.45, 0.13, 0);
+    settle(cam, feet, empty);
+    const arms: number[] = [];
+    for (let i = 0; i < 180; i++) {
+      feet.x += 0.3 / 60;
+      cam.update(1 / 60, feet, row, all);
+      arms.push(cam.arm);
+    }
+    // Once in front of the posts, it stays there: no easing out between them only to come back in at the next.
+    const first = arms.findIndex((a) => a < 0.3);
+    expect(first).toBeGreaterThan(-1);
+    expect(Math.max(...arms.slice(first))).toBeLessThan(0.32);
+  });
+
+  it('zooms back out at once when nothing was in the way', () => {
+    const cam = new FollowCam({ yaw: 0, pitch: 0.2, dist: 0.4 });
+    const feet = new THREE.Vector3(0, 0.13, 0);
+    settle(cam, feet, empty);
+    cam.dist = 0.8;
+    cam.update(1 / 60, feet, empty, all);
+    expect(cam.arm).toBeGreaterThan(0.401);
+  });
+
   it('follows the cleaner smoothly rather than jumping with him', () => {
     const cam = new FollowCam({ yaw: 0, pitch: 0.3, dist: 0.4 });
     const feet = new THREE.Vector3(0, 0.13, 0);
