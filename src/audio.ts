@@ -1,16 +1,22 @@
 import { mulberry32 } from './rand';
 
 /**
- * The water's sound, all synthesized: no recordings. m1's bright hiss ran the whole time the spray was on, and after a
- * while it grated, so the stream is now a soft, low wash, quieter than the hiss was. A dry crackle joins it only while
- * dirt is actually coming off, so clean brick sounds calm, and a few drops fall after a longer spray. It swells and
- * fades slowly enough that a click doesn't pop. Two kinds of wash to compare: `?water=low` (the default) and
- * `?water=patter`, the same wash with soft drops drumming in it. Linear gains at their loudest; time constants in
- * seconds (setTargetAtTime gets about 95% of the way in three).
+ * The water's sound. The spray itself is a real recording of a garden hose, looped (`public/sounds/spray.mp3`, CC0,
+ * see CREDITS.md). Before it the wash was synthesized: m1's bright hiss grated after a while, and the soft, low wash
+ * that replaced it was still a noise. That wash stays as the fallback if the recording can't load, and the recording
+ * plays exactly as loud as it did. A dry crackle joins the spray only while dirt is actually coming off, so clean
+ * brick sounds calm, and a few drops fall after a longer spray; both are made in code. It swells and fades slowly
+ * enough that a click doesn't pop. `?water=patter` adds soft drops drumming in the wash. Linear gains at their
+ * loudest; time constants in seconds (setTargetAtTime gets about 95% of the way in three).
  */
 export const WATER = {
   /** The wash up close. */
   wash: 0.2,
+  /**
+   * How loud the synthesized wash is heard at full scale, in dB (its channels' mean power after K-weighting, as
+   * loudness meters measure): a recording is evened to it, so the water plays as loud as it always did.
+   */
+  level: -12.9,
   /** Its slow surges: [Hz, depth]. */
   surge: [
     [0.37, 0.1],
@@ -19,12 +25,15 @@ export const WATER = {
   /** Swell when the spray starts (about 0.3 s) and fade when it stops (about 0.55 s). */
   attack: 0.1,
   release: 0.18,
-  /** The wash's band, Hz: nothing under `low`, gently rolled off from `top`. */
+  /** The synthesized wash's band, Hz: nothing under `low`, gently rolled off from `top`. */
   low: 140,
   top: 900,
-  /** A low-pass after it: open up close, dulling to `far` at a distance; the 0° jet opens it `jet` times wider. */
-  near: 2400,
-  far: 600,
+  /**
+   * A low-pass after the wash: open up close, so the recording keeps its hiss, dulling to `far` at a distance; the 0°
+   * jet opens it `jet` times wider.
+   */
+  near: 18000,
+  far: 3000,
   jet: 1.4,
   /**
    * The crackle at its loudest, when the spot cuts into thick dirt, and how quickly it follows the dirt. Well under the
@@ -40,6 +49,18 @@ export const WATER = {
   duck: 0.12,
 };
 
+/**
+ * The recorded spray: where it is; the seconds left off each end, because an MP3 encoder pads both with a few dozen ms
+ * of silence; the seconds over which its end fades into its start; and its loudest peak, against the synthesized
+ * wash's 1 (if evening its loudness would take it past that, it plays quieter instead).
+ */
+export const SPRAY = {
+  url: `${import.meta.env.BASE_URL}sounds/spray.mp3`,
+  edge: 0.1,
+  fade: 0.25,
+  peak: 1.6,
+};
+
 export type WaterKind = 'low' | 'patter';
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -51,23 +72,45 @@ export function peak(x: Float32Array): number {
   return p;
 }
 
-/** A second-order low- or high-pass (the RBJ cookbook's, Butterworth by default), run over `x` in place. */
-function filter(x: Float32Array, sampleRate: number, type: 'lowpass' | 'highpass', freq: number, q = Math.SQRT1_2): void {
+/**
+ * A second-order filter (the RBJ cookbook's), run over `x` in place: a low- or high-pass (Butterworth by default), or
+ * a high shelf `db` louder from about `freq` up.
+ */
+function filter(
+  x: Float32Array,
+  sampleRate: number,
+  type: 'lowpass' | 'highpass' | 'highshelf',
+  freq: number,
+  q = Math.SQRT1_2,
+  db = 0,
+): void {
   const w = (2 * Math.PI * freq) / sampleRate;
   const cos = Math.cos(w);
   const alpha = Math.sin(w) / (2 * q);
-  const b1 = type === 'lowpass' ? 1 - cos : -(1 + cos);
-  const b0 = type === 'lowpass' ? b1 / 2 : -b1 / 2;
-  const a0 = 1 + alpha;
-  const a1 = -2 * cos;
-  const a2 = 1 - alpha;
+  let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number;
+  if (type === 'highshelf') {
+    const A = Math.pow(10, db / 40);
+    const s = 2 * Math.sqrt(A) * alpha;
+    b0 = A * (A + 1 + (A - 1) * cos + s);
+    b1 = -2 * A * (A - 1 + (A + 1) * cos);
+    b2 = A * (A + 1 + (A - 1) * cos - s);
+    a0 = A + 1 - (A - 1) * cos + s;
+    a1 = 2 * (A - 1 - (A + 1) * cos);
+    a2 = A + 1 - (A - 1) * cos - s;
+  } else {
+    b1 = type === 'lowpass' ? 1 - cos : -(1 + cos);
+    b0 = b2 = type === 'lowpass' ? b1 / 2 : -b1 / 2;
+    a0 = 1 + alpha;
+    a1 = -2 * cos;
+    a2 = 1 - alpha;
+  }
   let x1 = 0;
   let x2 = 0;
   let y1 = 0;
   let y2 = 0;
   for (let i = 0; i < x.length; i++) {
     const x0 = x[i];
-    const y0 = (b0 * x0 + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2) / a0;
+    const y0 = (b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
     x2 = x1;
     x1 = x0;
     y2 = y1;
@@ -77,11 +120,10 @@ function filter(x: Float32Array, sampleRate: number, type: 'lowpass' | 'highpass
 }
 
 /**
- * The last `len` samples of `x` (after the filters have settled), with its end faded into its start so it loops
- * without a seam (equal power: the two ends are unrelated noise), normalized to peak 1.
+ * The last `len` samples of `x`, with its end faded into its start over the `fade` samples that follow, so it loops
+ * without a seam (equal power: the two ends are unrelated noise).
  */
-function loopable(x: Float32Array<ArrayBuffer>, len: number, sampleRate: number): Float32Array<ArrayBuffer> {
-  const fade = Math.floor(sampleRate * 0.05);
+function seamless(x: Float32Array, len: number, fade: number): Float32Array<ArrayBuffer> {
   const start = x.length - len - fade;
   const out = x.slice(start, start + len);
   // The start fades in over what followed the end, so playing on from the end into the start joins seamlessly.
@@ -89,9 +131,47 @@ function loopable(x: Float32Array<ArrayBuffer>, len: number, sampleRate: number)
     const k = (i + 0.5) / fade;
     out[i] = out[i] * Math.sin((k * Math.PI) / 2) + x[start + len + i] * Math.cos((k * Math.PI) / 2);
   }
+  return out;
+}
+
+/** The last `len` samples of `x` (after the filters have settled), looping over a 50 ms fade, normalized to peak 1. */
+function loopable(x: Float32Array<ArrayBuffer>, len: number, sampleRate: number): Float32Array<ArrayBuffer> {
+  const out = seamless(x, len, Math.floor(sampleRate * 0.05));
   const p = peak(out);
   for (let i = 0; i < len; i++) out[i] /= p;
   return out;
+}
+
+/**
+ * How loud a sound is heard, in dB: its channels' mean power after the K-weighting loudness meters use (ITU-R
+ * BS.1770): a high-pass at 38 Hz and 4 dB more from about 1.5 kHz up, where the ear is keener.
+ */
+function loudness(channels: Float32Array[], sampleRate: number): number {
+  let sum = 0;
+  for (const c of channels) {
+    const k = c.slice();
+    filter(k, sampleRate, 'highshelf', 1500, Math.SQRT1_2, 4);
+    filter(k, sampleRate, 'highpass', 38, 0.5);
+    for (let i = 0; i < k.length; i++) sum += k[i] * k[i];
+  }
+  return 10 * Math.log10(sum / (channels.length * channels[0].length));
+}
+
+/**
+ * A decoded recording made ready to loop as the wash: cut from inside it, clear of the silence an MP3 encoder pads
+ * both ends with, its end faded into its start, and evened to the synthesized wash's loudness (quieter, if its peaks
+ * would otherwise pass SPRAY.peak). Any recording works, so a new one can simply replace the file.
+ */
+export function sprayLoop(channels: Float32Array[], sampleRate: number): Float32Array<ArrayBuffer>[] {
+  const edge = Math.floor(sampleRate * SPRAY.edge);
+  const fade = Math.floor(sampleRate * SPRAY.fade);
+  const len = channels[0].length - 2 * edge - fade;
+  if (len < sampleRate) throw new Error('The recording is too short to loop.');
+  const loop = channels.map((c) => seamless(c.subarray(edge, c.length - edge), len, fade));
+  const even = Math.pow(10, (WATER.level - loudness(loop, sampleRate)) / 20);
+  const g = Math.min(even, SPRAY.peak / Math.max(...loop.map(peak)));
+  for (const c of loop) for (let i = 0; i < c.length; i++) c[i] *= g;
+  return loop;
 }
 
 /** Pink noise (Paul Kellet's filter). */
@@ -188,6 +268,28 @@ function bufferOf(ctx: BaseAudioContext, channels: Float32Array<ArrayBuffer>[]):
   return buf;
 }
 
+let sprayBytes: Promise<ArrayBuffer> | null = null;
+
+/** The recorded spray, fetched once per page, decoded on `ctx` and made ready to loop. */
+async function loadSpray(ctx: BaseAudioContext): Promise<AudioBuffer> {
+  sprayBytes ??= fetch(SPRAY.url).then((r) => {
+    if (!r.ok) throw new Error(`${SPRAY.url}: ${r.status}`);
+    return r.arrayBuffer();
+  });
+  // decodeAudioData takes the bytes over, so every context decodes its own copy.
+  const decoded = await ctx.decodeAudioData((await sprayBytes).slice(0));
+  const channels = Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i));
+  return bufferOf(ctx, sprayLoop(channels, decoded.sampleRate));
+}
+
+/** The synthesized wash, 4 s that loop: mostly the same noise in both ears, a little apart for width. */
+function synthWash(ctx: BaseAudioContext): AudioBuffer {
+  const len = Math.floor(ctx.sampleRate * 4);
+  const left = washBuffer(len, ctx.sampleRate, 11);
+  const other = washBuffer(len, ctx.sampleRate, 12);
+  return bufferOf(ctx, [left, left.map((v, i) => 0.75 * v + 0.25 * other[i])]);
+}
+
 function looping(ctx: BaseAudioContext, buffer: AudioBuffer): AudioBufferSourceNode {
   const src = ctx.createBufferSource();
   src.buffer = buffer;
@@ -204,20 +306,16 @@ function gain(ctx: BaseAudioContext, value: number): GainNode {
 /**
  * The water's sound graph: the wash (and the patter) and the crackle under one swell-and-fade gain, then the drops,
  * then a dip for chimes and the M switch. Built on any audio context, so it can be rendered offline to check its peaks.
+ * The wash itself joins once its recording is decoded (`wash`).
  */
 export function buildWater(ctx: BaseAudioContext, kind: WaterKind, out: AudioNode) {
   const len = (s: number) => Math.floor(ctx.sampleRate * s);
-  // Mostly the same noise in both ears, a little apart for width.
-  const left = washBuffer(len(4), ctx.sampleRate, 11);
-  const other = washBuffer(len(4), ctx.sampleRate, 12);
-  const right = left.map((v, i) => 0.75 * v + 0.25 * other[i]);
-  const wash = looping(ctx, bufferOf(ctx, [left, right]));
   const dull = ctx.createBiquadFilter();
   dull.type = 'lowpass';
   dull.frequency.value = WATER.near;
   dull.Q.value = -3; // dB: no resonant bump
   const surge = gain(ctx, 1);
-  wash.connect(dull).connect(surge);
+  dull.connect(surge);
   const lfos = WATER.surge.map(([freq, depth]) => {
     const osc = ctx.createOscillator();
     osc.frequency.value = freq;
@@ -227,7 +325,7 @@ export function buildWater(ctx: BaseAudioContext, kind: WaterKind, out: AudioNod
   const stream = gain(ctx, 0);
   surge.connect(stream);
 
-  const sources = [wash];
+  const sources: AudioBufferSourceNode[] = [];
   if (kind === 'patter') {
     const patter = looping(ctx, bufferOf(ctx, [patterBuffer(len(3), ctx.sampleRate, 21)]));
     patter.connect(gain(ctx, WATER.patter.gain / WATER.wash)).connect(stream);
@@ -256,6 +354,14 @@ export function buildWater(ctx: BaseAudioContext, kind: WaterKind, out: AudioNod
       sources.forEach((s) => s.start(when));
       lfos.forEach((o) => o.start(when));
     },
+    /** Loops `buffer` as the wash from now, fading it in over a few ms so it doesn't click in mid-spray. */
+    wash(buffer: AudioBuffer): void {
+      const src = looping(ctx, buffer);
+      const fadeIn = gain(ctx, 0);
+      fadeIn.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
+      src.connect(fadeIn).connect(dull);
+      src.start();
+    },
   };
 }
 
@@ -273,12 +379,17 @@ export class WaterSound {
   private sprayed = 0;
   private clock = -1;
   private rand = mulberry32(41);
+  private washing: 'none' | 'loading' | 'recording' | 'synthesized' = 'none';
   muted = false;
 
-  /** `silent` (?mute): no sound at all, for scripted checks that nobody is listening to. */
+  /**
+   * `silent` (?mute): no sound at all, for scripted checks that nobody is listening to. `load` gives the recorded
+   * spray (checks pass their own).
+   */
   constructor(
     readonly kind: WaterKind = 'low',
     readonly silent = false,
+    private readonly load: (ctx: BaseAudioContext) => Promise<AudioBuffer> = loadSpray,
   ) {}
 
   /** Call from a user gesture: creates the audio context the first time, resumes it after that. */
@@ -288,14 +399,29 @@ export class WaterSound {
       if (this.ctx instanceof AudioContext && this.ctx.state === 'suspended') void this.ctx.resume();
       return;
     }
-    this.attach(new AudioContext());
+    void this.attach(new AudioContext());
   }
 
-  /** Builds the sound on `ctx` (an offline context for checks) and starts it. */
-  attach(ctx: BaseAudioContext): void {
+  /**
+   * Builds the sound on `ctx` (an offline context for checks) and starts it. The wash joins once the recording is
+   * decoded, or the synthesized one if it can't be; the promise resolves then.
+   */
+  attach(ctx: BaseAudioContext): Promise<void> {
     this.ctx = ctx;
-    this.graph = buildWater(ctx, this.kind, ctx.destination);
-    this.graph.start();
+    const graph = buildWater(ctx, this.kind, ctx.destination);
+    this.graph = graph;
+    graph.start();
+    this.washing = 'loading';
+    return this.load(ctx).then(
+      (buffer) => {
+        graph.wash(buffer);
+        this.washing = 'recording';
+      },
+      () => {
+        graph.wash(synthWash(ctx));
+        this.washing = 'synthesized';
+      },
+    );
   }
 
   /**
@@ -380,9 +506,10 @@ export class WaterSound {
   }
 
   /** For dev checks. */
-  get state(): { context: string; kind: WaterKind; target: number; dirt: number; muted: boolean } {
+  get state(): { context: string; kind: WaterKind; wash: string; target: number; dirt: number; muted: boolean } {
     const context = this.ctx ? (this.ctx instanceof AudioContext ? this.ctx.state : 'offline') : 'none';
-    return { context, kind: this.kind, target: Math.max(0, this.target), dirt: Math.max(0, this.dirt), muted: this.muted };
+    const target = Math.max(0, this.target);
+    return { context, kind: this.kind, wash: this.washing, target, dirt: Math.max(0, this.dirt), muted: this.muted };
   }
 }
 
@@ -506,7 +633,7 @@ export async function offlinePeaks(kind: WaterKind): Promise<Record<string, numb
   const render = async (seconds: number, play: (sound: WaterSound, chimes: ChimeBank) => void) => {
     const ctx = new OfflineAudioContext(2, Math.floor(48000 * seconds), 48000);
     const sound = new WaterSound(kind);
-    sound.attach(ctx);
+    await sound.attach(ctx);
     const chimes = new ChimeBank(() => ctx, (at) => sound.duck(at));
     play(sound, chimes);
     const buf = await ctx.startRendering();
