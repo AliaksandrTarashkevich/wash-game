@@ -423,7 +423,8 @@ export class Hud {
     this.drawParts(ctx, scale);
     if (!document.body.classList.contains('ending')) {
       this.drawBar(ctx, scale);
-      this.drawKeys(ctx, scale);
+      // While a hint card shows (hintCard.ts), the line of keys steps aside.
+      if (!document.body.classList.contains('hint-on')) this.drawKeys(ctx, scale);
     }
     this.drawHint(ctx, scale);
     this.drawCompare(ctx, scale);

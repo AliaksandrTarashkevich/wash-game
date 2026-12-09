@@ -44,6 +44,8 @@ const CSS = `
 }
 .hint-card.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 body.shelf .hint-card { bottom: ${CARD.bottom.shelf}px; }
+/* While a hint shows, the line of keys at the bottom left steps aside: one hint at a time, and the card never covers it. */
+body.hint-on #keys { opacity: 0; visibility: hidden; }
 .hint-card canvas {
   display: block; flex: none; width: ${CARD.icon.w}px; height: ${CARD.icon.h}px; border-radius: ${CARD.icon.radius}px;
   background: ${CARD.icon.fill};
@@ -436,6 +438,7 @@ export class HintCard {
     this.gotAt = null;
     this.start = performance.now();
     this.root.classList.add('on');
+    document.body.classList.add('hint-on');
     this.animate();
   }
 
@@ -452,6 +455,7 @@ export class HintCard {
     this.on = false;
     this.fadeEnd = performance.now() + FADE * 1000;
     this.root.classList.remove('on');
+    document.body.classList.remove('hint-on');
   }
 
   /** Holds the picture at `t` seconds into its animation (null: lets it run), for frames. */

@@ -81,7 +81,7 @@ export const HINTS: Record<HintId, HintSpec> = {
   },
   fan: {
     at: ['table', 'walk'],
-    text: { title: 'The fan is quicker here', detail: 'Press [2]: the wide fan sweeps big patches clean', icon: 'key2' },
+    text: { title: 'The fan is quicker here', detail: 'Press [2] for the wide fan, made for big patches', icon: 'key2' },
   },
   tilt: {
     at: ['table', 'walk'],
@@ -229,7 +229,7 @@ export class Hints {
    * it gets its tick and goes.
    */
   learn(id: HintId): HintChange[] {
-    if (this.opts.on === false || this.done.has(id)) return [];
+    if (this.opts.on === false) return [];
     this.keep(id);
     if (this.shown?.id !== id || this.shown.got !== null) return [];
     this.shown.got = 0;

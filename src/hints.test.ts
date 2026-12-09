@@ -265,6 +265,13 @@ describe('one hint at a time, each once', () => {
     ]);
   });
 
+  it('ticks it too when the player follows it late, after it counted as seen', () => {
+    const h = new Hints(memory());
+    run(h, HINT_TIME.spray + HINT_TIME.seen + 1, table());
+    expect(h.isDone('spray')).toBe(true);
+    expect(run(h, 0.25, table({ spraying: true }))).toEqual([{ kind: 'got', id: 'spray' }]);
+  });
+
   it('goes when the player leaves the place it is about', () => {
     const h = new Hints(memory());
     run(h, HINT_TIME.pick + 0.25, table({ at: 'shelf', picked: false }));
