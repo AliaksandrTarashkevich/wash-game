@@ -495,7 +495,7 @@ function spray(dt: number): SprayStamp | null {
     landing ? { point: splashAt, normal: hitNormal, incoming: stream.incoming(incoming), reach: hit.splash.reach, turn: fan.angle } : null,
   );
   if (landing && hit.kind === 'wash') {
-    press = { point: hit.point, normal: hit.normal, dir: hit.dir, nozzle: tool };
+    press = { point: hit.point, normal: hit.normal, dir: hit.dir, nozzle: tool, turn: fan.angle };
     const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool, fan.angle);
     if (stamp) peekDirt(stamp, hit.contact, hit.normal);
     return stamp;

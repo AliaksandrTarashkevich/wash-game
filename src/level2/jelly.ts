@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Press } from '../levels/level';
+import { fanFrame } from '../spray/hand';
 
 /**
  * The pig's skin gives under the water like jelly. Where the stream lands, the skin sinks in. Once the stream moves
@@ -114,18 +115,11 @@ export function springStep(x: number, v: number, target: number, dt: number): [n
   return [target + e * (y * c + ((v + a * y) / b) * s), e * (v * c - ((w * w * y + a * v) / b) * s)];
 }
 
-const UP = new THREE.Vector3(0, 1, 0);
-
-/** A new dent where the water lands: round under the 0° jet, long and upright under the fan's sheet. */
+/** A new dent where the water lands: round under the 0° jet, long under the fan's sheet and turned as the sheet is. */
 function newDent(p: Press): Dent {
   const axis = new THREE.Vector3();
-  if (!p.nozzle.spot.round) {
-    // The sheet stands upright, square to the stream, as the strip the water lands on (spray/landing.ts).
-    const across = new THREE.Vector3().crossVectors(p.dir, UP);
-    if (across.lengthSq() < 1e-6) across.set(1, 0, 0);
-    else across.normalize();
-    axis.crossVectors(across, p.dir).normalize();
-  }
+  // The sheet lies as the strip the water lands on: upright, or turned by the hand (spray/hand.ts).
+  if (!p.nozzle.spot.round) axis.copy(fanFrame(p.dir, p.turn ?? 0).spread);
   const r = JELLY.radius;
   return {
     at: p.point.clone(),

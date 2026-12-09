@@ -70,6 +70,13 @@ describe('the skin under the water', () => {
     expect(dentAt(r, new THREE.Vector3(0, 0.53, 0))).toBeCloseTo(dentAt(r, new THREE.Vector3(0.03, 0.5, 0)), 9);
   });
 
+  it("turns the fan's dent with its strip, as the hand turns the lance: laid level, the dent runs across", () => {
+    const fan = new Jelly();
+    run(fan, FPS, () => ({ ...water(0, 0.5, NOZZLES.fan25), turn: Math.PI / 2 }));
+    const f = fan.dents[0];
+    expect(dentAt(f, new THREE.Vector3(0.06, 0.5, 0))).toBeGreaterThan(dentAt(f, new THREE.Vector3(0, 0.56, 0)) + 0.05 * f.x);
+  });
+
   it('gives less where the water strikes at a slant', () => {
     const square = new Jelly();
     run(square, FPS, () => water(0));

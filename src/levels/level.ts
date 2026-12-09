@@ -56,6 +56,8 @@ export interface Press {
   dir: THREE.Vector3;
   /** The nozzle it comes from: its spot and its power. */
   nozzle: import('../spray/nozzles').Nozzle;
+  /** How far the fan's strip is turned from upright around the stream, radians (spray/hand.ts FanTurn); 0 if not given. */
+  turn?: number;
 }
 
 /** A level's diorama, built. Points and boxes are in turntable space, where y = TABLE.H is the top of the base. */
