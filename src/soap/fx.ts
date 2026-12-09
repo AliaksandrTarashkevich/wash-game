@@ -31,7 +31,12 @@ export class SoapFx {
   setStep(step: SoapStep): void {
     this.step = step;
     this.badge.set(step);
-    if (step === 'switch') this.sound.stageDone();
+  }
+
+  /** Everything is soaped, or (each part in turn) one part: the notes, and bubbles rise off its spots, if given. */
+  soaped(spots: SparkleSpot[], count: number): void {
+    this.sound.stageDone();
+    if (spots.length) this.bubbles.burst(spots, count);
   }
 
   /** Each frame: whether the spray runs, how far off it lands (m) and whether it lands on anything. */

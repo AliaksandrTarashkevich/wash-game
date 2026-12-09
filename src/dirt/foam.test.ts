@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CpuMask, type Layer } from './cpuMask';
-import { FOAM, FOAM_LOW, foamShows, rinseStamp, type FoamStage } from './foam';
+import { FOAM, FOAM_LOW, STAGE_ID, foamShows, rinseStamp, type FoamStage } from './foam';
 import { FACE } from './mask';
 import { StrokeTracker } from './stamp';
 import { layoutAtlas, patchSeed } from './atlas';
@@ -197,5 +197,27 @@ describe('rinsing (CPU twin of the soap-boosted dirt pass and the foam pass)', {
     }
     expect(twoStage.cleanCount()).toBe(twoStage.cols * twoStage.rows);
     expect(water.cleanCount()).toBeLessThan(water.cols * water.rows);
+  });
+});
+
+describe('each part in turn (CPU twin: each texel follows its own part\'s stage)', { timeout: 30_000 }, () => {
+  // Left of x = 0.65 a part still soaping, right of it one that rinses.
+  const MID = 0.65;
+  const split = (mask: CpuMask) => mask.setStages((x) => (x < MID ? STAGE_ID.soap : STAGE_ID.rinse));
+  const y0 = 0.4 - H + 0.02;
+  const y1 = 0.4 + H - 0.02;
+
+  it('the foam gun foams only the part that soaps', () => {
+    const mask = wash(split(new CpuMask(STRIP)), 'soap', sweep(0.4, 0.4, 0.9, 1));
+    expect(share(mask, foamed(mask), y0, y1, 0.45, MID - 0.01)).toBe(1);
+    expect(share(mask, foamed(mask), y0, y1, MID + 0.01, 0.85)).toBe(0);
+  });
+
+  it('the water takes the foam off only the part that rinses', () => {
+    const mask = split(new CpuMask(STRIP));
+    mask.fillFoam(FOAM.full);
+    wash(mask, 'rinse', sweep(0.4, 0.4, 0.9, 1));
+    expect(share(mask, foamed(mask), y0, y1, 0.45, MID - 0.01)).toBe(1);
+    expect(share(mask, foamed(mask), y0, y1, MID + 0.01, 0.85)).toBe(0);
   });
 });

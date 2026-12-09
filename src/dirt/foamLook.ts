@@ -1,6 +1,6 @@
 // The foam on the washable surfaces: what the dirt materials add to draw it (material.ts, meshMaterial.ts).
 import type * as THREE from 'three';
-import { FOAM, STAGE_ID } from './foamRules';
+import { FOAM } from './foamRules';
 
 const f = (x: number) => x.toFixed(6);
 
@@ -8,8 +8,6 @@ const f = (x: number) => x.toFixed(6);
 export interface FoamLook {
   /** The live foam (FoamMask.uniform); its value swaps every frame. */
   map: { value: THREE.Texture | null };
-  /** STAGE_ID: what glows near the end of each stage. */
-  stage: { value: number };
   /** The atlas's normals (w: whether a texel counts): soaping, only bare texels that count glow. */
   counts: { value: THREE.Texture | null };
   /** The bubbles' size against the wall's: smaller on a level walked as the tiny cleaner (Walk.splash). */
@@ -18,7 +16,7 @@ export interface FoamLook {
 
 /** A fresh foam look, all off until the foam mask and the atlas exist. */
 export function foamLook(): FoamLook {
-  return { map: { value: null }, stage: { value: STAGE_ID.soap }, counts: { value: null }, scale: { value: 1 } };
+  return { map: { value: null }, counts: { value: null }, scale: { value: 1 } };
 }
 
 /**
@@ -53,7 +51,6 @@ export const FOAM_LOOK = {
 const FOAM_PARS = /* glsl */ `
 uniform sampler2D uFoam;
 uniform sampler2D uFoamCounts;
-uniform float uFoamStage;
 uniform float uFoamTime;
 uniform float uFoamScale;
 float f_hash(vec3 p) {
@@ -141,7 +138,11 @@ w_fcol *= mix(vec3(1.0), vec3(${FOAM_LOOK.shade.join(', ')}), w_fvalley * (0.45 
 // A fresh layer is thinner between the puffs and along the runs, and lets what is under it show a little.
 float w_fthin = max(w_fvalley, w_frun) * ${f(FOAM_LOOK.thin)} * (1.0 - 0.7 * w_fthick);
 w_col = mix(w_col, w_fcol, wFoam * mix(1.0 - ${f(FOAM_LOOK.see)}, 1.0, w_fthick) * (1.0 - w_fthin));
-w_glowAt = uFoamStage < 0.5 ? w_glowAt : uFoamStage < 1.5 ? w_fcounts * (1.0 - wFoam) : max(w_left, wFoam);
+// Each texel's stage (STAGE_ID) rides in the foam's G, unfiltered: a level that soaps each part in turn has parts at
+// different stages at once, and each glows for what its own stage still needs.
+ivec2 w_fsz = textureSize(uFoam, 0);
+float w_fstage = texelFetch(uFoam, clamp(ivec2(w_auv * vec2(w_fsz)), ivec2(0), w_fsz - 1), 0).g;
+w_glowAt = w_fstage < 0.5 ? w_glowAt : w_fstage < 1.5 ? w_fcounts * (1.0 - wFoam) : max(w_left, wFoam);
 w_left = max(w_left, wFoam);
 // Foam isn't a wet sheen: each bubble shines on its own (FOAM_NORMAL, FOAM_GLINTS).
 wWet *= 1.0 - wFoam;
@@ -185,7 +186,6 @@ const FOAM_GLINTS = /* glsl */ `
 export function patchFoamShader(shader: THREE.WebGLProgramParametersWithUniforms, foam: FoamLook, time: { value: number }): void {
   shader.uniforms.uFoam = foam.map;
   shader.uniforms.uFoamCounts = foam.counts;
-  shader.uniforms.uFoamStage = foam.stage;
   shader.uniforms.uFoamTime = time;
   shader.uniforms.uFoamScale = foam.scale;
   shader.fragmentShader = shader.fragmentShader

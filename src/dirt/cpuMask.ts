@@ -1,5 +1,5 @@
 import { FACE, PASS, RINSE, RUNOFF, SETTLE, WET, facing, peel, reaching, soaking, sprayInputs, spotWork, wetFilm, type SprayStamp } from './mask';
-import { FOAM, foamShows, rinseStamp, type FoamStage } from './foam';
+import { FOAM, STAGE_ID, foamShows, rinseStamp, type FoamStage } from './foam';
 import { SPREAD } from './glsl';
 import { FRAME, wallFrames } from '../level1/frames';
 
@@ -165,6 +165,8 @@ export class CpuMask {
   /** The foam of a two-stage wash (foam.ts) per texel, and the next frame's. */
   private foam: Float32Array;
   private nextFoam: Float32Array;
+  /** Each texel's stage (STAGE_ID), as FoamMask.setStages gives its part's; null: every texel follows the pass's. */
+  private stages: Float32Array | null = null;
 
   constructor(strip: { x0: number; x1: number; texel: number; seed?: { x: number; y: number } }) {
     this.x0 = strip.x0;
@@ -327,13 +329,27 @@ export class CpuMask {
           const pass = spotWork(qx, qy, mx, my, half, round, dt, inside);
           work = s.power * reaching(depth) * face * (pass + PASS.hold * inside[0]);
         }
+        const own = this.stages ? this.stages[k] : STAGE_ID[stage];
+        const soaping = own > 0.5 && own < 1.5;
         nextFoam[k] =
           stage === 'soap'
-            ? Math.min(foam[k] + work * FOAM.lay, FOAM.max)
-            : Math.max(foam[k] - work * FOAM.rinse - Math.max(wet[k] - 1, 0) * FOAM.runoff * dt, 0);
+            ? soaping
+              ? Math.min(foam[k] + work * FOAM.lay, FOAM.max)
+              : foam[k]
+            : soaping
+              ? foam[k]
+              : Math.max(foam[k] - work * FOAM.rinse - Math.max(wet[k] - 1, 0) * FOAM.runoff * dt, 0);
       }
     }
     [this.foam, this.nextFoam] = [this.nextFoam, this.foam];
+  }
+
+  /** Each texel's stage by where it is on the face (meters), as each part soaped and rinsed in turn has its own. */
+  setStages(at: (x: number, y: number) => number): this {
+    const stages = new Float32Array(this.cols * this.rows);
+    for (let j = 0; j < this.rows; j++) for (let i = 0; i < this.cols; i++) stages[j * this.cols + i] = at(this.xs[i], this.y(j));
+    this.stages = stages;
+    return this;
   }
 
   /** Covers the whole strip with the same foam. */

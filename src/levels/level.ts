@@ -29,9 +29,10 @@ export interface Level {
   photo: string;
   /**
    * A two-stage wash (src/soap/): the nozzle is a foam gun until every part is soaped to 100%, then the water rinses
-   * foam and dirt off together. Off when left out; ?soap turns it on for any level, to try it.
+   * foam and dirt off together. 'each': each part is soaped, then rinsed, before it counts as clean, for things washed
+   * one at a time (the dishes). Off when left out; ?soap (or ?soap=all, ?soap=each) turns it on for any level, to try.
    */
-  soap?: boolean;
+  soap?: boolean | 'each';
   /**
    * What it stands on and the world around the table, by name from the tables in look/looks.ts: the garden chunk on
    * a desk by a window when it names no look; a base of its own when the look names no base (the cottage's turntable).

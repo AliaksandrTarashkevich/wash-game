@@ -27,10 +27,14 @@ void main() {
 `;
 
 // One frame of foam: the foam gun lays it where its spot slides, a layer per pass; the water takes it off, and running
-// water carries it down. The spot's geometry is the dirt's (SPRAY_FRAG in mask.ts, spotWork there): keep them in step.
+// water carries it down. Each texel takes only what its part's stage needs (uStages): foam where the part is soaping,
+// water where it rinses or is done, so a spot over two parts at different stages leaves each where it is. G carries
+// the texel's stage on to the surfaces (FOAM_COLOR). The spot's geometry is the dirt's (SPRAY_FRAG in mask.ts,
+// spotWork there): keep them in step.
 const FOAM_FRAG = /* glsl */ `
 uniform sampler2D uPrev;
 uniform sampler2D uMask;
+uniform sampler2D uStages;
 uniform sampler2D uPos;
 uniform sampler2D uNormal;
 uniform vec3 uA;
@@ -113,13 +117,15 @@ void main() {
   float inside;
   float pass = spotWork(q, mv, inside);
   float work = uPower * reach * smoothstep(0.0, 0.35, cosIn) * (pass + W_HOLD * inside);
+  float stage = texelFetch(uStages, t / ${ATLAS.block}, 0).r;
+  bool soaping = stage > 0.5 && stage < 1.5;
   if (uStage < 1.5) {
-    foam = min(foam + work * F_LAY, F_MAX);
-  } else {
+    if (soaping) foam = min(foam + work * F_LAY, F_MAX);
+  } else if (!soaping) {
     float running = max(texelFetch(uMask, t, 0).a - 1.0, 0.0);
     foam = max(foam - work * F_RINSE - running * F_RUNOFF * uDt, 0.0);
   }
-  gl_FragColor = vec4(foam, 0.0, 0.0, 0.0);
+  gl_FragColor = vec4(foam, stage, 0.0, 0.0);
 }
 `;
 
@@ -131,18 +137,20 @@ bool foamed(float foam, float pattern) {
 `;
 
 // The progress readout while the level has foam (STATS in mask.ts, the same layout): one texel per 16×16 block, R the
-// texels still to do, G the texels that count, B the amount still to take off. Soaping, a texel is to do until foam
-// shows on it, and its amount is the foam it still lacks; rinsing, until neither foam nor dirt shows, and its amount is
-// its dirt and its foam.
+// texels still to do, G the texels that count, B the amount still to take off. Each block counts by its part's stage
+// (uStages): soaping, a texel is to do until foam shows on it, and its amount is the foam it still lacks; rinsing (or
+// done), until neither foam nor dirt shows, and its amount is its dirt and its foam.
 const MEASURE_FRAG = /* glsl */ `
 uniform sampler2D uFoam;
 uniform sampler2D uMask;
 uniform sampler2D uNormal;
 uniform sampler2D uPattern;
-uniform float uStage;
+uniform sampler2D uStages;
 ${SPREAD_GLSL}
 ${FOAMED_GLSL}
 void main() {
+  float stage = texelFetch(uStages, ivec2(gl_FragCoord.xy), 0).r;
+  bool soaping = stage > 0.5 && stage < 1.5;
   ivec2 origin = ivec2(gl_FragCoord.xy) * ${ATLAS.block};
   float todo = 0.0;
   float used = 0.0;
@@ -155,7 +163,7 @@ void main() {
       float foam = texelFetch(uFoam, tc, 0).r;
       bool on = foamed(foam, pat.b);
       used += 1.0;
-      if (uStage < 1.5) {
+      if (soaping) {
         todo += on ? 0.0 : 1.0;
         amount += 1.0 - min(foam, 1.0);
       } else {
@@ -187,12 +195,21 @@ void main() {
 }
 `;
 
-// The same foam everywhere: none for a fresh level, all of it for one that rinses from its start.
+// The same foam everywhere: none for a fresh level, all of it for one that rinses from its start. Or (uStaged) by each
+// block's stage: none where its part is soaping, all of it where its part rinses (or is done).
 const FILL_FRAG = /* glsl */ `
 uniform sampler2D uNormal;
+uniform sampler2D uStages;
 uniform float uValue;
+uniform float uStaged;
 void main() {
-  gl_FragColor = vec4(texelFetch(uNormal, ivec2(gl_FragCoord.xy), 0).w > 0.0 ? uValue : 0.0, 0.0, 0.0, 0.0);
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  float v = uValue;
+  if (uStaged > 0.5) {
+    float stage = texelFetch(uStages, t / ${ATLAS.block}, 0).r;
+    v = stage > 0.5 && stage < 1.5 ? 0.0 : ${f(FOAM.full)};
+  }
+  gl_FragColor = vec4(texelFetch(uNormal, t, 0).w > 0.0 ? v : 0.0, texelFetch(uStages, t / ${ATLAS.block}, 0).r, 0.0, 0.0);
 }
 `;
 
@@ -205,8 +222,19 @@ void main() {
 `;
 const UNPACK_FRAG = /* glsl */ `
 uniform sampler2D uData;
+uniform sampler2D uStages;
 void main() {
-  gl_FragColor = vec4(texelFetch(uData, ivec2(gl_FragCoord.xy), 0).r * ${f(FOAM.max)}, 0.0, 0.0, 0.0);
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  gl_FragColor = vec4(texelFetch(uData, t, 0).r * ${f(FOAM.max)}, texelFetch(uStages, t / ${ATLAS.block}, 0).r, 0.0, 0.0);
+}
+`;
+// The stages changed: the foam as it is, with each texel's new stage in G.
+const RESTAGE_FRAG = /* glsl */ `
+uniform sampler2D uPrev;
+uniform sampler2D uStages;
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  gl_FragColor = vec4(texelFetch(uPrev, t, 0).r, texelFetch(uStages, t / ${ATLAS.block}, 0).r, 0.0, 0.0);
 }
 `;
 
@@ -214,8 +242,9 @@ const material = (fragmentShader: string, uniforms: Record<string, THREE.IUnifor
   new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false });
 
 /**
- * The foam on everything washable, in the dirt atlas next to the dirt mask: RGBA16F, R the foam (GBA unused). Two
- * targets take turns, as the dirt mask's do. The foam pass reads the dirt mask's wetness, so update it after the mask.
+ * The foam on everything washable, in the dirt atlas next to the dirt mask: RGBA16F, R the foam, G the texel's stage
+ * (STAGE_ID, for the surfaces; BA unused). Two targets take turns, as the dirt mask's do. The foam pass reads the dirt
+ * mask's wetness, so update it after the mask.
  */
 export class FoamMask {
   /** What the surface materials read the foam from (FoamLook.map); its value swaps every update. */
@@ -233,13 +262,23 @@ export class FoamMask {
   private readonly fillMat: THREE.ShaderMaterial;
   private readonly packMat: THREE.ShaderMaterial;
   private readonly unpackMat: THREE.ShaderMaterial;
+  private readonly restageMat: THREE.ShaderMaterial;
   private readonly statsSize: { w: number; h: number };
   private readonly stats: THREE.WebGLRenderTarget;
   private readonly statsBuf: Float32Array;
-  /** The reading on its way: the stage it measures and the foam it saw (generation), so a stale one isn't reused. */
-  private measuring: { stage: FoamStage; generation: number; reading: Promise<Float32Array> } | null = null;
+  /**
+   * Each atlas block's stage, STAGE_ID by its part (setStages): what the foam pass and the measurement do there. The
+   * surfaces read it from the foam's G.
+   */
+  private readonly stages: THREE.DataTexture;
+  private readonly stageData: Float32Array;
+  /** Bumps whenever the stages change. */
+  private stagesVersion = 0;
+  /** The reading on its way, with the stages and the foam it saw (generation), so a stale one isn't reused. */
+  private measuring: { stages: number; generation: number; reading: Promise<Float32Array> } | null = null;
   /** Bumps whenever the foam is replaced all at once (fill, importState). */
   private generation = 0;
+  private blockPart: Int16Array | null = null;
   private partsTex: THREE.DataTexture | null = null;
   private packTarget: THREE.WebGLRenderTarget | null = null;
   private peeking = false;
@@ -267,6 +306,11 @@ export class FoamMask {
     this.uniform = uniform as { value: THREE.Texture };
     this.statsSize = { w: this.width / ATLAS.block, h: this.height / ATLAS.block };
     this.statsBuf = new Float32Array(this.statsSize.w * this.statsSize.h * 4);
+    this.stageData = new Float32Array(this.statsSize.w * this.statsSize.h).fill(STAGE_ID.soap);
+    this.stages = new THREE.DataTexture(this.stageData, this.statsSize.w, this.statsSize.h, THREE.RedFormat, THREE.FloatType);
+    this.stages.minFilter = THREE.NearestFilter;
+    this.stages.magFilter = THREE.NearestFilter;
+    this.stages.needsUpdate = true;
     this.stats = new THREE.WebGLRenderTarget(this.statsSize.w, this.statsSize.h, {
       type: THREE.FloatType,
       format: THREE.RGBAFormat,
@@ -291,18 +335,20 @@ export class FoamMask {
       uPower: { value: 0 },
       uDt: { value: 0 },
       uStage: { value: STAGE_ID.soap },
+      uStages: { value: this.stages },
     });
     this.measureMat = material(MEASURE_FRAG, {
       uFoam: { value: null },
       uMask: { value: null },
       uNormal: { value: surfaces.normal },
       uPattern: { value: surfaces.pattern },
-      uStage: { value: STAGE_ID.soap },
+      uStages: { value: this.stages },
     });
     this.snapMat = material(SNAP_FRAG, { uPrev: { value: null }, uParts: { value: null }, uNormal: { value: surfaces.normal }, uPart: { value: -1 }, uFill: { value: -1 } });
-    this.fillMat = material(FILL_FRAG, { uNormal: { value: surfaces.normal }, uValue: { value: 0 } });
+    this.fillMat = material(FILL_FRAG, { uNormal: { value: surfaces.normal }, uStages: { value: this.stages }, uValue: { value: 0 }, uStaged: { value: 0 } });
     this.packMat = material(PACK_FRAG, { uFoam: { value: null } });
-    this.unpackMat = material(UNPACK_FRAG, { uData: { value: null } });
+    this.unpackMat = material(UNPACK_FRAG, { uData: { value: null }, uStages: { value: this.stages } });
+    this.restageMat = material(RESTAGE_FRAG, { uPrev: { value: null }, uStages: { value: this.stages } });
   }
 
   /** The same foam on every texel of every surface: 0 for a fresh level. */
@@ -311,6 +357,37 @@ export class FoamMask {
     this.fillMat.uniforms.uValue.value = value;
     this.draw(this.fillMat, this.targets[1 - this.current]);
     this.swap();
+  }
+
+  /** The foam each part's stage starts from: none where its part is soaping, all of it where it rinses or is done. */
+  fillStaged(): void {
+    this.generation++;
+    this.fillMat.uniforms.uStaged.value = 1;
+    this.draw(this.fillMat, this.targets[1 - this.current]);
+    this.fillMat.uniforms.uStaged.value = 0;
+    this.swap();
+  }
+
+  /** Each part's stage, STAGE_ID by part (a block with no part counts as done). */
+  setStages(byPart: readonly number[]): void {
+    if (!this.blockPart) throw new Error('setParts() first');
+    for (let b = 0; b < this.blockPart.length; b++) {
+      const p = this.blockPart[b];
+      this.stageData[b] = p >= 0 ? (byPart[p] ?? STAGE_ID.soap) : STAGE_ID.done;
+    }
+    this.stages.needsUpdate = true;
+    this.stagesVersion++;
+    this.restageMat.uniforms.uPrev.value = this.targets[this.current].texture;
+    this.draw(this.restageMat, this.targets[1 - this.current]);
+    this.swap();
+  }
+
+  /** The part at an atlas uv (−1: none). */
+  partAt(uv: THREE.Vector2): number {
+    if (!this.blockPart) return -1;
+    const bx = Math.min(this.statsSize.w - 1, Math.max(0, Math.floor(uv.x * this.statsSize.w)));
+    const by = Math.min(this.statsSize.h - 1, Math.max(0, Math.floor(uv.y * this.statsSize.h)));
+    return this.blockPart[by * this.statsSize.w + bx];
   }
 
   /**
@@ -339,20 +416,19 @@ export class FoamMask {
   }
 
   /**
-   * The stage's progress per atlas block, read back from the GPU (MEASURE_FRAG): [to do, counted, amount, 0] per block,
-   * the layout of DirtMask.measure, so PartTracker reads it. While a reading is on its way, asking again for the same
-   * stage returns that reading; for another stage, or after the foam was filled or put back, a new one follows it.
+   * The progress per atlas block, each by its part's stage, read back from the GPU (MEASURE_FRAG): [to do, counted,
+   * amount, 0] per block, the layout of DirtMask.measure, so PartTracker reads it. While a reading is on its way, asking
+   * again returns that reading; once the stages changed, or the foam was filled or put back, a new one follows it.
    */
-  measure(stage: FoamStage): Promise<Float32Array> {
+  measure(): Promise<Float32Array> {
     const m = this.measuring;
     if (m) {
-      if (m.stage === stage && m.generation === this.generation) return m.reading;
-      return m.reading.catch(() => undefined).then(() => this.measure(stage));
+      if (m.stages === this.stagesVersion && m.generation === this.generation) return m.reading;
+      return m.reading.catch(() => undefined).then(() => this.measure());
     }
     const u = this.measureMat.uniforms;
     u.uFoam.value = this.targets[this.current].texture;
     u.uMask.value = this.dirt.uniform.value;
-    u.uStage.value = STAGE_ID[stage];
     this.draw(this.measureMat, this.stats);
     const reading = this.renderer
       .readRenderTargetPixelsAsync(this.stats, 0, 0, this.statsSize.w, this.statsSize.h, this.statsBuf)
@@ -360,12 +436,13 @@ export class FoamMask {
       .finally(() => {
         this.measuring = null;
       });
-    this.measuring = { stage, generation: this.generation, reading };
+    this.measuring = { stages: this.stagesVersion, generation: this.generation, reading };
     return reading;
   }
 
   /** The part of each atlas block (−1: none), as for DirtMask.setParts: what snap() covers or clears. */
   setParts(blockPart: Int16Array): void {
+    this.blockPart = blockPart;
     this.partsTex?.dispose();
     const t = new THREE.DataTexture(Float32Array.from(blockPart), this.statsSize.w, this.statsSize.h, THREE.RedFormat, THREE.FloatType);
     t.minFilter = THREE.NearestFilter;

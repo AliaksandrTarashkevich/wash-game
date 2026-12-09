@@ -6,11 +6,13 @@ export interface SoapSave {
   foam: Uint8Array;
   /** All the foam the soap stage laid (its PartTracker's startAmount), for the stars; 0 while soaping. */
   soapStart: number;
+  /** Each part soaped and rinsed in turn (SoapWash 'each'): each part's step; a part in its pause saves as rinsing. */
+  steps?: ('soap' | 'rinse' | 'done')[];
 }
 
 /** The stored form: plain data with its own copy of the foam. */
 export function encodeSoap(s: SoapSave): Record<string, unknown> {
-  return { stage: s.stage, foam: s.foam.slice().buffer, soapStart: s.soapStart };
+  return { stage: s.stage, foam: s.foam.slice().buffer, soapStart: s.soapStart, ...(s.steps ? { steps: s.steps.slice() } : {}) };
 }
 
 /** A stored soap record back; undefined unless it is whole and its foam has a byte for each of `texels`. */
@@ -21,5 +23,11 @@ export function decodeSoap(rec: unknown, texels: number): SoapSave | undefined {
   const foam = r.foam instanceof ArrayBuffer ? new Uint8Array(r.foam) : r.foam instanceof Uint8Array ? r.foam : null;
   if (!foam || foam.length !== texels) return undefined;
   if (typeof r.soapStart !== 'number' || !Number.isFinite(r.soapStart) || r.soapStart < 0) return undefined;
-  return { stage: r.stage, foam: new Uint8Array(foam), soapStart: r.soapStart };
+  const out: SoapSave = { stage: r.stage, foam: new Uint8Array(foam), soapStart: r.soapStart };
+  if (r.steps !== undefined) {
+    const ok = Array.isArray(r.steps) && r.steps.every((s) => s === 'soap' || s === 'rinse' || s === 'done');
+    if (!ok) return undefined;
+    out.steps = (r.steps as SoapSave['steps'])!.slice();
+  }
+  return out;
 }

@@ -58,7 +58,7 @@ import { Finale, WashHistory } from './finale';
 import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { foamLook } from './dirt/foamLook';
-import { soapWash, SoapFx, SOAP_HINTS, SOAP_LOOK } from './soap';
+import { EachParts, soapModeFor, soapSaveKey, soapWash, SoapFx, SOAP_HINTS, SOAP_LOOK, type PartProgress } from './soap';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { aoFader, QualityFade } from './qualityFade';
 import { EdgeBlur } from './edgeBlur';
@@ -123,8 +123,10 @@ const dirtLayers = {
 // The dirt atlas, made once by the level: boxes around its objects (kit.dirt, the wall) or its models' own unwraps
 // (kit.meshDirt, the pig).
 const made: { box?: DirtLook; mesh?: MeshDirtLook & { atlas: MeshAtlas }; spec?: MeshDirtSpec } = {};
-// A two-stage wash, soap then rinse (src/soap/): on a level that asks for it, or on any level with ?soap.
-const foam = level.soap === true || params.has('soap') ? foamLook() : undefined;
+// A two-stage wash, soap then rinse (src/soap/): on a level that asks for it, or on any level with ?soap (?soap=each:
+// each part soaped and rinsed in turn).
+const soapMode = soapModeFor(level.soap, params);
+const foam = soapMode ? foamLook() : undefined;
 const shared = () => ({ mask: maskUniform, time, layers: dirtLayers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff(), foam });
 const madeOnce = () => {
   if (made.box || made.mesh) throw new Error(`${level.id}: the dirt atlas is made once`);
@@ -268,9 +270,12 @@ mask.reset();
 // The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
 const blockPart = ready.blockPart;
 mask.setParts(blockPart);
-let parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
-// Soaping first, the parts count the foam laid; rinsing, the foam and dirt taken off (soap/soap.ts).
-const soap = foam ? soapWash(renderer, ready.surfaces, mask, foam, blockPart) : null;
+// Soaping first, the parts count the foam laid; rinsing, the foam and dirt taken off (soap/soap.ts). Each part soaped
+// and rinsed in turn, EachParts counts both for each part (soap/each.ts).
+const soap = foam && soapMode ? soapWash(renderer, ready.surfaces, mask, foam, blockPart, PARTS.length, soapMode) : null;
+const newParts = (): PartProgress =>
+  soap?.each ? new EachParts(blockPart, PARTS.length, soap, ready.blockArea) : new PartTracker(blockPart, PARTS.length, ready.blockArea);
+let parts = newParts();
 const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
 /** The atlas block of each sparkle spot (for the scripted checks). */
 const spotBlocks: number[][] = PARTS.map(() => []);
@@ -543,6 +548,14 @@ if (soap && soapFx) {
     hud.setPercent(0);
     readPercent();
   };
+  // Soaped: the notes; each part in turn, bubbles rise off the part, and it scores its bonus, as every part soaped does
+  // when everything is soaped first (finishPart).
+  soap.onSoaped = (part) => {
+    const spots = part === null ? [] : sparkleSpots[part];
+    soapFx.soaped(spots, sparkleCount(spots.length));
+    if (part !== null) score.partDone();
+    wake();
+  };
 }
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
@@ -632,7 +645,9 @@ function peekDirt(stamp: SprayStamp, at: THREE.Vector3, normal: THREE.Vector3): 
   } catch {
     return;
   }
-  // A two-stage wash: rinsing, the foam just ahead flies off as suds; soaping, no dirt comes off.
+  // A two-stage wash: rinsing, the foam just ahead flies off as suds; soaping, no dirt comes off. Each part in turn, the
+  // nozzle becomes what the part it lands on needs.
+  soap?.aimAt(uv);
   soap
     ?.peek(uv)
     ?.then((f) => soapFx?.seeFoam(f))
@@ -740,8 +755,8 @@ function beginFinale(): void {
 
 // Close the tab and come back: the dirt, the points and the parts done are saved 2 s after the spray stops and when
 // the page is hidden, and put back before the first frame. A save from another atlas layout is dropped.
-// ?soap on a level that doesn't soap keeps its own save, apart from the level's.
-const SAVE_KEY = soap && !level.soap ? `${level.saveKey}-soap` : level.saveKey;
+// A level tried with soap of another kind than its own (?soap, ?soap=each) keeps its own save, apart from the level's.
+const SAVE_KEY = soapSaveKey(level.saveKey, level.soap, soap ? soapMode : null);
 const layout = ready.layout;
 const store = new SaveStore(idbStore(), ready.surfaces.width * ready.surfaces.height * 4);
 const saver = new SaveScheduler(async () => {
@@ -816,7 +831,7 @@ hud.onAgain = () => freshLevel();
 function freshLevel(): void {
   mask.reset();
   soap?.reset();
-  parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
+  parts = newParts();
   score = new Score();
   glow = new GlowSwitch();
   history = new WashHistory();
@@ -1448,9 +1463,14 @@ if (import.meta.env.DEV) {
     const s = soap;
     Object.assign(game, {
       soapStep: () => s.step,
+      soapSteps: () => s.partSteps.slice(),
       foamAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
         s.foam.sample(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
-      snapStage: () => PARTS.forEach((p) => s.snap(p.id)),
+      /** The part the soap finds at a point (as foamAt): soaping each part in turn, what the nozzle follows. */
+      soapPartAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
+        s.foam.partAt(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
+      soapAimed: () => s.aimedPart,
+      snapStage: () => s.snapAll(),
     });
   }
   const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
