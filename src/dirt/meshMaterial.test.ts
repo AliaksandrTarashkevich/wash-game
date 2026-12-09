@@ -96,6 +96,23 @@ describe('patchMeshDirtMaterial', () => {
     expect(compile(mat).fragmentShader).toContain('w_mud = vec3(0.1, 0.2, 0.3);');
   });
 
+  it('lays what is under the dirt after its colors, where dirt showed at the start, and only when there is some', () => {
+    const plain = new THREE.MeshStandardMaterial();
+    const hidden = new THREE.MeshStandardMaterial();
+    patchMeshDirtMaterial(plain, look(), { part: 0 });
+    const under = { pars: 'uniform float uSecret;', main: 'w_clean = vec3(w_was);', uniforms: { uSecret: { value: 1 } } };
+    patchMeshDirtMaterial(hidden, look(), { part: 0, under });
+    const s = compile(hidden);
+    expect(s.fragmentShader).toContain('uniform float uSecret;');
+    expect(s.uniforms.uSecret.value).toBe(1);
+    const f = s.fragmentShader;
+    expect(f.indexOf('float w_was')).toBeGreaterThan(f.indexOf('w_mud = w_mudTex;'));
+    expect(f.indexOf('w_clean = vec3(w_was);')).toBeGreaterThan(f.indexOf('float w_was'));
+    expect(f.indexOf('w_clean = vec3(w_was);')).toBeLessThan(f.indexOf('vec3 w_col = mix(w_clean'));
+    expect(compile(plain).fragmentShader).not.toContain('w_was');
+    expect(hidden.customProgramCacheKey()).not.toBe(plain.customProgramCacheKey());
+  });
+
   it("keeps its programs apart from the box dirt's, and one paint's from another's", () => {
     const a = new THREE.MeshStandardMaterial();
     const b = new THREE.MeshStandardMaterial();

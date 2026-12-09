@@ -4,6 +4,7 @@ import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
 import type { Diorama, Level, LevelKit } from '../levels/level';
 import { COTTAGE, loadCottage } from './cottage';
 import { cameraEyes, walkSpots, waterEyes } from './reach';
+import { cottageSurprises } from './surprises';
 import { partTexels, type PartTexels } from './texels';
 import { CottageWalk, WALK_VIEW } from './walk';
 
@@ -84,12 +85,14 @@ async function build(kit: LevelKit): Promise<Diorama> {
     ],
     hits: c.hits,
   });
+  // Surprises under the dirt (surprises.ts): a cat in a window, the house number on the door.
+  const under = cottageSurprises(root);
   parts.forEach((part, i) => {
     for (const mesh of part.meshes) {
       attachDirt(mesh, root);
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
       mesh.material = mat;
-      patchMeshDirtMaterial(mat, look, { part: i });
+      patchMeshDirtMaterial(mat, look, { part: i, under: under.get(part.key) });
     }
   });
 
