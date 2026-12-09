@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { Level } from '../levels/level';
 import type { Footing } from '../spray/aim';
 import { buildGardenBackdrop } from './backdrop-garden';
@@ -32,12 +33,13 @@ export type BackdropId = keyof typeof BACKDROPS;
 
 /** A level's base and the world around it. */
 export interface LevelLook {
-  base: BaseId;
+  /** None: the level stands on a base of its own, as the cottage on the turntable in its model. */
+  base?: BaseId;
   backdrop: BackdropId;
 }
 
 /** The shelf's own world, and the look of a level that names none: the garden chunk on a desk by the window. */
-export const HOME: LevelLook = { base: 'soil', backdrop: 'window' };
+export const HOME: Required<LevelLook> = { base: 'soil', backdrop: 'window' };
 
 /** How far the desk reaches from the table's axis: past anything the camera sees. */
 const DESK_R = 20;
@@ -61,11 +63,16 @@ export function lookFor(level: Pick<Level, 'look'> | null, search = ''): LevelLo
 
 /** A base built for a level, and the footing it gives the stream: down its side, and onto the desk if there is one. */
 export interface LevelBase extends Base {
+  /** Its row in BASES; none when the look names no base and the level stands on its own (the group is empty). */
+  id?: BaseId;
   footing: Footing;
 }
 
-/** Builds the base of a level's look, with what the level says about the ground on it. */
+/**
+ * Builds the base of a level's look, with what the level says about the ground on it. A look that names no base gets
+ * an empty one at the table top, with the footing the world gives a base of the level's own.
+ */
 export function buildBase(look: LevelLook, ground: Ground): LevelBase {
-  const base = BASES[look.base].build(ground);
-  return { ...base, footing: { bottom: base.bottom, floorR: BACKDROPS[look.backdrop].desk ? DESK_R : 0 } };
+  const base = look.base ? BASES[look.base].build(ground) : { group: new THREE.Group(), bottom: 0 };
+  return { ...base, id: look.base, footing: { bottom: base.bottom, floorR: BACKDROPS[look.backdrop].desk ? DESK_R : 0 } };
 }

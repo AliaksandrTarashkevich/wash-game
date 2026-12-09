@@ -16,7 +16,7 @@ export const gardenWall: Level = {
   title: 'Garden wall',
   saveKey: 'level1',
   photo: 'garden-wall.png',
-  // Alex's pick from the look spike (docs/art/look-spike.md).
+  // Alex's pick from the look spike (docs/art/look-spike.md): the garden chunk on a desk by a window.
   look: { base: 'soil', backdrop: 'window' },
   build,
 };

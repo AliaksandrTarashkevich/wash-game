@@ -8,6 +8,7 @@ import { PART_ORDER, PIG_PAINT, pigStart } from './look';
 import { Jelly, jellyUniforms, patchJelly } from './jelly';
 import { OinkVoice } from './oink';
 import { Droplets, flingDrops, loadPig, PIG } from './pig';
+import { pigSurprises } from './heart';
 import { loadProps } from './props';
 import { oinksAhead, REACTION, shakeRoll, shakeSink, stillMoving, tailSwing } from './reaction';
 
@@ -20,8 +21,8 @@ export const muddyPig: Level = {
   title: 'Muddy pig',
   saveKey: 'pig',
   photo: 'muddy-pig.png',
-  // A slice of a tree trunk on a garden table, the garden far out of focus behind.
-  look: { base: 'trunk', backdrop: 'garden' },
+  // The garden chunk by the window, as the wall. To try: a tree slice on a garden table (?base=trunk&bg=garden).
+  look: { base: 'soil', backdrop: 'window' },
   build,
 };
 
@@ -90,13 +91,15 @@ async function build(kit: LevelKit): Promise<Diorama> {
     reach: { eyes, occluders: [...meshes, ...propMeshes] },
     hits,
   });
+  // Under the mud on its left flank, a painted heart (heart.ts): every part's skin carries it, so it runs over seams.
+  const under = pigSurprises(hits, place);
   // Its skin gives under the water like jelly (jelly.ts): one set of dents, moved by each mesh's vertex shader.
   const jelly = new Jelly();
   const jellyU = jellyUniforms();
   parts.forEach((p, i) => {
     for (const m of p.meshes) {
       attachDirt(m, root);
-      patchMeshDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { part: i, paint: PIG_PAINT });
+      patchMeshDirtMaterial(m.material as THREE.MeshStandardMaterial, dirt, { part: i, paint: PIG_PAINT, under });
       patchJelly(m.material as THREE.Material, jellyU, m.matrixWorld.clone().invert().multiply(root.matrixWorld));
     }
   });

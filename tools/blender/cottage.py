@@ -118,14 +118,15 @@ def find_media_dir():
 
 
 # ---------------------------------------------------------------------------
-# Dimensions (metres = scene units). The turntable matches the wall level.
+# Dimensions (metres = scene units). The turntable has the wall level's height and
+# rim, but is wider: an open lawn round the house, with room to run all round it.
 # ---------------------------------------------------------------------------
 
-TABLE_R = 1.0
+TABLE_R = 1.2
 TOP = 0.1209          # top of the walnut disc, as in buildTurntable (props.ts)
-TOP_R = 0.945
+TOP_R = TABLE_R - 0.055
 G = TOP + 0.012       # garden ground: top of the lawn. House heights are above G.
-LAWN_R = 0.85
+LAWN_R = 1.05
 
 # Main block: tall, gable to the front (right in the camera view).
 MX0, MX1, MY0, MY1 = 0.02, 0.50, -0.17, 0.41
@@ -191,7 +192,6 @@ PAL = {
     'lawn': [lin(c) for c in ('#5e7d32', '#6d8c3a', '#53722b', '#7a9443')],
     'soil': lin('#5b4130'),
     'path': [lin(c) for c in ('#8f877b', '#857d71', '#9a9083', '#7b7469', '#938a7c')],
-    'fence': [lin(c) for c in ('#a98559', '#9b784f', '#b28f63', '#8f6e48')],
     'pot': [lin(c) for c in ('#c8734a', '#bd6a43', '#cf7c52')],
 }
 
@@ -732,7 +732,7 @@ OPENINGS = [
     dict(name='wing_front', wall='wing_front', at=-0.33, z=0.10, w=0.10, h=0.115, curtains=True, sill_pot=True),
     dict(name='door', wall='porch_front', at=(PX0 + PX1) / 2, z=0.0, w=0.10, h=0.19, shape='arch', depth=0.018),
     dict(name='right_a', wall='main_right', at=-0.02, z=0.14, w=0.085, h=0.11, shutters=True, curtains=True),
-    dict(name='right_b', wall='main_right', at=0.25, z=0.14, w=0.085, h=0.11, shutters=True),
+    dict(name='right_b', wall='main_right', at=0.25, z=0.14, w=0.085, h=0.11, shutters=True, cat=True),
     dict(name='back_upper', wall='main_back', at=0.26, z=0.47, w=0.08, h=0.09),
     dict(name='back_lower', wall='main_back', at=0.26, z=0.14, w=0.09, h=0.11, curtains=True),
     dict(name='wing_left', wall='wing_left', at=0.12, z=0.11, w=0.08, h=0.10),
@@ -875,8 +875,9 @@ def build_shell(scratch):
 
 
 def build_turntable(coll):
-    prof = [(0, 0), (0.975, 0), (0.994, 0.006), (1.0, 0.022), (1.0, 0.098), (0.996, 0.112),
-            (0.986, 0.119), (0.962, 0.1205), (0, 0.1205)]
+    R = TABLE_R
+    prof = [(0, 0), (R - 0.025, 0), (R - 0.006, 0.006), (R, 0.022), (R, 0.098), (R - 0.004, 0.112),
+            (R - 0.014, 0.119), (R - 0.038, 0.1205), (0, 0.1205)]
     v, f = p_lathe(prof, segs=160)
     g = Geo()
     g.add(v, f, PAL['maple'])
@@ -965,12 +966,13 @@ def build_lawn(coll):
 
 PART_GEO = defaultdict(Geo)    # washable part -> geometry
 DECOR = defaultdict(Geo)       # non-washable object -> geometry
-DECOR_MAT = {'roof_boards': 'deck', 'glass': 'glass', 'curtains': 'fabric', 'soil': 'soil',
+DECOR_MAT = {'roof_boards': 'deck', 'lantern_glass': 'glass', 'curtains': 'fabric', 'soil': 'soil',
              'rocks': 'rock', 'leaves': 'leaf', 'flowers': 'flower', 'tree_trunk': 'bark',
              'tree_leaves': 'leaf', 'grass': 'leaf', 'stems': 'leaf'}
-DECOR_SHADING = {'roof_boards': 'flat', 'glass': 'flat', 'soil': 'flat', 'curtains': 'smooth'}
+DECOR_SHADING = {'roof_boards': 'flat', 'lantern_glass': 'flat', 'soil': 'flat', 'curtains': 'smooth'}
 FLOWER_SPOTS = []              # window boxes and pots, planted in stage 3
 HIDERS = []                    # (x0, x1, y0, y1): footprints that hide roof tiles (the chimney)
+SURPRISES = []                 # pictures under the dirt: dict(name, part, point, normal, up, size), see make_surprises
 
 
 class Slope:
@@ -1241,8 +1243,16 @@ def build_chimney(rnd):
 
 def build_window(op, rnd):
     F, w, h, d = op['frame'], op['w'], op['h'], op['depth']
-    DECOR['glass'].add([(-w / 2, 0, -d + 6e-4), (w / 2, 0, -d + 6e-4), (w / 2, h, -d + 6e-4), (-w / 2, h, -d + 6e-4)],
-                       [(0, 1, 2, 3)], PAL['glass'], mat=F, smooth=False)
+    PART_GEO['glass'].add([(-w / 2, 0, -d + 6e-4), (w / 2, 0, -d + 6e-4), (w / 2, h, -d + 6e-4), (-w / 2, h, -d + 6e-4)],
+                          [(0, 1, 2, 3)], PAL['glass'], mat=F, smooth=False)
+    if op.get('cat'):
+        # A cat sits on the sill in the lower right pane, looking out: the picture is 4:5, its feet on the sill.
+        pane_w, pane_h = w / 2 - 0.0033, h * 0.55 - 0.0033
+        cw = pane_w * 0.92
+        ch = cw * 1.25
+        SURPRISES.append(dict(name='cat', part='glass', point=F @ Vector((w / 2 - pane_w / 2, ch / 2 + 0.0004, -d + 6e-4)),
+                              normal=F.col[2].xyz.normalized(), up=F.col[1].xyz.normalized(), size=(cw, ch)))
+        assert ch < pane_h, 'the cat must fit under the cross bar'
     geo = PART_GEO['windows']
     col = vary(PAL['frame'], rnd, 0.05)
     fw, fd = 0.013, 0.007
@@ -1331,8 +1341,11 @@ def build_door(rnd):
                 poly += [(xb, y1), (xa, y1)]
             v, f = p_prism(poly, 0.0, 0.007, cap_bottom=False)
             geo.add(v, f, col, mat=F @ T(0, 0, -d + 0.0004))
-    DECOR['glass'].add([(wx0, wy0, -d + 4e-4), (wx1, wy0, -d + 4e-4), (wx1, wy1, -d + 4e-4), (wx0, wy1, -d + 4e-4)],
-                       [(0, 1, 2, 3)], PAL['glass'], mat=F, smooth=False)
+    PART_GEO['glass'].add([(wx0, wy0, -d + 4e-4), (wx1, wy0, -d + 4e-4), (wx1, wy1, -d + 4e-4), (wx0, wy1, -d + 4e-4)],
+                          [(0, 1, 2, 3)], PAL['glass'], mat=F, smooth=False)
+    # The house number, on an enamel plate on the planks under the door's window.
+    SURPRISES.append(dict(name='number', part='door', point=F @ Vector((0.0, 0.074, -d + 0.0074)),
+                          normal=F.col[2].xyz.normalized(), up=F.col[1].xyz.normalized(), size=(0.034, 0.0266)))
     dark = vary(PAL['sage_dark'], rnd, 0.04)
     zf = -d + 0.0085
     for sx, sy, x, y in ((wx1 - wx0 + 0.008, 0.005, 0, wy0 - 0.0015), (wx1 - wx0 + 0.008, 0.005, 0, wy1 + 0.0015),
@@ -1389,7 +1402,7 @@ def build_lantern(rnd):
     v, f = p_ico(1, 0.004)
     geo.add(v, f, iron, mat=T(lc + Vector((0, 0, -0.067))))
     v, f = p_box(0.023, 0.023, 0.036)
-    DECOR['glass'].add(v, f, PAL['glass'], mat=T(lc + Vector((0, 0, -0.041))), smooth=False)
+    DECOR['lantern_glass'].add(v, f, PAL['glass'], mat=T(lc + Vector((0, 0, -0.041))), smooth=False)
 
 
 def build_mailbox(rnd):
@@ -1447,7 +1460,8 @@ DOOR_X = (PX0 + PX1) / 2
 STEP = dict(x=DOOR_X, y=WY0 - P_PROJ - 0.042, w=0.17, d=0.075, h=0.02)
 # Centre line of the path from the door step to the front edge of the lawn.
 PATH_LINE = [Vector((DOOR_X, WY0 - P_PROJ - 0.07, 0)), Vector((-0.10, -0.36, 0)),
-             Vector((-0.075, -0.56, 0)), Vector((-0.09, -0.74, 0)), Vector((-0.11, -0.93, 0))]
+             Vector((-0.075, -0.56, 0)), Vector((-0.09, -0.74, 0)), Vector((-0.11, -0.93, 0)),
+             Vector((-0.13, -1.12, 0))]
 PATH_HALF = 0.125   # 0.25 wide: room for the cleaner (about 0.1 tall)
 PATIO = (-0.05, 0.44, -0.40, MY0 - 0.012)   # paved area in front of the main wall: x0, x1, y0, y1
 
@@ -1564,7 +1578,7 @@ def build_path(rnd):
     def ok(x, y):
         return on_path(x, y) and not in_house(x, y, 0.008) and not (sx0 <= x <= sx1 and sy0 <= y <= sy1)
 
-    sites = poisson(rnd, 9000, 0.05, ok, (-0.30, 0.48, -0.93, -0.05))
+    sites = poisson(rnd, 11000, 0.05, ok, (-0.30, 0.48, -1.10, -0.05))
     obstacles = [(MX0, MX1, MY0, MY1), (WX0, MX0, WY0, WY1), (PX0, PX1, WY0 - P_PROJ, WY0),
                  (STEP['x'] - STEP['w'] / 2, STEP['x'] + STEP['w'] / 2, STEP['y'] - STEP['d'] / 2, STEP['y'] + STEP['d'] / 2)]
     n = 0
@@ -1594,43 +1608,6 @@ def build_path(rnd):
         geo.add(v, f, vary(rnd.choice(PAL['path']), rnd, 0.08, 0.03), mat=M)
         n += 1
     log(f'path: {n} stones')
-
-
-FENCE_R = 0.80
-
-
-def build_fence(rnd):
-    """Post-and-rail fence around the lawn, open at the front where the path leaves."""
-    a_path = atan2(PATH_LINE[-1].y, PATH_LINE[-1].x)
-    gap = 0.19
-    runs = {'fence_right': (a_path + gap, pi / 2 + 0.0), 'fence_left': (pi / 2, a_path - gap + 2 * pi)}
-    for key, (a0, a1) in runs.items():
-        geo = PART_GEO[key]
-        span = a1 - a0
-        n = max(2, round(span * FENCE_R / 0.13))
-        posts = []
-        for i in range(n + 1):
-            a = a0 + span * i / n + (rnd.uniform(-0.012, 0.012) if 0 < i < n else 0)
-            r = FENCE_R + rnd.uniform(-0.004, 0.004)
-            x, y = r * cos(a), r * sin(a)
-            h = rnd.uniform(0.105, 0.118)
-            lean = (radians(rnd.gauss(0, 1.6)), radians(rnd.gauss(0, 1.6)))
-            base = Vector((x, y, ground_z(x, y) - 0.004))
-            M = T(base) @ rot(lean[0], lean[1], a + rnd.uniform(-0.1, 0.1))
-            v, f = p_box(0.021, 0.021, h, bevel=0.0035)
-            geo.add(v, f, vary(rnd.choice(PAL['fence']), rnd, 0.07), mat=M @ T(0, 0, h / 2))
-            v, f = p_lathe([(0.0105, 0), (0.0105, 0.002), (0.0, 0.009)], segs=4, close_bottom=True)
-            geo.add(v, f, vary(rnd.choice(PAL['fence']), rnd, 0.07), mat=M @ T(0, 0, h) @ rot(0, 0, pi / 4), smooth=False)
-            posts.append((M, h))
-        for (Ma, ha), (Mb, hb) in zip(posts[:-1], posts[1:]):
-            for zr in (0.038, 0.08):
-                pa = Ma @ Vector((0, 0, zr + rnd.uniform(-0.003, 0.003)))
-                pb = Mb @ Vector((0, 0, zr + rnd.uniform(-0.003, 0.003)))
-                outward = ((pa + pb) / 2).copy()
-                outward.z = 0
-                outward = outward.normalized() * 0.011
-                beam_between(geo, pa + outward, pb + outward, 0.01, 0.014, vary(rnd.choice(PAL['fence']), rnd, 0.08),
-                             bevel=0.0025)
 
 
 def leaf(geo, pos, normal, tip, length, width, col, bend=0.25):
@@ -1916,10 +1893,23 @@ def build_ground_cover(leaves, rnd, centres):
                   up=1.0, shell=0.2)
 
 
+# Daisy clumps and pebbles round the rim of the open lawn: (angle in degrees from +X, toward +Y; how many / size).
+# The path leaves the garden at about -97 degrees, so nothing goes there.
+RIM_DAISIES = [(-40, 9), (12, 8), (58, 10), (108, 8), (152, 9), (205, 8)]
+RIM_PEBBLES = [(-18, 0.03), (34, 0.026), (84, 0.034), (131, 0.028), (186, 0.032), (228, 0.026)]
+
+
+def build_open_lawn(leaves, flowers, rnd):
+    """The lawn outside the old garden: open grass to run on, a little life at its rim."""
+    for a, n in RIM_DAISIES:
+        a = radians(a)
+        plant_daisies(flowers, leaves, Vector((0.97 * cos(a), 0.97 * sin(a))), 0.045, n, rnd)
+    build_rocks(rnd, [(0.99 * cos(radians(a)), 0.99 * sin(radians(a)), s) for a, s in RIM_PEBBLES])
+
+
 def build_garden(rnd):
     leaves, flowers = DECOR['leaves'], DECOR['flowers']
     build_path(rnd)
-    build_fence(rnd)
     # pots: by the door, at the front corner of the main block, on the porch window sill
     build_pot(Vector((DOOR_X - 0.115, WY0 - P_PROJ - 0.035, G)), 0.02, 0.04, rnd, 'yellow', leaves, flowers)
     build_pot(Vector((0.43, MY0 - 0.06, G)), 0.022, 0.045, rnd, 'pink', leaves, flowers)
@@ -1931,7 +1921,7 @@ def build_garden(rnd):
             build_window_box_flowers(spot, leaves, flowers, rnd)
 
     # flower beds: hydrangeas and daisies front left, foxgloves at the corners,
-    # pink flowers front right, bushes along the fence and behind the house
+    # pink flowers front right, bushes round the sides and behind the house
     plant_hydrangea(leaves, flowers, Vector((-0.56, -0.30)), rnd, balls=5)
     plant_hydrangea(leaves, flowers, Vector((-0.66, -0.12)), rnd, balls=4)
     plant_hydrangea(leaves, flowers, Vector((-0.47, -0.44)), rnd, balls=4)
@@ -1970,7 +1960,8 @@ def build_garden(rnd):
                                      (-0.7, 0.3, 0.07, 70), (0.0, 0.7, 0.07, 70), (0.72, 0.2, 0.06, 60),
                                      (-0.45, -0.6, 0.05, 50), (0.5, -0.56, 0.05, 50), (0.3, 0.68, 0.06, 60),
                                      (-0.3, 0.7, 0.06, 60), (0.7, 0.0, 0.05, 50), (-0.72, -0.15, 0.05, 50)])
-    build_grass(rnd, 520 if not FAST else 260)
+    build_open_lawn(leaves, flowers, rnd)
+    build_grass(rnd, 800 if not FAST else 400)
 
 
 # ---------------------------------------------------------------------------
@@ -2001,10 +1992,28 @@ PARTS = {
     'lantern': ('Lantern', 'metal', 'weighted'),
     'mailbox': ('Mailbox', 'paint', 'weighted'),
     'path': ('Garden path', 'stone', 'weighted'),
-    'fence_left': ('Fence, left', 'timber', 'weighted'),
-    'fence_right': ('Fence, right', 'timber', 'weighted'),
     'pots': ('Flower pots', 'clay', 'weighted'),
+    'glass': ('Window panes', 'glass', 'flat'),
 }
+
+
+def gl(v):
+    """A direction in Blender's Z-up space as the glTF exporter writes it, Y-up."""
+    return [round(v.x, 6), round(v.z, 6), round(-v.y, 6)]
+
+
+def make_surprises(coll):
+    """An empty for each picture under the dirt, where the game paints it (src/level3/surprises.ts): its middle, and
+    in its extras the part it lies on, its normal and up (glTF space) and its size in metres."""
+    for sp in SURPRISES:
+        ob = bpy.data.objects.new(f'surprise_{sp["name"]}', None)
+        coll.objects.link(ob)
+        ob.location = sp['point']
+        ob.empty_display_size = 0.02
+        ob['surprisePart'] = sp['part']
+        ob['surpriseNormal'] = gl(sp['normal'])
+        ob['surpriseUp'] = gl(sp['up'])
+        ob['surpriseSize'] = [round(x, 6) for x in sp['size']]
 
 
 def make_part(key, geo, coll):
@@ -2307,7 +2316,8 @@ def build_studio(coll):
         target, elev, dist, azim = Vector((0.0, -0.1, G + 0.3)), radians(18), 1.55, radians(opt('--azim', 0.0))
     else:
         target = Vector((0.0, 0.0, 0.31))
-        elev, dist, azim = radians(opt('--elev', 33.0)), opt('--dist', 3.4), radians(opt('--azim', 0.0))
+        # The concept's framing, pulled back as far as the table is wider than the concept's 2 m one.
+        elev, dist, azim = radians(opt('--elev', 33.0)), opt('--dist', 3.4 * TABLE_R), radians(opt('--azim', 0.0))
     cam.location = target + Vector((sin(azim) * cos(elev), -cos(azim) * cos(elev), sin(elev))) * dist
     cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
     focus = bpy.data.objects.new('focus', None)
@@ -2372,10 +2382,11 @@ def main():
     for key in PARTS:
         if PART_GEO[key]:
             parts.append(make_part(key, PART_GEO[key], dio))
+    make_surprises(dio)
     for name, geo in DECOR.items():
         if geo:
             geo.build(name, dio, MATS[DECOR_MAT[name]], normals=DECOR_SHADING.get(name, 'smooth'))
-    log('objects:', len(dio.objects), 'vertices:', sum(len(o.data.vertices) for o in dio.objects))
+    log('objects:', len(dio.objects), 'vertices:', sum(len(o.data.vertices) for o in dio.objects if o.type == 'MESH'))
 
     build_studio(studio)
     bpy.data.collections.remove(scratch)

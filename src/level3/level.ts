@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { washParts } from '../dirt/meshAtlas';
 import { attachDirt, patchMeshDirtMaterial } from '../dirt/meshMaterial';
 import type { Diorama, Level, LevelKit } from '../levels/level';
+import { TABLE } from '../props';
 import { COTTAGE, loadCottage, modelName } from './cottage';
 import { cameraEyes, walkSpots, waterEyes } from './reach';
+import { cottageSurprises } from './surprises';
 import { partTexels, type PartTexels } from './texels';
 import { CottageWalk, WALK_VIEW } from './walk';
 
@@ -13,8 +15,9 @@ export const cottage: Level = {
   title: 'Cottage',
   saveKey: 'cottage',
   photo: 'cottage.png',
-  // A tiny world over the clouds: the cottage's garden on a round chunk of lawn and soil, floating.
-  look: { base: 'soil', backdrop: 'sky' },
+  // On the turntable in its model, by the window. To try: a tiny world over the clouds, on a round chunk of lawn and
+  // soil (?base=soil&bg=sky).
+  look: { backdrop: 'window' },
   build,
 };
 
@@ -42,10 +45,15 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
 }
 `;
 
-/** The model's own turntable (tools/blender/cottage.py), which the base of the level's look replaces. */
+/** The model's own turntable (tools/blender/cottage.py), which gives way when the level's look names a base. */
 const TURNTABLE = new Set(['turntable_top', 'turntable_rim']);
 /** How far the model's lawn reaches from the axis: LAWN_R in tools/blender/cottage.py, and its wavy edge. */
-const LAWN_R = 0.87;
+const LAWN_R = 1.07;
+/**
+ * The bases are built for the other levels' table (props.ts); the cottage's turntable is wider, so he can walk all round
+ * the house. A base named for it is widened to match, not made taller: its top reaches as far as the turntable's.
+ */
+const BASE_WIDEN = COTTAGE.tableR / TABLE.topR;
 
 /** The ground he can walk to, on a grid (meters): where the water and the camera can come from. */
 const SPOTS = { step: 0.05, every: 4, room: 0.02 };
@@ -77,25 +85,28 @@ async function build(kit: LevelKit): Promise<Diorama> {
   // The water goes through what is soft (grass, flowers, leaves), so only the solid stands in its way.
   const occluders = c.meshes.filter((_, i) => c.solid(i));
   const water = waterEyes(spots, WATER);
-  // The views are the real camera's: it looks over the low fence, so the fence does not pull them in.
-  const views = cameraEyes(c.hits, c.camera, spots, { ...VIEWS, floor: COTTAGE.tableY });
+  // The views are the real camera's, pulled in by what is solid as it is.
+  const views = cameraEyes(c.hits, c.solid, spots, { ...VIEWS, floor: COTTAGE.tableY });
   const look = kit.meshDirt({
     parts,
     space: root,
     start: START,
     // Dirt counts where the water can reach it and some view of his shows it, to aim at.
+    // The glass behind a curtain: the water washes it, but nobody sees it, so it starts clean.
     reach: [
       { eyes: water, occluders, counts: SQUARE },
-      { eyes: views, occluders },
+      { eyes: views, occluders: [...occluders, ...c.screens] },
     ],
     hits: c.hits,
   });
+  // Surprises under the dirt (surprises.ts): a cat in a window, the house number on the door.
+  const under = cottageSurprises(root);
   parts.forEach((part, i) => {
     for (const mesh of part.meshes) {
       attachDirt(mesh, root);
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
       mesh.material = mat;
-      patchMeshDirtMaterial(mat, look, { part: i });
+      patchMeshDirtMaterial(mat, look, { part: i, under: under.get(part.key) });
     }
   });
 
@@ -103,7 +114,6 @@ async function build(kit: LevelKit): Promise<Diorama> {
     root,
     hits: c.hits,
     solid: c.solid,
-    camera: c.camera,
     edge: COTTAGE.edge,
     cleaner: c.cleaner,
     start: COTTAGE.start,
@@ -113,13 +123,16 @@ async function build(kit: LevelKit): Promise<Diorama> {
   const lantern = lanternLight(c.parts.get('lantern')?.mesh);
   root.add(lantern.group);
 
-  // The model's turntable gives way to the base of the level's look (src/look/), with the garden's lawn laid over its
-  // middle. The turntable stays in the model's hits, out of sight, so he walks and the water lands where they did: on
-  // the base's top, within a millimetre.
-  root.traverse((o) => {
-    if (TURNTABLE.has(modelName(o))) o.visible = false;
-  });
-  const base = kit.base({ wet: [], under: LAWN_R });
+  // When the level's look names a base (src/look/), the model's turntable gives way to it, with the garden's lawn laid
+  // over its middle. The turntable stays in the model's hits, out of sight, so he walks and the water lands where they
+  // did: on the base's top, within a millimetre. With no base named, the group is empty and the turntable stays.
+  const base = kit.base({ wet: [], under: LAWN_R / BASE_WIDEN });
+  if (base.id) {
+    root.traverse((o) => {
+      if (TURNTABLE.has(modelName(o))) o.visible = false;
+    });
+    base.group.scale.set(BASE_WIDEN, 1, BASE_WIDEN);
+  }
   root.add(base.group);
   const lift = -base.bottom;
 
@@ -128,7 +141,7 @@ async function build(kit: LevelKit): Promise<Diorama> {
     footing: base.footing,
     proxies: [],
     parts: parts.map((p, i) => ({ id: i, name: p.label })),
-    view: { look: new THREE.Vector3(0.03, 0.4 + lift, -0.1), dist: 2.6, elev: deg(24), azim: deg(18) },
+    view: { look: new THREE.Vector3(0.03, 0.4 + lift, -0.1), dist: 3.1, elev: deg(24), azim: deg(18) },
     focus: walk.focus,
     walk,
     react(t) {

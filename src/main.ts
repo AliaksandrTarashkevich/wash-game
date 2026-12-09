@@ -59,6 +59,7 @@ import { Finale, WashHistory } from './finale';
 import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
+import { aoFader, QualityFade } from './qualityFade';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
 import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
@@ -70,6 +71,7 @@ import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/m
 import { ShelfMenu } from './shelf/menuHud';
 import { escapeAction, SoundSwitch } from './pause';
 import { PauseMenu } from './pauseMenu';
+import { GameHints, cameraView } from './hintCard';
 
 // One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -953,6 +955,7 @@ function tick(dt: number, draw = true): void {
   dirt.breath.value = breath.at(time.value);
   if (dirt.glow.value > 0 && breath.moving) moving.push('breath');
   updateMenu();
+  fade.update(dt);
   if (draw) composer.render(dt);
 }
 
@@ -1007,6 +1010,7 @@ function stillMoving(): string[] {
     reaction: finale.active && reacting,
     level: levelMoving,
     save: saver.waiting,
+    quality: fade.busy,
   });
 }
 
@@ -1014,17 +1018,17 @@ function stillMoving(): string[] {
 // layer stays sharp either way. Fixed-size shots stay at full quality.
 const ladder = qualityLadder(renderer.getPixelRatio(), window.devicePixelRatio);
 const governor = new QualityGovernor(ladder);
+// The effects a rung turns on or off fade in or out over a second (qualityFade.ts): switched at once they flash the light.
+const fade = new QualityFade({ ao: aoFader(ao), edgeBlur, bloom });
 let aoMode = 'High';
-/** Puts a rung of the ladder on screen. */
-function applyQuality(q: Quality): void {
-  ao.enabled = q.ao !== 'off';
+/** Puts a rung of the ladder on screen; `instant` skips the fade (benchmarks, rungs held from the console). */
+function applyQuality(q: Quality, instant = false): void {
+  fade.set(q, instant);
   const mode = q.ao === 'medium' ? 'Medium' : 'High';
   if (q.ao !== 'off' && mode !== aoMode) {
     ao.setQualityMode(mode);
     aoMode = mode;
   }
-  edgeBlur.active = q.edgeBlur;
-  bloom.active = q.bloom;
   if (!fixedSize && q.ratio !== renderer.getPixelRatio()) {
     renderer.setPixelRatio(q.ratio);
     resize();
@@ -1047,6 +1051,20 @@ window.addEventListener('keydown', (e) => {
   hud.showHint(pacer.fps === 30 ? '30 fps, easy on the laptop · F: 60 fps' : '60 fps, the smoothest · F: 30 fps');
 });
 
+// Hints that show once each, at the moment they help (src/hints.ts): what the game looks like to them. The shelf can
+// call hints.picked() when a model is picked.
+const hints = new GameHints(storage, location.search, fixedSize, () => ({
+  at: hub.mode === 'shelf' ? 'shelf' : hub.mode !== 'play' ? 'away' : walk ? 'walk' : 'table',
+  busy: finale.active || paused || hud.toastOn,
+  spraying: input.active || scripted,
+  nozzle: tool.id,
+  percent,
+  partsDone: parts.doneParts.length,
+  view: walk ? cameraView(camera) : { turn: controls.spin, tilt: controls.elev, zoom: controls.dist },
+  water: waterLook,
+  picked: !firstPick.pending,
+}));
+
 /** One tick of the browser's frame clock; returns whether anything still moves. */
 function frame(now: number, woke: boolean): boolean {
   // Paused, nothing moves: the loop sleeps until Resume wakes it.
@@ -1054,7 +1072,7 @@ function frame(now: number, woke: boolean): boolean {
   // The first frame after a sleep draws at once and steps one frame: the sleep is no frame, and says nothing of speed.
   const pace = pacer.tick(now, woke);
   if (pace.sample !== null && !fixedSize && heldLevel === null) {
-    const q = governor.frame(pace.sample);
+    const q = governor.frame(pace.sample, input.active || scripted || stream.visible);
     if (q) applyQuality(q);
   }
   // Between frames at 30 fps: nothing to draw yet. Only a drawn frame decides that the picture has come to rest.
@@ -1115,6 +1133,7 @@ if (import.meta.env.DEV) {
         ctx.drawImage(renderer.domElement, 0, 0);
         menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
+        hints.drawInto(ctx, c2.height / 820);
         pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
@@ -1199,10 +1218,13 @@ if (import.meta.env.DEV) {
         const level = heldLevel ?? governor.level;
         return { level, held: heldLevel !== null, ladder: ladder.levels, ...ladder.levels[level] };
       },
-      /** Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. */
-      setQuality(level: number | null): void {
+      /**
+       * Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. At
+       * once, unless `faded`: then its effects fade in or out as the governor's rungs do.
+       */
+      setQuality(level: number | null, faded = false): void {
         heldLevel = level === null ? null : THREE.MathUtils.clamp(Math.round(level), 0, ladder.levels.length - 1);
-        applyQuality(ladder.levels[heldLevel ?? governor.level]);
+        applyQuality(ladder.levels[heldLevel ?? governor.level], !faded);
       },
       get percent(): number {
         return percent;
@@ -1342,6 +1364,7 @@ if (import.meta.env.DEV) {
   });
   const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
   Object.assign(game, diorama.dev?.(devKit));
+  Object.assign(game, { hints: hints.dev });
   // A helper may change the picture: every call wakes the frame loop, as the player's input does.
   for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
     const fn: unknown = d.value;
