@@ -42,21 +42,28 @@ export const HOME: Required<LevelLook> = { base: 'soil', backdrop: 'window' };
 /** How far the desk reaches from the table's axis: past anything the camera sees. */
 const DESK_R = 20;
 
+/** How far a world's desk reaches from the table's axis, for the stream to land on: none over the clouds. */
+export function floorFor(id: BackdropId): number {
+  return BACKDROPS[id].desk ? DESK_R : 0;
+}
+
 const isBase = (id: string | null): id is BaseId => id !== null && Object.hasOwn(BASES, id);
-const isBackdrop = (id: string | null): id is BackdropId => id !== null && Object.hasOwn(BACKDROPS, id);
+/** Whether a name is a row of BACKDROPS (never a key of the object prototype). */
+export const isBackdrop = (id: unknown): id is BackdropId => typeof id === 'string' && Object.hasOwn(BACKDROPS, id);
 
 /**
  * The look a level plays in: the level's own, unless the address asks for another base or world to try
- * (?base=trunk&bg=sky). The shelf (no level) always stands in its own world. A pick the player unlocks with stars would
- * slot in between the address and the level's own.
+ * (?base=trunk&bg=sky). The world the player picked with B (`picked`, pick.ts) comes between the address and the
+ * level's own; a base the player picks, or unlocks with stars, would slot in the same way. The shelf (no level) always
+ * stands in its own world.
  */
-export function lookFor(level: Pick<Level, 'look'> | null, search = ''): LevelLook {
+export function lookFor(level: Pick<Level, 'look'> | null, search = '', picked: BackdropId | null = null): LevelLook {
   if (!level) return HOME;
   const own = level.look ?? HOME;
   const p = new URLSearchParams(search);
   const base = p.get('base');
   const bg = p.get('bg');
-  return { base: isBase(base) ? base : own.base, backdrop: isBackdrop(bg) ? bg : own.backdrop };
+  return { base: isBase(base) ? base : own.base, backdrop: isBackdrop(bg) ? bg : (picked ?? own.backdrop) };
 }
 
 /** A base built for a level, and the footing it gives the stream: down its side, and onto the desk if there is one. */
@@ -72,5 +79,5 @@ export interface LevelBase extends Base {
  */
 export function buildBase(look: LevelLook, ground: Ground): LevelBase {
   const base = look.base ? BASES[look.base].build(ground) : { group: new THREE.Group(), bottom: 0 };
-  return { ...base, id: look.base, footing: { bottom: base.bottom, floorR: BACKDROPS[look.backdrop].desk ? DESK_R : 0 } };
+  return { ...base, id: look.base, footing: { bottom: base.bottom, floorR: floorFor(look.backdrop) } };
 }
