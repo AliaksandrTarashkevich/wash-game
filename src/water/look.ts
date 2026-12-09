@@ -2,8 +2,8 @@
  * How the water looks: the stream from the nozzle, the droplets flying off it, and the splash where it lands. Only the
  * look: where the water lands, how the fan turns and what it washes stay exactly as they are.
  *
- * ?water=<id> picks one; on the dev server V cycles them (Shift+V back) and writes the pick into the address, so a reload
- * keeps it. `now` is the water as it was on 2026-12-09, kept as it was for comparison.
+ * Every player picks one with V (Shift+V back), and the pick is kept for the next visit; ?water=<id> names one in the
+ * address. `now` is the water as it was on 2026-12-09, and stays what the game opens with (the player sees it as Classic).
  */
 export type WaterLookId = 'now' | 'real' | 'diorama' | 'ribbon' | 'impact' | 'glass';
 
@@ -99,7 +99,7 @@ export interface SplashLook {
 
 export interface WaterLook {
   id: WaterLookId;
-  /** What the hint says when it is picked. */
+  /** What the player sees it called when V picks it: one word. */
   name: string;
   stream: StreamLook;
   drops: DropsLook;
@@ -126,13 +126,13 @@ const OLD_SPLASH: SplashLook = {
 };
 
 export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
-  now: { id: 'now', name: 'the water as it was', stream: OLD_STREAM, drops: NO_DROPS, splash: OLD_SPLASH },
+  now: { id: 'now', name: 'Classic', stream: OLD_STREAM, drops: NO_DROPS, splash: OLD_SPLASH },
 
   // A real pressure washer: a dense glassy sheet at the nozzle that frays into streaks, then drops and mist; a dense
   // spray and a cloud of mist where it lands.
   real: {
     id: 'real',
-    name: 'real washer: dense at the nozzle, drops and mist at the end',
+    name: 'Real',
     stream: {
       ...OLD_STREAM, style: 1, jetWidth: 1.25,
       tint: [0.8, 0.9, 1], foam: WHITE, speed: 9, body: 0.1, core: [0.2, 0.3], streaks: [60, 0.9, 0.7], bands: 0.25,
@@ -150,7 +150,7 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
   // where it lands.
   diorama: {
     id: 'diorama',
-    name: 'diorama: thick painted water and foam',
+    name: 'Diorama',
     stream: {
       ...OLD_STREAM, style: 1, jetWidth: 1.9,
       tint: [0.25, 0.71, 0.95], foam: WHITE, speed: 5, body: 0.85, core: [0.12, 1], streaks: [8, 1, 0], bands: 0.85,
@@ -168,7 +168,7 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
   // The ribbon the game has, with ragged edges and droplets flying off them.
   ribbon: {
     id: 'ribbon',
-    name: 'ribbon with torn edges and flying drops',
+    name: 'Ribbon',
     stream: { ...OLD_STREAM, tear: 0.6 },
     drops: { count: 450, from: 0.3, spread: 0.035, size: 0.0036, edge: 0.9, alpha: 0.85, speed: 8 },
     splash: { ...OLD_SPLASH, drops: 1.3, maxDrops: 700 },
@@ -177,7 +177,7 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
   // The impact is the show: a light stream, a big spray cloud, foam spreading over the surface, drops running down.
   impact: {
     id: 'impact',
-    name: 'impact: spray cloud and foam where it lands',
+    name: 'Impact',
     stream: {
       ...OLD_STREAM, style: 1, jetWidth: 1,
       tint: [0.62, 0.78, 0.9], foam: WHITE, speed: 9, body: 0.05, core: [0.14, 0.5], streaks: [60, 0.6, 0.28],
@@ -194,7 +194,7 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
   // Clear glassy water catching the warm sun: glints and bright edges, little white.
   glass: {
     id: 'glass',
-    name: 'glass: clear water catching the sun',
+    name: 'Glass',
     stream: {
       ...OLD_STREAM, style: 1, jetWidth: 1.2,
       tint: [0.72, 0.86, 0.95], foam: WHITE, speed: 10, body: 0.04, core: [0.25, 0.25], streaks: [40, 0.6, 0.2],
@@ -213,9 +213,33 @@ function isLook(s: string): s is WaterLookId {
   return (WATER_ORDER as string[]).includes(s);
 }
 
-/** The look an address names with ?water=<id>; ?water=patter belongs to the sound and names none. */
-export function waterLookIn(search: string): WaterLookId {
-  return new URLSearchParams(search).getAll('water').find(isLook) ?? DEFAULT;
+/** The look an address names with ?water=<id>, or null; ?water=patter belongs to the sound and names none. */
+export function waterLookIn(search: string): WaterLookId | null {
+  return new URLSearchParams(search).getAll('water').find(isLook) ?? null;
+}
+
+/** Where the browser keeps the look the player picked. */
+export const WATER_KEY = 'wash-game.water';
+
+/** The look to open with: the one the address names, else the one V picked last time, else the water as it was. */
+export function startingWaterLook(search: string, storage: Pick<Storage, 'getItem'> | null): WaterLookId {
+  const named = waterLookIn(search);
+  if (named) return named;
+  try {
+    const kept = storage?.getItem(WATER_KEY);
+    return kept && isLook(kept) ? kept : DEFAULT;
+  } catch {
+    return DEFAULT;
+  }
+}
+
+/** Keeps the player's pick for the next visit, where the browser allows it. */
+export function storeWaterLook(storage: Pick<Storage, 'setItem'> | null, id: WaterLookId): void {
+  try {
+    storage?.setItem(WATER_KEY, id);
+  } catch {
+    // Private browsing or storage turned off: the pick lasts this visit only.
+  }
 }
 
 /** The next look in the order (step -1: the one before), wrapping round. */

@@ -32,7 +32,17 @@ import { aimDistance, waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { MiniSplash } from './water/miniSplash';
-import { WATER_LOOKS, WATER_ORDER, cycleWaterLook, waterLookIn, withWaterLook, type WaterLook, type WaterLookId } from './water/look';
+import {
+  WATER_LOOKS,
+  WATER_ORDER,
+  cycleWaterLook,
+  startingWaterLook,
+  storeWaterLook,
+  waterLookIn,
+  withWaterLook,
+  type WaterLook,
+  type WaterLookId,
+} from './water/look';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
@@ -442,13 +452,28 @@ scene.add(stream.mesh);
 const splash = walk ? new MiniSplash(softDotTexture(), walk.splash) : new Splash(softDotTexture());
 splash.tableTop = LIFT + TABLE.H;
 scene.add(splash.group);
-// How the water looks (water/look.ts): ?water=<id>, or V on the dev server. It is lit by the scene's sun.
-let waterLook: WaterLookId = waterLookIn(location.search);
+// How the water looks (water/look.ts): the address's ?water=<id>, else the player's last pick, else the water as it was.
+// It is lit by the scene's sun.
+let waterLook: WaterLookId = startingWaterLook(location.search, storage);
 function setWaterLook(id: WaterLookId): void {
   waterLook = id;
   stream.setLook(WATER_LOOKS[id]);
   splash.setLook(WATER_LOOKS[id].splash);
 }
+// V: the next look of the water (Shift+V: the one before), for every player, kept for the next visit. An address that
+// names a look follows the pick, or a reload would bring the old one back.
+window.addEventListener('keydown', (e) => {
+  // By the key's place, so it works on any keyboard layout; Cmd+V stays the browser's paste.
+  if (e.code !== 'KeyV' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (finale.active || hub.mode !== 'play') return;
+  const id = cycleWaterLook(waterLook, e.shiftKey ? -1 : 1);
+  setWaterLook(id);
+  storeWaterLook(storage, id);
+  if (waterLookIn(location.search)) {
+    window.history.replaceState(window.history.state, '', withWaterLook(location.search, id) + location.hash);
+  }
+  hud.showHint(`Water ${WATER_ORDER.indexOf(id) + 1}/${WATER_ORDER.length}: ${WATER_LOOKS[id].name} · V: next`);
+});
 stream.setLight(
   sun.position.clone().sub(sun.target.position),
   sun.color.clone().multiplyScalar(sun.intensity / Math.PI),
@@ -1161,14 +1186,6 @@ if (import.meta.env.DEV) {
     },
   });
   const game = (window as unknown as { __game: object }).__game;
-  // V: the next look of the water (Shift+V: the one before); the address keeps it for a reload.
-  window.addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyV' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    const id = cycleWaterLook(waterLook, e.shiftKey ? -1 : 1);
-    setWaterLook(id);
-    window.history.replaceState(window.history.state, '', withWaterLook(location.search, id) + location.hash);
-    hud.showHint(`Water ${WATER_ORDER.indexOf(id) + 1}/${WATER_ORDER.length}: ${WATER_LOOKS[id].name} · V: next`);
-  });
   Object.assign(game, {
     /** The look of the water (water/look.ts), and a way to pick one. */
     waterLook: () => waterLook,
