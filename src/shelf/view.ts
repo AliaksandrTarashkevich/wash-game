@@ -30,14 +30,37 @@ export function shelfView(bounds: THREE.Box3, fov: number, aspect: number): Orbi
   const tanV = Math.tan(deg(fov) / 2);
   const tanH = tanV * aspect;
   const band = 1 - MARGIN.top - MARGIN.bottom;
+  const wide = 1 - 2 * MARGIN.side;
   // The front of the shelf is half its depth nearer than its middle; seen from above, its depth shows too.
   const tall = size.y * Math.cos(ELEV) + size.z * Math.sin(ELEV);
-  const dist = Math.max(tall / 2 / (tanV * band), size.x / 2 / (tanH * (1 - 2 * MARGIN.side))) + size.z / 2;
+  let dist = Math.max(tall / 2 / (tanV * band), size.x / 2 / (tanH * wide)) + size.z / 2;
   // The middle of the band between the title and the call to action is a little under the screen's: look a little over
   // the shelf's middle, so it sits there.
-  const look = center.clone();
-  look.y += (MARGIN.top - MARGIN.bottom) * dist * tanV;
-  return { look, dist, elev: ELEV, azim: AZIM };
+  const view = (d: number): OrbitView => {
+    const look = center.clone();
+    look.y += (MARGIN.top - MARGIN.bottom) * d * tanV;
+    return { look, dist: d, elev: ELEV, azim: AZIM };
+  };
+  // That leaves out how the slight turn brings one end of a long shelf nearer: look at its corners from there and move
+  // to where the one furthest out just fits.
+  const camera = new THREE.PerspectiveCamera(fov, aspect, 0.05, 1000);
+  const corner = new THREE.Vector3();
+  const overshoot = (d: number): number => {
+    const v = view(d);
+    orbitPosition(v, camera.position);
+    camera.lookAt(v.look);
+    camera.updateMatrixWorld();
+    let over = 0;
+    for (let c = 0; c < 8; c++) {
+      corner.set(c & 1 ? bounds.max.x : bounds.min.x, c & 2 ? bounds.max.y : bounds.min.y, c & 4 ? bounds.max.z : bounds.min.z).project(camera);
+      over = Math.max(over, Math.abs(corner.x) / wide, Math.abs(corner.y - (MARGIN.bottom - MARGIN.top)) / band);
+    }
+    return over;
+  };
+  for (let i = 0; i < 6; i++) dist *= overshoot(dist);
+  const left = overshoot(dist);
+  if (left > 1) dist *= left;
+  return view(dist);
 }
 
 /** Where a camera on this view stands. */

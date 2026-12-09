@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { SilhouetteShape } from './spots';
 
 /**
@@ -19,11 +20,22 @@ export function buildSilhouette(shape: SilhouetteShape, material: THREE.Material
   // The base: a round slab, a touch narrower at its foot.
   add(new THREE.CylinderGeometry(BASE.r, BASE.r * 1.03, BASE.h, 48), 0, BASE.h / 2, 0);
   const top = BASE.h;
-  if (shape === 'dog') dog(add, top);
-  else if (shape === 'dishes') dishes(add, top);
+  const shapes: Partial<Record<SilhouetteShape, (add: Add, top: number) => void>> = { dog, dishes, car, gnome, fountain, chest, robot };
+  const build = shapes[shape];
+  if (build) build(add, top);
   else add(new THREE.SphereGeometry(0.17, 32, 20), 0, top + 0.1, 0, { s: [1.2, 0.75, 1] });
   return g;
 }
+
+/** How each silhouette stands on its plank: turned so its shape reads best. */
+export const SILHOUETTE_YAW: Partial<Record<SilhouetteShape, number>> = {
+  dog: 0.35,
+  dishes: -0.3,
+  car: 0.55,
+  gnome: 0.3,
+  chest: 0.35,
+  robot: -0.3,
+};
 
 /** The round base under a silhouette. */
 export const BASE = { r: 0.31, h: 0.07 };
@@ -114,4 +126,97 @@ function dishes(add: Add, top: number): void {
   add(new THREE.BoxGeometry(0.16, 0.018, 0.03), 0.24, top + 0.085, -0.19, { r: [0, 0.35, 0.12] });
   // A spoon leaning in the pan.
   add(capsule(0.008, 0.2), 0.05, top + 0.15, -0.16, { r: [0.5, 0, -0.35] });
+}
+
+/** A rounded box: the car's body, the chest, the robot. */
+const block = (w: number, h: number, d: number, r: number) => new RoundedBoxGeometry(w, h, d, 3, r);
+
+/** A toy car: a round-edged body on four fat wheels, the cabin set back, two headlamps. */
+function car(add: Add, top: number): void {
+  const wheel = 0.064;
+  for (const x of [-0.13, 0.13]) {
+    for (const z of [-0.1, 0.1]) add(new THREE.CylinderGeometry(wheel, wheel, 0.05, 24), x, top + wheel, z, { r: [Math.PI / 2, 0, 0] });
+  }
+  add(block(0.42, 0.1, 0.19, 0.035), 0, top + 0.1, 0);
+  add(block(0.22, 0.1, 0.17, 0.04), -0.035, top + 0.19, 0);
+  for (const z of [-0.055, 0.055]) add(ball(0.019), 0.205, top + 0.11, z);
+}
+
+/** A garden gnome: a tall pointed hat, a big beard over a round belly, little feet. */
+function gnome(add: Add, top: number): void {
+  for (const x of [-0.04, 0.04]) add(ball(0.04), x, top + 0.022, 0.03, { s: [1, 0.6, 1.4] });
+  add(new THREE.CylinderGeometry(0.082, 0.1, 0.15, 28), 0, top + 0.105, 0);
+  for (const s of [-1, 1]) add(capsule(0.026, 0.07), s * 0.1, top + 0.13, 0.01, { r: [0, 0, s * 0.35] });
+  // The beard hangs from the chin over the belly; the head and its round nose over it.
+  add(new THREE.ConeGeometry(0.075, 0.14, 28), 0, top + 0.17, 0.045, { r: [Math.PI, 0, 0] });
+  add(ball(0.06), 0, top + 0.245, 0);
+  add(ball(0.022), 0, top + 0.24, 0.06);
+  // The hat, drooping a little to one side.
+  add(new THREE.ConeGeometry(0.074, 0.21, 28), 0.012, top + 0.385, -0.005, { r: [-0.12, 0, -0.14] });
+}
+
+/** A garden fountain: a wide round basin, a column, a smaller bowl over it and a knob on top. */
+function fountain(add: Add, top: number): void {
+  const profile = (pts: [number, number][]) => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 48);
+  add(
+    profile([
+      [0, 0],
+      [0.25, 0],
+      [0.27, 0.02],
+      [0.265, 0.085],
+      [0.248, 0.09],
+      [0.238, 0.035],
+      [0, 0.035],
+    ]),
+    0,
+    top,
+    0,
+  );
+  add(new THREE.CylinderGeometry(0.034, 0.046, 0.17, 20), 0, top + 0.115, 0);
+  add(
+    profile([
+      [0, 0],
+      [0.05, 0],
+      [0.13, 0.045],
+      [0.135, 0.058],
+      [0.122, 0.06],
+      [0, 0.03],
+    ]),
+    0,
+    top + 0.19,
+    0,
+  );
+  add(new THREE.CylinderGeometry(0.016, 0.024, 0.08, 14), 0, top + 0.26, 0);
+  add(ball(0.03), 0, top + 0.31, 0);
+}
+
+/** A treasure chest: a box with a round lid, two bands round it, a lock in front. */
+function chest(add: Add, top: number): void {
+  const body = 0.15;
+  add(block(0.36, body, 0.24, 0.015), 0, top + body / 2, 0);
+  // The lid: half a round log lying on the box, its round side up.
+  add(new THREE.CylinderGeometry(0.12, 0.12, 0.36, 28, 1, false, 0, Math.PI), 0, top + body, 0, { r: [0, 0, Math.PI / 2] });
+  for (const x of [-0.12, 0.12]) {
+    add(block(0.03, body + 0.004, 0.248, 0.006), x, top + body / 2, 0);
+    add(new THREE.CylinderGeometry(0.125, 0.125, 0.03, 28, 1, false, 0, Math.PI), x, top + body, 0, { r: [0, 0, Math.PI / 2] });
+  }
+  add(block(0.05, 0.06, 0.02, 0.006), 0, top + body - 0.01, 0.125);
+}
+
+/** A little robot: a boxy body and head, arms hanging, an antenna with a ball on top. */
+function robot(add: Add, top: number): void {
+  for (const x of [-0.05, 0.05]) {
+    add(block(0.07, 0.03, 0.1, 0.01), x, top + 0.015, 0.01);
+    add(new THREE.CylinderGeometry(0.022, 0.022, 0.08, 14), x, top + 0.07, 0);
+  }
+  add(block(0.2, 0.18, 0.13, 0.03), 0, top + 0.2, 0);
+  for (const s of [-1, 1]) {
+    add(capsule(0.022, 0.1), s * 0.126, top + 0.2, 0, { r: [0, 0, s * 0.12] });
+    add(ball(0.028), s * 0.136, top + 0.12, 0);
+  }
+  add(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 14), 0, top + 0.3, 0);
+  add(block(0.16, 0.11, 0.12, 0.03), 0, top + 0.36, 0);
+  for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.02, 0.02, 0.022, 14), s * 0.09, top + 0.36, 0, { r: [0, 0, Math.PI / 2] });
+  add(new THREE.CylinderGeometry(0.006, 0.006, 0.06, 8), 0, top + 0.445, 0);
+  add(ball(0.018), 0, top + 0.48, 0);
 }

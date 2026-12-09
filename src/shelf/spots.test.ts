@@ -11,7 +11,7 @@ import {
   plaqueFor,
   plaqueStars,
   shelfBounds,
-  shelfRows,
+  shelfLayout,
   shelfSpots,
   spotAt,
   starsShown,
@@ -24,17 +24,17 @@ const cottage = { id: 'cottage', title: 'Cottage' };
 const built = [wall, pig, cottage];
 
 describe('the places on the shelf', () => {
-  it('holds the levels in the order of the game, then the ones still to come', () => {
-    expect(shelfSpots(built).map((s) => s.id)).toEqual(['wall', 'pig', 'cottage', 'dog', 'dishes']);
+  it('holds the levels in the order of the game, then the ones still to come: ten places', () => {
+    expect(shelfSpots(built).map((s) => s.id)).toEqual(['wall', 'pig', 'cottage', 'dog', 'dishes', 'car', 'gnome', 'fountain', 'chest', 'robot']);
   });
 
   it('stands every built level there as itself; one not built yet is coming soon', () => {
-    const [w, p, c, d, s] = shelfSpots(built);
+    const [w, p, c, ...rest] = shelfSpots(built);
     expect(w).toMatchObject({ kind: 'level', title: 'Garden wall' });
     expect(p).toMatchObject({ kind: 'level', title: 'Muddy pig' });
     expect(c).toMatchObject({ kind: 'level', title: 'Cottage' });
-    expect(d).toMatchObject({ kind: 'soon', title: null });
-    expect(s).toMatchObject({ kind: 'soon', title: null });
+    expect(rest).toHaveLength(7);
+    for (const s of rest) expect(s).toMatchObject({ kind: 'soon', title: null });
   });
 
   it('puts a new level in its own place once it is one of the levels', () => {
@@ -45,7 +45,7 @@ describe('the places on the shelf', () => {
   it('finds a place at the end for a level the shelf does not know', () => {
     const spots = shelfSpots([...built, { id: 'boat', title: 'Old boat' }]);
     expect(spots.map((s) => s.id)).toEqual([...SHELF_ORDER, 'boat']);
-    expect(spots[5]).toMatchObject({ kind: 'level', title: 'Old boat' });
+    expect(spots[SHELF_ORDER.length]).toMatchObject({ kind: 'level', title: 'Old boat' });
   });
 
   it('knows the shape and the hint of every level still to come', () => {
@@ -54,11 +54,18 @@ describe('the places on the shelf', () => {
 });
 
 describe('the rows of the shelf', () => {
-  it('takes three places on a plank: five or six take two planks', () => {
-    expect(shelfRows(3)).toBe(1);
-    expect(shelfRows(5)).toBe(2);
-    expect(shelfRows(6)).toBe(2);
-    expect(shelfRows(7)).toBe(3);
+  it('takes up to five places on a plank, shared out evenly between the planks', () => {
+    expect(shelfLayout(3)).toMatchObject({ rows: 1, perRow: 3 });
+    expect(shelfLayout(5)).toMatchObject({ rows: 1, perRow: 5 });
+    expect(shelfLayout(6)).toMatchObject({ rows: 2, perRow: 3 });
+    expect(shelfLayout(7)).toMatchObject({ rows: 2, perRow: 4 });
+    expect(shelfLayout(10)).toMatchObject({ rows: 2, perRow: 5 });
+    expect(shelfLayout(11)).toMatchObject({ rows: 3, perRow: 4 });
+  });
+
+  it('makes a plank just long enough for its row', () => {
+    expect(shelfLayout(10).length).toBeCloseTo(5 * SHELF.spacing + 2 * SHELF.end, 9);
+    expect(shelfLayout(6).length).toBeCloseTo(3 * SHELF.spacing + 2 * SHELF.end, 9);
   });
 
   it('stands a lone plank on legs, and more planks one over another, the top one first', () => {
@@ -75,30 +82,36 @@ describe('the rows of the shelf', () => {
 
   it('fills the rows in reading order: the top row left to right, then the next', () => {
     const spots = shelfSpots(built);
-    expect(spots.map((s) => s.row)).toEqual([0, 0, 0, 1, 1]);
-    expect(spots[0].y).toBeGreaterThan(spots[3].y);
+    expect(spots.map((s) => s.row)).toEqual([0, 0, 0, 0, 0, 1, 1, 1, 1, 1]);
+    expect(spots[0].y).toBeGreaterThan(spots[5].y);
     expect(spots[0].x).toBeLessThan(spots[1].x);
   });
 
   it('spaces the places evenly, and keeps a row that is not full in the middle', () => {
     const spots = shelfSpots(built);
-    expect(spots[1].x).toBeCloseTo(SHELF.x, 9);
-    expect(spots[2].x - spots[1].x).toBeCloseTo(SHELF.spacing, 9);
-    expect((spots[3].x + spots[4].x) / 2).toBeCloseTo(SHELF.x, 9);
-    expect(spots[4].x - spots[3].x).toBeCloseTo(SHELF.spacing, 9);
+    expect(spots[2].x).toBeCloseTo(SHELF.x, 9);
+    expect(spots[1].x - spots[0].x).toBeCloseTo(SHELF.spacing, 9);
+    expect(spots[7].x).toBeCloseTo(SHELF.x, 9);
+    const seven = shelfSpots(built, SHELF_ORDER.slice(0, 7));
+    expect((seven[1].x + seven[2].x) / 2).toBeCloseTo(SHELF.x, 9);
+    expect(seven[5].x).toBeCloseTo(SHELF.x, 9);
+    expect(seven[6].x - seven[5].x).toBeCloseTo(SHELF.spacing, 9);
   });
 
   it('keeps every figurine on its plank, inside the side boards', () => {
-    for (const s of shelfSpots([...built, { id: 'boat', title: 'Old boat' }])) {
-      expect(Math.abs(s.x - SHELF.x) + SHELF.fit / 2).toBeLessThanOrEqual(SHELF.length / 2);
+    for (const levels of [built, [...built, { id: 'boat', title: 'Old boat' }]]) {
+      const spots = shelfSpots(levels);
+      const { length } = shelfLayout(spots.length);
+      for (const s of spots) expect(Math.abs(s.x - SHELF.x) + SHELF.fit / 2).toBeLessThanOrEqual(length / 2);
     }
   });
 
   it('frames the whole shelf, with room over the top row for its figurines', () => {
-    const box = shelfBounds(2);
+    const layout = shelfLayout(10);
+    const box = shelfBounds(layout);
     expect(box.min.y).toBe(0);
     expect(box.max.y).toBeCloseTo(plankTops(2)[0] + SHELF.tall, 9);
-    expect(box.max.x - box.min.x).toBeGreaterThan(SHELF.length);
+    expect(box.max.x - box.min.x).toBeGreaterThan(layout.length);
   });
 });
 
@@ -155,11 +168,12 @@ describe('clicking the shelf', () => {
     expect(spotAt(rayTo(spots[1].x, spots[1].y + 0.2, SHELF.z), spots)).toBe(1);
     expect(spotAt(rayTo(spots[3].x, spots[3].y + 0.2, SHELF.z), spots)).toBe(3);
     expect(spotAt(rayTo(spots[4].x, spots[4].y - 0.03, SHELF.z + SHELF.depth / 2), spots)).toBe(4);
+    expect(spotAt(rayTo(spots[8].x, spots[8].y + 0.2, SHELF.z), spots)).toBe(8);
   });
 
   it('finds nothing above the shelf or beside it', () => {
     expect(spotAt(rayTo(0, plankTops(2)[0] + SHELF.tall + 0.5, SHELF.z), spots)).toBe(null);
-    expect(spotAt(rayTo(SHELF.x + SHELF.length, 0.5, SHELF.z), spots)).toBe(null);
+    expect(spotAt(rayTo(SHELF.x + shelfLayout(spots.length).length, 0.5, SHELF.z), spots)).toBe(null);
   });
 });
 

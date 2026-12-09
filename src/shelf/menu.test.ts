@@ -75,6 +75,7 @@ describe('a click on a silhouette', () => {
     const [, , , dog, dishes] = shelfSpots(built);
     expect(soonHint(dog)).toBe('A muddy dog is coming soon');
     expect(soonHint(dishes)).toBe('A pile of dirty dishes is coming soon');
+    expect(soonHint(shelfSpots(built)[9])).toBe('A grimy robot is coming soon');
   });
 
   it('says only "Coming soon" when it knows nothing of what is coming', () => {

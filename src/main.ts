@@ -61,7 +61,7 @@ import { BestStars } from './shelf/stars';
 import { shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
 import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/menu';
 import { ShelfMenu } from './shelf/menuHud';
-import { buildRig, precompileFades, restoreRig, sharedMaterials, type LevelRig } from './shelf/rig';
+import { arrangeRig, buildRig, precompileFades, restoreRig, sharedMaterials, type LevelRig } from './shelf/rig';
 import { CameraBlend, mixViews, orbitPosition, shelfView, type OrbitView } from './shelf/view';
 import { TURNTABLE_KEYS } from './keyLine';
 import { escapeAction, SoundSwitch } from './pause';
@@ -119,6 +119,8 @@ const tableOnly = fixedSize && hub.mode === 'play';
 const rigs: LevelRig[] = await Promise.all(
   LEVELS.filter((l) => !tableOnly || l === level).map((l) => buildRig(l, { renderer, time, layers: dirtLayers, audio: () => sound.heard })),
 );
+/** When the levels were built and the first frame could start, in ms since the page began loading (dev helper). */
+const startup = { built: performance.now(), started: 0 };
 /** The level at the table (or the last one that was) and everything of it the game works with. */
 let rig = rigs.find((r) => r.level === level) ?? rigs[0];
 let diorama = rig.diorama;
@@ -195,7 +197,7 @@ scene.add(shelf.group);
 const spotOf = (r: LevelRig) => spots.findIndex((s) => s.id === r.level.id);
 const rigAt = (i: number) => rigs.find((r) => r.level.id === spots[i]?.id);
 // The hints over the shelf point just over each figurine.
-for (const r of rigs) shelf.setHeight(spotOf(r), r.height);
+for (const r of rigs) shelf.setFigurine(spotOf(r), r.height, r.yaw);
 // Over the shelf: the game's name, the stars won so far and what to do; on a first visit, an arrow at the first level.
 const menu = new ShelfMenu(() => renderer.domElement.getBoundingClientRect());
 const firstPick = new FirstPick(storage);
@@ -212,6 +214,7 @@ function placeTurntables(): void {
   for (const r of rigs) {
     const home = shelf.pose(spotOf(r), r.figure);
     let p = home;
+    arrangeRig(r, r === rig ? hub.t : 0);
     if (r === rig && hub.mode !== 'shelf') {
       // A walked level's table doesn't turn: he walks round it instead.
       tablePose.yaw = walk ? 0 : controls.spin + (hub.mode === 'play' ? finale.spin : 0);
@@ -1147,8 +1150,8 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'keydo
 window.addEventListener('pointermove', (e) => e.buttons !== 0 && wake(), wakeOn);
 document.addEventListener('visibilitychange', wake);
 THREE.DefaultLoadingManager.onProgress = wake;
-// The first frame waits for the saved levels to come back, and for the shaders of a flight to compile: the figurines
-// fade with the shelf, and the first flight must not wait on a compile.
+// The first frame waits for the saved levels to come back; meanwhile the shaders of a flight start compiling (the
+// figurines fade with the shelf), so the first flight never waits on a compile.
 fitRig();
 void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500))])
   .catch(() => {})
@@ -1160,13 +1163,14 @@ void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500)
       lensFov = camera.fov;
     }
     placeTurntables();
-    if (rigs.length > 1) return precompileFades(renderer, scene, camera, rigs);
+    if (rigs.length > 1) precompileFades(renderer, scene, camera, rigs, composer.inputBuffer);
   })
   .catch(() => {})
   .finally(() => {
     // On the shelf the parts are read once the level takes off for the table.
     if (hub.mode === 'play') readPercent();
     playing = true;
+    startup.started = performance.now();
     loop.start();
   });
 
@@ -1328,6 +1332,10 @@ if (import.meta.env.DEV) {
           at: r.turntable.position.toArray(),
           scale: r.turntable.scale.x,
         }));
+      },
+      /** When the levels were built and the first frame could start, in ms since the page began loading. */
+      get startup(): { built: number; started: number; levels: number } {
+        return { ...startup, levels: rigs.length };
       },
       /** Materials two figurines share: each must fade on its own, so there should be none. */
       sharedMaterials: () => sharedMaterials(rigs),

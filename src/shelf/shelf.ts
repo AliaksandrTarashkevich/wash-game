@@ -3,8 +3,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { ICON, ICONS } from '../hud';
 import { woodTexture } from '../textures';
 import type { Pose } from './hub';
-import { buildSilhouette } from './silhouette';
-import { COMING, PLAQUE, POP, SHELF, plankTops, plaqueFor, plaqueStars, shelfBounds, shelfRows, starsShown, type Spot } from './spots';
+import { SILHOUETTE_YAW, buildSilhouette } from './silhouette';
+import { COMING, PLAQUE, POP, SHELF, plankTops, plaqueFor, plaqueStars, shelfBounds, shelfLayout, starsShown, type Spot } from './spots';
 
 const FONT = 'ui-rounded, "Arial Rounded MT Bold", "SF Pro Rounded", system-ui, sans-serif';
 const INK = '#6b4630';
@@ -22,10 +22,6 @@ const GLOW_FADE = 0.12;
  */
 const SHADOW = { color: '#231a15', roughness: 0.9, env: 0.25 };
 
-/** A figurine stands turned a little toward the middle of the shelf. */
-const YAW: Record<string, number> = { wall: 0.32 };
-/** How a silhouette stands: turned toward the middle. */
-const SILHOUETTE_YAW: Record<string, number> = { dog: 0.35, dishes: -0.3 };
 
 /**
  * The shelf on the desk: the title screen and the hub. Oak planks between two side boards (one plank on two legs for
@@ -41,6 +37,8 @@ export class Shelf {
   private readonly shadows: (THREE.Group | null)[] = [];
   /** How tall what stands in each place is, above the plank: its figurine (set once it is known) or its silhouette. */
   private readonly heights: number[];
+  /** How far each place's figurine stands turned (its level's Figurine.yaw). */
+  private readonly yaws: number[];
   private readonly lift: number[];
   private readonly wiggles: number[];
   private hovered: number | null = null;
@@ -58,14 +56,16 @@ export class Shelf {
     this.lift = spots.map(() => 0);
     this.wiggles = spots.map(() => 0);
     this.heights = spots.map(() => 0);
-    const rows = shelfRows(spots.length);
-    this.bounds = shelfBounds(rows);
+    this.yaws = spots.map(() => 0);
+    const layout = shelfLayout(spots.length);
+    const { rows, length } = layout;
+    this.bounds = shelfBounds(layout);
     const wood = woodTexture('#c09064', '#8d6340', '#dcb488', 29, 180);
     wood.repeat.set(1, 0.35);
     const oak = this.material(new THREE.MeshStandardMaterial({ map: wood, color: new THREE.Color(0.95, 0.9, 0.84), roughness: 0.58 }));
     const tops = plankTops(rows);
     for (const top of tops) {
-      const plank = new THREE.Mesh(new RoundedBoxGeometry(SHELF.length, SHELF.thick, SHELF.depth, 3, 0.018), oak);
+      const plank = new THREE.Mesh(new RoundedBoxGeometry(length, SHELF.thick, SHELF.depth, 3, 0.018), oak);
       plank.position.set(SHELF.x, top - SHELF.thick / 2, SHELF.z);
       this.group.add(plank);
     }
@@ -74,7 +74,7 @@ export class Shelf {
       const legH = SHELF.top - SHELF.thick;
       for (const side of [-1, 1]) {
         const leg = new THREE.Mesh(new RoundedBoxGeometry(0.1, legH, SHELF.depth * 0.9, 3, 0.018), oak);
-        leg.position.set(SHELF.x + side * (SHELF.length / 2 - 0.16), legH / 2, SHELF.z);
+        leg.position.set(SHELF.x + side * (length / 2 - 0.16), legH / 2, SHELF.z);
         this.group.add(leg);
       }
     } else {
@@ -87,7 +87,7 @@ export class Shelf {
       const sideOak = this.material(new THREE.MeshStandardMaterial({ map: sideWood, color: new THREE.Color(0.9, 0.84, 0.77), roughness: 0.6 }));
       for (const side of [-1, 1]) {
         const board = new THREE.Mesh(new RoundedBoxGeometry(SHELF.side, sideH, SHELF.depth, 3, 0.016), sideOak);
-        board.position.set(SHELF.x + side * (SHELF.length / 2 + SHELF.side / 2), sideH / 2, SHELF.z);
+        board.position.set(SHELF.x + side * (length / 2 + SHELF.side / 2), sideH / 2, SHELF.z);
         this.group.add(board);
       }
     }
@@ -120,9 +120,10 @@ export class Shelf {
         this.shadows.push(null);
         return;
       }
-      const figure = buildSilhouette(COMING[spot.id]?.shape ?? 'lump', shadow);
+      const shape = COMING[spot.id]?.shape ?? 'lump';
+      const figure = buildSilhouette(shape, shadow);
       figure.position.set(spot.x, spot.y, spot.z - 0.02);
-      figure.rotation.y = SILHOUETTE_YAW[spot.id] ?? 0;
+      figure.rotation.y = SILHOUETTE_YAW[shape] ?? 0;
       this.heights[i] = new THREE.Box3().setFromObject(figure).max.y - spot.y;
       this.group.add(figure);
       this.shadows.push(figure);
@@ -146,12 +147,13 @@ export class Shelf {
   /** Where a figurine stands in place i: its base on the plank (risen under the pointer), `scale` of its size. */
   pose(i: number, scale: number): Pose {
     const spot = this.spots[i];
-    return { x: spot.x, y: spot.y + this.lift[i], z: spot.z - 0.02, scale, yaw: YAW[spot.id] ?? 0, squash: 0 };
+    return { x: spot.x, y: spot.y + this.lift[i], z: spot.z - 0.02, scale, yaw: this.yaws[i], squash: 0 };
   }
 
-  /** How tall the figurine in place i stands above the plank, once it is known. */
-  setHeight(i: number, h: number): void {
-    this.heights[i] = h;
+  /** What stands in place i once its level is built: how tall above the plank, and how far it is turned. */
+  setFigurine(i: number, height: number, yaw: number): void {
+    this.heights[i] = height;
+    this.yaws[i] = yaw;
   }
 
   /** The point just over what stands in place i (its figurine or silhouette, risen as it is now): where a hint points. */

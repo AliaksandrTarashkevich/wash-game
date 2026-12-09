@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CameraBlend, MARGIN, mixViews, orbitPosition, shelfView, type OrbitView } from './view';
-import { shelfBounds } from './spots';
+import { shelfBounds, shelfLayout } from './spots';
 
 /** Where the shelf's corners show on a screen of this shape, seen from its view: NDC, -1 to 1 up and across. */
 function corners(aspect: number): THREE.Vector3[] {
-  const bounds = shelfBounds(2);
+  const bounds = shelfBounds(shelfLayout(10));
   const v = shelfView(bounds, 24, aspect);
   const camera = new THREE.PerspectiveCamera(24, aspect, 0.05, 50);
   orbitPosition(v, camera.position);

@@ -102,6 +102,8 @@ function build(kit: LevelKit): Diorama {
     // back: the tall wall and the thick base both fit between the cards at the top and the nozzle bar.
     view: { look: new THREE.Vector3(0, 0.5 + lift / 3, -0.02), dist: 4.6, elev: deg(13), azim: deg(4) },
     focus: new THREE.Vector3(0, lift + TABLE.H + wallHeight() * 0.5, frontZ),
+    // On the shelf it stands turned a little, so its side and its depth show.
+    figurine: { yaw: 0.32 },
     // The street lamp comes on over the first second of the finale.
     react(t) {
       lightLamp(lamp, ease(Math.min(1, t)));

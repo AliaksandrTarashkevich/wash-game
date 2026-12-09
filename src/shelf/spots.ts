@@ -5,8 +5,7 @@ import * as THREE from 'three';
  * boards (or one plank on two legs), up to `perRow` places on each, a plaque in front of each place.
  */
 export const SHELF = {
-  /** A plank: its length (x), depth (z) and thickness. */
-  length: 2.7,
+  /** A plank: its depth (z) and thickness. Its length follows its places (shelfLayout). */
   depth: 0.78,
   thick: 0.07,
   /** The top of a lone plank above the desk (one row); the bottom plank's when there are more rows. */
@@ -20,9 +19,10 @@ export const SHELF = {
   /** Where the middle of the shelf stands. */
   x: 0,
   z: -0.3,
-  /** From one place to the next along a plank, and how many places a plank holds. */
+  /** From one place to the next along a plank, the most places a plank holds, and how far a plank reaches past its end places. */
   spacing: 0.86,
-  perRow: 3,
+  perRow: 5,
+  end: 0.06,
   /** The widest (x or z) and the tallest a figurine may be. */
   fit: 0.74,
   tall: 0.62,
@@ -36,13 +36,18 @@ export const PLAQUE = { w: 0.46, h: 0.13, thick: 0.018 };
  * the game, then the ones still to come. A level not built yet stands there as a dark silhouette, coming soon; adding
  * it to LEVELS (levels/index.ts) puts its figurine in its place.
  */
-export const SHELF_ORDER = ['wall', 'pig', 'cottage', 'dog', 'dishes'];
+export const SHELF_ORDER = ['wall', 'pig', 'cottage', 'dog', 'dishes', 'car', 'gnome', 'fountain', 'chest', 'robot'];
 
 /** What a place for a level not built yet shows: the shape of its silhouette, and what a click on it says. */
-export type SilhouetteShape = 'dog' | 'dishes' | 'lump';
+export type SilhouetteShape = 'dog' | 'dishes' | 'car' | 'gnome' | 'fountain' | 'chest' | 'robot' | 'lump';
 export const COMING: Record<string, { shape: SilhouetteShape; hint: string }> = {
   dog: { shape: 'dog', hint: 'A muddy dog is coming soon' },
   dishes: { shape: 'dishes', hint: 'A pile of dirty dishes is coming soon' },
+  car: { shape: 'car', hint: 'A muddy toy car is coming soon' },
+  gnome: { shape: 'gnome', hint: 'A mossy garden gnome is coming soon' },
+  fountain: { shape: 'fountain', hint: 'A mossy fountain is coming soon' },
+  chest: { shape: 'chest', hint: 'A grimy treasure chest is coming soon' },
+  robot: { shape: 'robot', hint: 'A grimy robot is coming soon' },
 };
 /** The plaque under a level not built yet. */
 export const COMING_SOON = 'Coming soon';
@@ -63,9 +68,21 @@ export interface Spot {
   row: number;
 }
 
-/** How many rows the shelf needs for n places. */
-export function shelfRows(n: number): number {
-  return Math.max(1, Math.ceil(n / SHELF.perRow));
+/** How the shelf holds its places: how many planks, the most places on one, and the planks' length. */
+export interface ShelfLayout {
+  rows: number;
+  perRow: number;
+  length: number;
+}
+
+/**
+ * The shelf for n places: as few planks as hold them (up to SHELF.perRow places each), the places shared out evenly
+ * (ten: two planks of five, a shape that fills a wide screen), each plank just long enough for its row.
+ */
+export function shelfLayout(n: number): ShelfLayout {
+  const rows = Math.max(1, Math.ceil(n / SHELF.perRow));
+  const perRow = Math.max(1, Math.ceil(n / rows));
+  return { rows, perRow, length: perRow * SHELF.spacing + 2 * SHELF.end };
 }
 
 /** The tops of the planks, top row first. */
@@ -75,18 +92,18 @@ export function plankTops(rows: number): number[] {
 }
 
 /**
- * The places: the shelf's own in order, then any level it has no place for, in rows of `perRow` from the top; a row
- * not full keeps its places in the middle.
+ * The places: the shelf's own in order, then any level it has no place for, row by row from the top (shelfLayout); a
+ * row not full keeps its places in the middle.
  */
 export function shelfSpots(levels: readonly { id: string; title: string }[], order: readonly string[] = SHELF_ORDER): Spot[] {
   const ids = [...order, ...levels.map((l) => l.id).filter((id) => !order.includes(id))];
-  const rows = shelfRows(ids.length);
+  const { rows, perRow } = shelfLayout(ids.length);
   const tops = plankTops(rows);
   return ids.map((id, i) => {
     const level = levels.find((l) => l.id === id);
-    const row = Math.floor(i / SHELF.perRow);
-    const inRow = Math.min(SHELF.perRow, ids.length - row * SHELF.perRow);
-    const j = i - row * SHELF.perRow;
+    const row = Math.floor(i / perRow);
+    const inRow = Math.min(perRow, ids.length - row * perRow);
+    const j = i - row * perRow;
     return {
       id,
       kind: level ? 'level' : 'soon',
@@ -100,9 +117,9 @@ export function shelfSpots(levels: readonly { id: string; title: string }[], ord
 }
 
 /** The space the shelf takes with its figurines, for framing it: from the desk to over the top row, end to end. */
-export function shelfBounds(rows: number): THREE.Box3 {
+export function shelfBounds({ rows, length }: ShelfLayout): THREE.Box3 {
   const top = plankTops(rows)[0];
-  const half = SHELF.length / 2 + (rows > 1 ? SHELF.side : 0);
+  const half = length / 2 + (rows > 1 ? SHELF.side : 0);
   return new THREE.Box3(
     new THREE.Vector3(SHELF.x - half, 0, SHELF.z - SHELF.depth / 2),
     new THREE.Vector3(SHELF.x + half, top + SHELF.tall, SHELF.z + SHELF.depth / 2 + PLAQUE.thick),

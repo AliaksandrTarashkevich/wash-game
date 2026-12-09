@@ -39,8 +39,11 @@ export interface LevelRig {
   turntable: THREE.Group;
   lift: number;
   figure: number;
-  /** How tall the figurine stands above its plank. */
+  /** How tall the figurine stands above its plank, and how far it is turned there (Figurine.yaw). */
   height: number;
+  yaw: number;
+  /** Where its pieces were last put between the shelf (0) and the table (1): Figurine.arrange. */
+  atTable: number;
   /** Where each part can sparkle, and the atlas block of each such spot; filled in once the GPU answers. */
   sparkleSpots: SparkleSpot[][];
   spotBlocks: number[][];
@@ -90,8 +93,10 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
   mask.reset();
   mask.setParts(ready.blockPart);
 
-  // The base is thicker than a turntable, so everything on it is lifted to stand it on the desk.
+  // The base is thicker than a turntable, so everything on it is lifted to stand it on the desk. Its pieces stand as
+  // they do on the shelf when it is measured for its place (the dirt was laid out where they stand at the table).
   const lift = -diorama.footing.bottom;
+  diorama.figurine?.arrange?.(0);
   const box = new THREE.Box3().setFromObject(diorama.root);
   const figure = figurineScale(box.getSize(new THREE.Vector3()));
   const turntable = new THREE.Group();
@@ -112,6 +117,8 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
     lift,
     figure,
     height: figure * (lift + box.max.y),
+    yaw: diorama.figurine?.yaw ?? 0,
+    atTable: 0,
     sparkleSpots: Array.from({ length: parts }, () => []),
     spotBlocks: Array.from({ length: parts }, () => []),
     store: new SaveStore(idbStore(), ready.surfaces.width * ready.surfaces.height * 4),
@@ -132,6 +139,13 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
     })
     .catch(() => {});
   return rig;
+}
+
+/** Puts the level's own pieces where they stand `atTable` of the way from the shelf (0) to the table (1), if it moves them. */
+export function arrangeRig(rig: LevelRig, atTable: number): void {
+  if (atTable === rig.atTable) return;
+  rig.atTable = atTable;
+  rig.diorama.figurine?.arrange?.(atTable);
 }
 
 /**
@@ -236,13 +250,25 @@ export function sharedMaterials(rigs: readonly LevelRig[]): string[] {
 }
 
 /**
- * Compiles, ahead, the shaders a flight needs: every figurine's materials dithering (they fade with the shelf), then
- * whole again. The first flight then never waits on a compile.
+ * Starts compiling, ahead, the shaders a flight needs: every figurine's materials dithering (they fade with the shelf),
+ * and whole, for the buffer the scene is drawn into (`target`: a shader drawn to a buffer differs from one drawn to the
+ * screen). Each material keeps both, so the first flight never waits on a compile. It all happens within this call,
+ * so no frame ever shows a figurine dithering that should not; the GPU driver finishes the compiles in the background.
  */
-export async function precompileFades(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, rigs: readonly LevelRig[]): Promise<void> {
+export function precompileFades(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  rigs: readonly LevelRig[],
+  target: THREE.WebGLRenderTarget,
+): void {
   const was = rigs.map((r) => r.fade.value);
+  const drawingTo = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
   for (const r of rigs) r.fade.set(0.5);
-  await renderer.compileAsync(scene, camera);
+  renderer.compile(scene, camera);
+  for (const r of rigs) r.fade.set(1);
+  renderer.compile(scene, camera);
   rigs.forEach((r, i) => r.fade.set(was[i]));
-  await renderer.compileAsync(scene, camera);
+  renderer.setRenderTarget(drawingTo);
 }
