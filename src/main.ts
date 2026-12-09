@@ -17,7 +17,8 @@ import {
 import { N8AOPostPass } from 'n8ao';
 import { loadTexture, softDotTexture } from './textures';
 import { TABLE } from './props';
-import { buildWindowBackdrop } from './look/backdrop-window';
+import { buildBase, lookFor, type LevelLook } from './look/looks';
+import { World } from './look/world';
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas } from './dirt/surfaces';
@@ -26,7 +27,7 @@ import { ATLAS } from './dirt/atlas';
 import { MeshAtlas } from './dirt/meshAtlas';
 import type { MeshDirtLook } from './dirt/meshMaterial';
 import { LEVELS, levelFor } from './levels';
-import type { DevKit } from './levels/level';
+import type { DevKit, Level } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
@@ -100,11 +101,11 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-// Around the diorama: an oak desk by a window, a sheer curtain and a plant, a garden outside (src/look/).
-const backdrop = buildWindowBackdrop();
-scene.add(backdrop.group);
-scene.background = backdrop.background;
-scene.environmentIntensity = backdrop.env;
+// Around the diorama: the world its look names (src/look/), such as an oak desk by a window or the sky; the shelf
+// stands by the window. applyLook() puts one up, and does nothing when it already stands.
+const world = new World(scene, location.search);
+const applyLook = (l: Level | null) => world.apply(l);
+applyLook(hub.mode === 'play' ? level : null);
 
 // The level's diorama on its round base (src/levels/). Everything on it that washes shares one dirt atlas on the GPU,
 // and starts fully grimy.
@@ -135,6 +136,7 @@ const diorama = await level.build({
     return made.mesh;
   },
   audio: () => sound.heard,
+  base: (ground) => buildBase(lookFor(level, location.search), ground),
 });
 const noDirt = (): never => {
   throw new Error(`${level.id}: build() never called kit.dirt() or kit.meshDirt()`);
@@ -200,7 +202,6 @@ sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.012;
 sun.shadow.radius = 6;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(backdrop.hemi.sky, backdrop.hemi.ground, backdrop.hemi.intensity));
 const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
 rim.position.set(2.4, 1.7, -2.2);
 scene.add(rim);
@@ -506,11 +507,10 @@ window.addEventListener('keydown', (e) => {
   }
   hud.showHint(`Water ${WATER_ORDER.indexOf(id) + 1}/${WATER_ORDER.length}: ${WATER_LOOKS[id].name} · V: next`);
 });
-stream.setLight(
-  sun.position.clone().sub(sun.target.position),
-  sun.color.clone().multiplyScalar(sun.intensity / Math.PI),
-  new THREE.Color(backdrop.hemi.sky).multiplyScalar(backdrop.hemi.intensity),
-);
+// The water is lit by the sun and the world's fill light.
+const lightWater = () => stream.setLight(sun.position.clone().sub(sun.target.position), sun.color.clone().multiplyScalar(sun.intensity / Math.PI), world.ambient);
+lightWater();
+world.onChange = lightWater;
 setWaterLook(waterLook);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
@@ -913,6 +913,9 @@ hud.onPhoto = () => {
 function tick(dt: number, draw = true): void {
   if (hub.mode === 'play' && !walk) controls.update(dt);
   const arrived = hub.update(dt);
+  // Halfway through a flight, when the shelf has faded, the world cuts over: the shelf's by the window, the level's at the table.
+  if (hub.flying || arrived) applyLook(hub.t > 0.5 ? level : null);
+  world.update(dt);
   shelf.setOpacity(shelfOpacity(hub.t));
   shelf.update(dt);
   placeTurntable();
@@ -1225,6 +1228,11 @@ if (import.meta.env.DEV) {
       /** The end card's buttons. */
       washAgain: () => hud.onAgain?.(),
       putOnShelf: () => goShelf(),
+      /** Which world stands around the table (src/look/), and another put up to try without a reload (null: the shelf's). */
+      get world(): string | null {
+        return world.current;
+      },
+      tryWorld: (look: LevelLook | null) => world.apply(look && { look }),
       /** Where the game is: on the shelf, at the table, or flying (t: 0 shelf … 1 table). */
       get hub(): { mode: string; t: number } {
         return { mode: hub.mode, t: hub.t };

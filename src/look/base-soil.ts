@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { TABLE } from '../props';
 import { mulberry32 } from '../rand';
 import { Noise3, smoothstep } from './noise';
-import { patchProcedural, WET_GLSL, wetUniforms, type WetSpot } from './procedural';
-import type { Base } from './types';
+import { patchProcedural, WET_GLSL, wetUniforms } from './procedural';
+import type { Base, Ground } from './types';
 
 // The base: a round piece of garden lifted out whole, like a slice of layer cake. Lawn on top; on the cut side, turf
-// with roots, dark topsoil, caramel subsoil, a pale band of sand and stony gravel. Alex's pick from the look spike.
+// with roots, dark topsoil, caramel subsoil, a pale band of sand and stony gravel. Alex's pick from the look spike for the
+// garden wall.
 
 /** The lawn's top (the table top the diorama stands on) and the bottom of the cut, in turntable space. */
 export const SOIL = { top: TABLE.H, bottom: -0.18 };
@@ -186,8 +187,8 @@ function bladeMaterial(): THREE.MeshStandardMaterial {
   return m;
 }
 
-/** Grass: a dense fringe leaning out over the cut, and short blades all over the lawn. */
-function buildGrass(rnd: () => number, wallZ: number): THREE.InstancedMesh {
+/** Grass: a dense fringe leaning out over the cut, and short blades all over the lawn, clear of a wall and of the level's own ground. */
+function buildGrass(rnd: () => number, wallZ: number, under: number): THREE.InstancedMesh {
   const mats: THREE.Matrix4[] = [];
   const cols: THREE.Color[] = [];
   const palette = ['#5f8f2a', '#78a436', '#4d7a22', '#93b043', '#6a9a30', '#a3b54c'].map((c) => new THREE.Color(c));
@@ -219,7 +220,7 @@ function buildGrass(rnd: () => number, wallZ: number): THREE.InstancedMesh {
     const r = Math.sqrt(rnd()) * 0.95;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
-    if (Math.abs(z - wallZ) < 0.09 && Math.abs(x) < 0.84) continue;
+    if ((Math.abs(z - wallZ) < 0.09 && Math.abs(x) < 0.84) || r < under) continue;
     add(x, TOP - 0.001, z, (rnd() - 0.5) * 0.7, rnd() * Math.PI * 2, 0.0028 + rnd() * 0.003, 0.009 + rnd() * 0.015);
   }
   const mesh = new THREE.InstancedMesh(bladeGeometry(), bladeMaterial(), mats.length);
@@ -278,8 +279,8 @@ function buildRoots(rnd: () => number): THREE.Mesh {
   return mesh;
 }
 
-/** Tiny daisies in the lawn in front of the wall. */
-function buildDaisies(rnd: () => number, wallZ: number): THREE.Group {
+/** Tiny daisies in the lawn, in front of the wall and outside the level's own ground. */
+function buildDaisies(rnd: () => number, wallZ: number, under: number): THREE.Group {
   const g = new THREE.Group();
   const shape = new THREE.Shape();
   for (let i = 0; i <= 64; i++) {
@@ -294,12 +295,13 @@ function buildDaisies(rnd: () => number, wallZ: number): THREE.Group {
   for (let i = 0; i < petals.count; i++) {
     let x = 0;
     let z = 0;
+    let r = 0;
     do {
       const a = rnd() * Math.PI * 2;
-      const r = 0.3 + Math.sqrt(rnd()) * 0.6;
+      r = 0.3 + Math.sqrt(rnd()) * 0.6;
       x = Math.cos(a) * r;
       z = Math.sin(a) * r;
-    } while (z < wallZ + 0.15 && Math.abs(x) < 0.9);
+    } while ((z < wallZ + 0.15 && Math.abs(x) < 0.9) || r < under + 0.02);
     const s = 0.009 + rnd() * 0.006;
     const y = TOP + 0.012 + rnd() * 0.008;
     q.setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.5, rnd() * 6, (rnd() - 0.5) * 0.5));
@@ -337,12 +339,20 @@ function mergeGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return out;
 }
 
-export function buildSoilBase(spots: WetSpot[], wallZ: number, worn: THREE.Vector2): Base {
+/** No wall: the lawn grows everywhere. */
+const NO_WALL = -5;
+/** Nowhere: no one has worn the lawn bare. */
+const NOWHERE = new THREE.Vector2(9, 9);
+
+export function buildSoilBase(ground: Ground): Base {
+  const wallZ = ground.wallZ ?? NO_WALL;
+  const worn = ground.worn ?? NOWHERE;
+  const under = ground.under ?? 0;
   const rnd = mulberry32(4242);
   const g = new THREE.Group();
   const lawn = patchProcedural(new THREE.MeshStandardMaterial({ roughness: 0.9 }), {
     key: 'look-soil-lawn-v2',
-    uniforms: { uWorn: { value: worn }, uR: { value: 1.0 }, ...wetUniforms(spots) },
+    uniforms: { uWorn: { value: worn }, uR: { value: 1.0 }, ...wetUniforms(ground.wet) },
     pars: `uniform vec2 uWorn;\nuniform float uR;\n${WET_GLSL}`,
     surface: LAWN,
   });
@@ -359,6 +369,6 @@ export function buildSoilBase(spots: WetSpot[], wallZ: number, worn: THREE.Vecto
   const side = new THREE.Mesh(sideGeometry(), cut);
   side.castShadow = true;
   side.receiveShadow = true;
-  g.add(side, buildPebbles(rnd), buildRoots(rnd), buildGrass(rnd, wallZ), buildDaisies(rnd, wallZ));
+  g.add(side, buildPebbles(rnd), buildRoots(rnd), buildGrass(rnd, wallZ, under), buildDaisies(rnd, wallZ, under));
   return { group: g, bottom: BOTTOM };
 }
