@@ -9,7 +9,7 @@ const target = new THREE.Vector3(0, 1, -0.05);
 const uniforms = (s: Stream) => (s.mesh.material as THREE.ShaderMaterial).uniforms;
 const ends = (s: Stream) => uniforms(s).uEnds.value as Float32Array;
 const run = (s: Stream, frames: number, on: boolean, open = false, sheet?: number[]) => {
-  for (let i = 0; i < frames; i++) s.update(DT, nozzle, target, on, open, sheet);
+  for (let i = 0; i < frames; i++) s.update(DT, nozzle, target, on, open, undefined, sheet);
 };
 
 describe('Stream', () => {
@@ -81,5 +81,27 @@ describe('Stream', () => {
     const s = new Stream();
     run(s, 1, true);
     for (const e of ends(s)) expect(e).toBe(1);
+  });
+});
+
+const middle = (s: Stream) => (s.mesh.material as THREE.ShaderMaterial).uniforms.uP1.value as THREE.Vector3;
+
+describe('Stream curve', () => {
+  const from = new THREE.Vector3(0, 1, 2);
+  const to = new THREE.Vector3(0, 1, 0);
+
+  it('bulges a little above the straight line by itself', () => {
+    const s = new Stream();
+    s.update(1 / 60, from, to, true, false);
+    expect(middle(s).toArray()).toEqual([0, 1 + 0.05 * 2, 1]);
+  });
+
+  it('bends through a control point when given one: the arc of a lob', () => {
+    const s = new Stream();
+    const control = new THREE.Vector3(0, 1.6, 1);
+    s.update(1 / 60, from, to, true, false, control);
+    expect(middle(s).toArray()).toEqual([0, 1.6, 1]);
+    // The water comes down onto the target along the arc, not along the straight line.
+    expect(s.incoming(new THREE.Vector3()).y).toBeLessThan(-0.5);
   });
 });

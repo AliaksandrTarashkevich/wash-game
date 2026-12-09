@@ -19,6 +19,9 @@ export interface Landing extends Hit {
   sheet?: number[];
 }
 
+/** A level's own shapes: where a ray, in turntable space, meets them first, or null. */
+export type ShapeHit = (ray: THREE.Ray) => Hit | null;
+
 /** What the camera sees farther than this from the table's axis is background: the desk beyond the base. */
 const NEAR = TABLE.R + 0.3;
 /** A stream that meets nothing reaches this far past the point it was aimed through, fading out. */
@@ -50,9 +53,20 @@ interface Slice {
  * meets something. When the stream's centre washes nothing, the first washable surface the strip meets catches the
  * water: aimed just over the top of the wall, the fan's lower edge washes the top while the middle of the spot is in
  * the air, and the slices above the top fly on over the wall.
+ * `shapes`: the level's own hit test for what boxes can't describe (the pig's round body), tried along with the boxes.
  */
-export function waterLanding(view: THREE.Ray, nozzle: THREE.Vector3, reach: number, proxies: Proxy[], tableR: number, footing?: Footing): Landing {
-  const seen = aim(view, proxies, tableR, footing);
+export function waterLanding(
+  view: THREE.Ray,
+  nozzle: THREE.Vector3,
+  reach: number,
+  proxies: Proxy[],
+  tableR: number,
+  footing?: Footing,
+  shapes?: ShapeHit,
+): Landing {
+  // The boxes, and the level's own shapes if it has any: whichever the ray meets first.
+  const cast = (ray: THREE.Ray) => nearer(ray, aim(ray, proxies, tableR, footing), shapes?.(ray) ?? null);
+  const seen = cast(view);
   const aimed = onDiorama(seen) ? seen.point.clone() : view.at(passing(view, seen), new THREE.Vector3());
   const dir = aimed.clone().sub(nozzle).normalize();
 
@@ -66,7 +80,7 @@ export function waterLanding(view: THREE.Ray, nozzle: THREE.Vector3, reach: numb
   const slices: Slice[] = [];
   for (let i = -n; i <= n; i++) {
     const from = nozzle.clone().addScaledVector(spread, i * step);
-    const hit = aim(new THREE.Ray(from, dir), proxies, tableR, footing);
+    const hit = cast(new THREE.Ray(from, dir));
     slices.push({ at: i * step, hit, far: hit.kind === 'none' ? Infinity : hit.point.distanceTo(from) });
   }
   const centre = slices[n];
@@ -146,4 +160,11 @@ function passing(view: THREE.Ray, seen: Hit): number {
   const a = d.x * d.x + d.z * d.z;
   const t = a > 1e-9 ? Math.max(0, -(o.x * d.x + o.z * d.z) / a) : 0;
   return seen.kind === 'none' ? t : Math.min(t, seen.point.distanceTo(o));
+}
+
+/** The nearer of what the boxes and the shapes put in the ray's way. */
+function nearer(ray: THREE.Ray, box: Hit, shape: Hit | null): Hit {
+  if (!shape || shape.kind === 'none') return box;
+  if (box.kind === 'none') return shape;
+  return shape.point.distanceToSquared(ray.origin) < box.point.distanceToSquared(ray.origin) ? shape : box;
 }

@@ -180,11 +180,20 @@ export class Stream {
   }
 
   /**
-   * `open`: the stream hits nothing and fades out toward its far end. `sheet`: how far each slice of the fan flies,
-   * bottom to top, in parts of the stream's length; Infinity for one that meets nothing and flies on (see
+   * `open`: the stream hits nothing and fades out toward its far end. `control`: the point its curve bends through (a
+   * lobbed arc); without it the stream bulges a little above the straight line. `sheet`: how far each slice of the fan
+   * flies, bottom to top, in parts of the stream's length; Infinity for one that meets nothing and flies on (see
    * `Landing.sheet`). Without it, the whole stream ends where it lands.
    */
-  update(dt: number, nozzle: THREE.Vector3, target: THREE.Vector3, on: boolean, open: boolean, sheet?: number[]): void {
+  update(
+    dt: number,
+    nozzle: THREE.Vector3,
+    target: THREE.Vector3,
+    on: boolean,
+    open: boolean,
+    control?: THREE.Vector3,
+    sheet?: number[],
+  ): void {
     // The head reaches where the water lands as soon as ever (0.07 s), then goes on for what flies past it; the tail
     // follows it all the way out.
     const far = 1 + EXT;
@@ -205,8 +214,11 @@ export class Stream {
     const len = nozzle.distanceTo(target);
     u.uP0.value.copy(nozzle);
     u.uP2.value.copy(target);
-    u.uP1.value.copy(nozzle).add(target).multiplyScalar(0.5);
-    u.uP1.value.y += 0.05 * len;
+    if (control) u.uP1.value.copy(control);
+    else {
+      u.uP1.value.copy(nozzle).add(target).multiplyScalar(0.5);
+      u.uP1.value.y += 0.05 * len;
+    }
     u.uHead.value = this.head;
     u.uTail.value = this.tail;
     u.uTime.value += dt;
