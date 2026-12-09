@@ -1,5 +1,6 @@
 import { shownPercent } from './progress';
 import { NOZZLE_BAR, type Nozzle } from './spray/nozzles';
+import { isGesture, keyLine, TURNTABLE_KEYS } from './keyLine';
 
 const FONT = 'ui-rounded, "Arial Rounded MT Bold", "SF Pro Rounded", system-ui, sans-serif';
 const RING_R = 19;
@@ -20,6 +21,24 @@ export function iconUv(icon: number): [number, number, number, number] {
  * and the points take it. Keep in step with index.html.
  */
 const SCORE_RIGHT = { play: 96, ending: 18 };
+/**
+ * The line of keys at the bottom left, in CSS px, for drawInto: a small panel that stops short of the nozzle bar
+ * (`clear` from the middle), its chips in rows. Keep in step with index.html.
+ */
+const KEYS = {
+  left: 18,
+  bottom: 16,
+  clear: 122,
+  padX: 12,
+  padY: 8,
+  rowGap: 6,
+  colGap: 14,
+  row: 20,
+  radius: 16,
+  label: 12.5,
+  labelGap: 6,
+  cap: { min: 20, padX: 6, gap: 3, radius: 6, font: 11, lip: 2 },
+};
 /** The nozzle bar's buttons, in CSS px: size and gap, for drawInto. Keep in step with index.html. */
 const BAR = { button: 76, gap: 8, pad: 8, bottom: 16 };
 /** The part list under the card, in CSS px, for drawInto. Keep in step with index.html. */
@@ -120,6 +139,10 @@ export class Hud {
   private compareX: number | null = null;
   private readonly end: HTMLDivElement;
   private endCard: { stars: number; points: number } | null = null;
+  /** The line of keys: how you turn and look (a walk level brings its own), and the frame rate F switches. */
+  private readonly keys: HTMLElement | null;
+  private viewKeys = TURNTABLE_KEYS;
+  private fps = 30;
   /** The points as shown, counting up toward the score; the combo and its ring as shown. */
   private shownPoints = 0;
   private points = 0;
@@ -196,6 +219,8 @@ export class Hud {
     (this.end.querySelector('.photo') as HTMLButtonElement).addEventListener('click', () => this.onPhoto?.());
     (this.end.querySelector('.shelf') as HTMLButtonElement).addEventListener('click', () => this.onShelf?.());
     this.icons.src = ICONS.url;
+    this.keys = document.getElementById('keys');
+    this.renderKeys();
     document.body.append(this.card, this.list, this.score, this.bar, this.hint, this.compare, this.end, this.reticle);
   }
 
@@ -237,14 +262,33 @@ export class Hud {
 
   /** The frame rate, in the line of keys at the bottom (F switches it). */
   setFps(fps: number): void {
-    const el = document.getElementById('fps');
-    if (el) el.textContent = `F: ${fps} fps`;
+    this.fps = fps;
+    this.renderKeys();
   }
 
   /** How you move and look, in the line of keys at the bottom: the turntable's by default, a walk level's own. */
   setViewKeys(text: string): void {
-    const el = document.getElementById('view-keys');
-    if (el) el.textContent = text;
+    this.viewKeys = text;
+    this.renderKeys();
+  }
+
+  /** The line of keys as chips: key caps (a gesture in words) and what they do. */
+  private renderKeys(): void {
+    if (!this.keys) return;
+    const chips = keyLine(this.viewKeys, this.fps).map((c) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      for (const k of c.keys) {
+        const cap = document.createElement(isGesture(k) ? 'b' : 'kbd');
+        cap.textContent = k;
+        chip.append(cap);
+      }
+      const label = document.createElement('span');
+      label.textContent = c.label;
+      chip.append(label);
+      return chip;
+    });
+    this.keys.replaceChildren(...chips);
   }
 
   /** Shows a one-line hint at the top for a few seconds. */
@@ -372,7 +416,10 @@ export class Hud {
     this.drawCard(ctx, scale);
     this.drawScore(ctx, scale);
     this.drawParts(ctx, scale);
-    if (!document.body.classList.contains('ending')) this.drawBar(ctx, scale);
+    if (!document.body.classList.contains('ending')) {
+      this.drawBar(ctx, scale);
+      this.drawKeys(ctx, scale);
+    }
     this.drawHint(ctx, scale);
     this.drawCompare(ctx, scale);
     this.drawEnd(ctx, scale);
@@ -548,6 +595,100 @@ export class Hud {
       }
       ctx.fillStyle = '#6b4630';
       ctx.fillText(p.name, x + (LIST.padX[0] + LIST.tick + LIST.gap) * s, cy + 0.5 * s);
+    });
+    ctx.restore();
+  }
+
+  /** The line of keys: chips laid out in rows the way the panel's flex wrap does. */
+  private drawKeys(ctx: CanvasRenderingContext2D, s: number): void {
+    const k = KEYS;
+    const capFont = `700 ${k.cap.font * s}px ${FONT}`;
+    const labelFont = `600 ${k.label * s}px ${FONT}`;
+    const boldFont = `700 ${k.label * s}px ${FONT}`;
+    ctx.save();
+    // Each chip's parts and their widths.
+    const chips = keyLine(this.viewKeys, this.fps).map((c) => {
+      const parts = c.keys.map((key) => {
+        const gesture = isGesture(key);
+        ctx.font = gesture ? boldFont : capFont;
+        const tw = ctx.measureText(key).width;
+        return { key, gesture, w: gesture ? tw : Math.max(k.cap.min * s, tw + 2 * k.cap.padX * s) };
+      });
+      ctx.font = labelFont;
+      const lw = ctx.measureText(c.label).width;
+      const w = parts.reduce((sum, p) => sum + p.w, 0) + Math.max(0, parts.length - 1) * k.cap.gap * s + (parts.length ? k.labelGap * s : 0) + lw;
+      return { parts, label: c.label, w };
+    });
+    const inner = Math.max(0, ctx.canvas.width / 2 - (k.clear + k.left) * s) - 2 * k.padX * s;
+    const rows: (typeof chips)[] = [[]];
+    let x = 0;
+    for (const chip of chips) {
+      const row = rows[rows.length - 1];
+      const at = row.length ? x + k.colGap * s : 0;
+      if (row.length && at + chip.w > inner) {
+        rows.push([chip]);
+        x = chip.w;
+      } else {
+        row.push(chip);
+        x = at + chip.w;
+      }
+    }
+    const widths = rows.map((row) => row.reduce((sum, c) => sum + c.w, 0) + (row.length - 1) * k.colGap * s);
+    const w = Math.max(...widths) + 2 * k.padX * s;
+    const h = (rows.length * k.row + (rows.length - 1) * k.rowGap + 2 * k.padY) * s;
+    const px = k.left * s;
+    const py = ctx.canvas.height - k.bottom * s - h;
+    ctx.save();
+    ctx.shadowColor = 'rgba(120, 60, 30, 0.14)';
+    ctx.shadowBlur = 12 * s;
+    ctx.shadowOffsetY = 4 * s;
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(px, py, w, h, k.radius * s);
+    ctx.fill();
+    ctx.restore();
+    ctx.textBaseline = 'middle';
+    rows.forEach((row, r) => {
+      const mid = py + (k.padY + r * (k.row + k.rowGap) + k.row / 2) * s;
+      let cx = px + k.padX * s;
+      for (const chip of row) {
+        chip.parts.forEach((p, i) => {
+          if (i) cx += k.cap.gap * s;
+          if (p.gesture) {
+            ctx.font = boldFont;
+            ctx.fillStyle = '#6b4630';
+            ctx.textAlign = 'start';
+            ctx.fillText(p.key, cx, mid);
+          } else {
+            const top = mid - (k.row / 2) * s;
+            ctx.save();
+            ctx.shadowColor = 'rgba(120, 60, 30, 0.2)';
+            ctx.shadowBlur = 2 * s;
+            ctx.shadowOffsetY = 1 * s;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.roundRect(cx, top, p.w, k.row * s, k.cap.radius * s);
+            ctx.fill();
+            ctx.restore();
+            ctx.save();
+            ctx.clip();
+            ctx.fillStyle = '#ead6c0';
+            ctx.fillRect(cx, top + (k.row - k.cap.lip) * s, p.w, k.cap.lip * s);
+            ctx.restore();
+            ctx.font = capFont;
+            ctx.fillStyle = '#6b4630';
+            ctx.textAlign = 'center';
+            ctx.fillText(p.key, cx + p.w / 2, mid - 0.5 * s);
+          }
+          cx += p.w;
+        });
+        if (chip.parts.length) cx += k.labelGap * s;
+        ctx.font = labelFont;
+        ctx.textAlign = 'start';
+        ctx.fillStyle = 'rgba(107, 70, 48, 0.85)';
+        ctx.fillText(chip.label, cx, mid);
+        cx += ctx.measureText(chip.label).width + k.colGap * s;
+      }
     });
     ctx.restore();
   }

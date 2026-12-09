@@ -190,16 +190,15 @@
   @keyframes star-pop { 0% { transform: scale(0.3); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
   /* The shelf: the title screen and hub. The washing HUD steps aside, out of sight once it has faded and out of reach
      at once (hud.setShelf makes it inert); the plaques are in the 3D picture. The line of keys gives way to the call
-     to action, so its "shelf-keys" part never shows now. */
-  .hud, .parts, .score, .nozzles, #hint { transition: opacity 0.4s, visibility 0.4s; }
+     to action. */
+  .hud, .parts, .score, .nozzles, #keys { transition: opacity 0.4s, visibility 0.4s; }
   body.shelf .hud, body.shelf .parts, body.shelf .score, body.shelf .nozzles, body.shelf .reticle, body.shelf .compare,
-  body.shelf .end, body.shelf #hint { opacity: 0; visibility: hidden; pointer-events: none; }
+  body.shelf .end, body.shelf #keys { opacity: 0; visibility: hidden; pointer-events: none; }
   /* When the level ends, the pause button steps aside and the points take the corner. Keep in step with hud.ts. */
   .score { transition: opacity 0.4s, visibility 0.4s, transform 0.45s ease-in-out; }
   body.ending .score { transform: translateX(78px); }
   body.shelf canvas { cursor: default; }
   body.shelf.pick canvas { cursor: pointer; }
-  #hint .shelf-keys, body.shelf #hint .play-keys { display: none; }
   body.shelf .toast { top: 104px; }
   .toast {
     position: fixed; left: 50%; top: 18px; transform: translate(-50%, -6px); padding: 0 18px; height: 40px;
@@ -263,14 +262,28 @@
     .menu-arrow svg { animation: none; transform: translateY(-5px); }
     .menu-card { transition: none; }
   }
-  #hint {
-    position: fixed; left: 18px; bottom: 14px; font: 13px/1.4 var(--round); color: var(--ink);
-    opacity: 0.7; user-select: none; pointer-events: none;
+  /* The line of keys (hud.ts builds it from keyLine.ts and paints the same into screenshots): key caps and what they
+     do, in a small panel at the bottom left that stops short of the nozzle bar. Keep in step with hud.ts KEYS. */
+  #keys {
+    position: fixed; left: 18px; bottom: 16px; max-width: calc(50% - 122px); box-sizing: border-box;
+    display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; border-radius: 16px;
+    background: rgba(255, 248, 238, 0.82); box-shadow: 0 4px 12px rgba(120, 60, 30, 0.14);
+    color: var(--ink); font: 600 12.5px/20px var(--round); user-select: none; pointer-events: none;
   }
+  #keys .chip { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+  #keys .chip > span { margin-left: 3px; opacity: 0.85; }
+  #keys .chip > span:first-child { margin-left: 0; }
+  #keys kbd {
+    min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 6px; display: grid;
+    place-items: center; background: #fff; box-shadow: inset 0 -2px 0 #ead6c0, 0 1px 2px rgba(120, 60, 30, 0.2);
+    font: 700 11px/1 var(--round);
+  }
+  #keys b { font-weight: 700; }
+  body.ending #keys { opacity: 0; visibility: hidden; }
 </style>
 </head>
 <body>
-<div id="hint"><span class="shelf-keys">click a diorama to wash it · </span><span class="play-keys">click to spray, click again to stop · hold the click or Space to spray while held · 1 / 2: nozzle · G: glow · M: water sound · </span><span id="fps">F: 30 fps</span><span class="play-keys"> · <span id="view-keys">Q / E: turn · W / S: tilt · two fingers: swipe to turn and tilt, pinch to zoom</span> · Esc: pause</span></div>
+<div id="keys"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
