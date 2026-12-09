@@ -3,7 +3,7 @@ import { TABLE } from '../props';
 import { patchProcedural, WET_GLSL, wetUniforms } from './procedural';
 import type { Base, Ground } from './types';
 
-// Variant "wood": a walnut top inlaid in a turned maple ring, as in concept wall-A.png.
+// The base "walnut & maple" (looks.ts): a walnut top inlaid in a turned maple ring, as in concept wall-A.png.
 // The grain is solid wood computed in 3D, not a picture on the surface: the ring shows long grain
 // on two sides and darker end grain on the other two, as a ring turned from one board would.
 

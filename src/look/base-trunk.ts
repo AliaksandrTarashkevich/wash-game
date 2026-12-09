@@ -4,7 +4,7 @@ import { Noise3, smoothstep } from './noise';
 import { patchProcedural, WET_GLSL, wetUniforms } from './procedural';
 import type { Base, Ground } from './types';
 
-// Variant "trunk": a thick slice of a log, sanded and oiled on top, with its growth rings,
+// The base "tree slice" (looks.ts): a thick slice of a log, sanded and oiled on top, with its growth rings,
 // a couple of drying cracks, and the bark left on around the side.
 
 const TOP = TABLE.H;

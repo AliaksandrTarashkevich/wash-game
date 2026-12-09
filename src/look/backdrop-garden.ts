@@ -5,7 +5,7 @@ import { blob, blur, bokeh, canvas2d, mixHex, toTexture, vgradient } from './pai
 import { patchProcedural } from './procedural';
 import type { Backdrop } from './types';
 
-// Background "garden": the diorama stands on an old slatted garden table; behind it, a sunny garden
+// The world "garden table" (looks.ts): the diorama stands on an old slatted garden table; behind it, a sunny garden
 // far out of focus, as in a macro photo: soft greens, flower beds, the sun's bokeh through the leaves.
 
 const TABLE_BACK = -2.3;
