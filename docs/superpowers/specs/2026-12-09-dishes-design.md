@@ -12,7 +12,7 @@ Alex's idea: «уровень с посудой, чтобы у тебя была
 
 ## The scene
 
-- A kitchen counter by the same window as the other levels (`src/look/backdrop-kitchen.ts`): the window backdrop with the oak desk swapped for a counter, a sink with a tap at the back left, a tiled splashback, the drying rack at the back right.
+- A kitchen counter by the same window as the other levels (`src/look/backdrop-kitchen.ts`, the `kitchen` row of the looks table): the window backdrop with its desk swapped for a tiled counter; a basin with a tap at the back left (the mug soaks in it), the dirty pile on a tea towel at the front left, soap and a sponge at the back, the drying rack at the back right. Dirty things come from the left, clean ones go to the right.
 - The turntable is a round wooden board with the dish stand in its middle. Only the board, the stand and the dish on it turn, so nothing ever stands between the camera and the back of the dish.
 
 ## The dishes
@@ -24,15 +24,16 @@ Alex's idea: «уровень с посудой, чтобы у тебя была
 
 ## What the engine gets (generic, a few lines each)
 
-- `Level.backdrop?()`: a level's own surroundings instead of the window desk.
-- `Diorama.moved?(frame)` and `parts[i].frame`: washable things that move after their dirt atlas is made. Each dish's dirt is made at a rest pose of its own, far from the others; the engine moves its stamps, dirt reads and sparkles by this matrix to where the dish stands now.
+- `Level.look: { base: 'wood', backdrop: 'kitchen' }`: the board and the counter come from the looks table (merged from `level-looks`).
+- `Diorama.moved?(part)`: washable things that move after their dirt atlas is made. Each dish's dirt is made at a rest pose of its own, far from the others; `moved` gives the matrix from there to where the dish stands now, and `src/levels/moved.ts` takes the stream's hits back through it and bursts the sparkles where the dish stands. A dish keeps its rest pose's turn (up stays up), so the fan's strip and running water stay right.
 - `Diorama.partDone?(part, restored)`: tells the level a part came clean (or was clean in a save).
-- `src/levels/sequence.ts`: one object at a time — waiting, flying in, in play, done, flying out, put away — reusable by any level with a queue of things to wash.
+- `src/levels/sequence.ts`: one object at a time — waiting, flying in, in play, clean, flying out, put away, flying back — reusable by any level with a queue of things to wash. A thing that comes clean before it reaches the stand still lands, then goes straight on.
 
 ## Later
 
-- The two-stage wash (soap, then rinse) comes from the soap lane; the dish dirt keeps a flag to switch it on when it lands.
+- The two-stage wash (soap, then rinse) comes from the soap lane: once it lands, the dishes Level switches it on with the soap lane's flag.
+- Open for Alex: at the end the dishes stand in the rack at the right, so the before/after slider (in the middle) shows only the basin on its "before" side until it is dragged right. Keep, or gather the set on the board for the finale?
 
 ## Checks
 
-Frames of one plate going in and out, then the whole set washed to 100% with its finale: `media/007-wash-game/dishes/`.
+Frames in `media/007-wash-game/dishes/`: `l5-02-swap-*` (the plate out, the bowl in), `l5-06-dish*`/`l5-07-dish*` (each dish's dirt), `l5-11-start`, `l5-12-finale-*` (the big plate to the rack, the gleam, the replay), `l5-13-spray` (a real spray sweep), `l5-14-restored` (a half-washed set back from its save), `l5-16-card`, `l5-17-again-*` ("Wash again").
