@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import type { Landing } from '../spray/landing';
+import { follow } from '../spray/hand';
+import type { Hold, Landing } from '../spray/landing';
 import type { MeshHit, SourceFilter } from '../spray/meshHit';
 import type { Nozzle } from '../spray/nozzles';
 import { FollowCam, walkDir } from './followCam';
 import { Gait } from './gait';
 import { buildLance, WALK_NOZZLES } from './lance';
-import { lobTo, type Lob } from './lob';
+import { arcTo, LOB, lobTo, type Lob } from './lob';
 import { Walker } from './walker';
 import { WALK_HINT, WalkControls } from './walkControls';
 
@@ -18,10 +19,12 @@ const FACE = 12;
 /** Where the lance sits on him: his right hand (he faces +z, so his right is -x), at the height of his hands. */
 const HAND = new THREE.Vector3(-0.024, 0.047, 0.012);
 const UP = new THREE.Vector3(0, 1, 0);
+/** Aimed at nothing, the water flies toward the point this far along the view. */
+const OPEN_AT = 2;
 
 /** Where the water lands from the lance, in the diorama's space, and the point its arc bends through. */
 export interface WalkLanding extends Landing {
-  /** The arc's middle control point in the diorama's space; null when the water flies off into the air. */
+  /** The control point of the arc the water flies, in the diorama's space; null leaves the stream its own bulge. */
   bend: THREE.Vector3 | null;
 }
 
@@ -67,6 +70,10 @@ export class CottageWalk {
   private face: number;
   private lob: Lob | null = null;
   private sprayed = false;
+  /** Whether he sprayed the frame before: a new spray takes its arc as it comes. */
+  private wasSpraying = false;
+  /** The lift of the arc the water flies now, easing toward the one the spot under the cursor needs. */
+  private lift: number | null = null;
   private changed = true;
   private readonly lastCam = new THREE.Vector3();
   private readonly lastFigure = new THREE.Vector3();
@@ -144,6 +151,7 @@ export class CottageWalk {
     camera.updateMatrixWorld();
     // The water's arc from the frame before: he keeps facing it while it flies.
     this.pose(dt, this.sprayed ? this.lob : null, toWorld);
+    this.wasSpraying = this.sprayed;
     this.sprayed = false;
     this.focus.copy(this.walker.pos).applyMatrix4(toWorld);
     this.changed =
@@ -168,17 +176,20 @@ export class CottageWalk {
   /**
    * Where the water lands when he aims along `view` (in the diorama's space): from the lance toward what the view
    * meets, lobbed over whatever is in the way. Like him, the water goes through what is soft (grass, flowers, leaves).
+   * The water follows his hand: it flies through the point `hold.at` along the view (the depth the aim eases to, so it
+   * sweeps across an edge rather than jumping), and over `hold.dt` seconds its arc rises or flattens toward the one the
+   * spot under the cursor needs. Without them, it takes the arc the spot needs at once.
    */
-  land(view: THREE.Ray, reach: number): WalkLanding {
+  land(view: THREE.Ray, reach: number, hold: Hold = {}): WalkLanding {
+    const easing = this.wasSpraying && hold.dt !== undefined && this.lift !== null;
     this.sprayed = true;
     const nozzle = this.s.root.worldToLocal(this.nozzle(new THREE.Vector3()));
     const aim = this.hits.raycast(view, Infinity, this.s.solid);
-    if (!aim) {
-      this.lob = null;
-      const far = view.at(2, new THREE.Vector3());
-      return this.open(far, far.clone().sub(nozzle).normalize(), reach, null);
-    }
-    const lob = lobTo(this.hits, nozzle, aim, this.s.solid);
+    // The lift the spot needs: lobbed over the eaves onto a roof, nearly straight at a wall in plain view.
+    const need = aim ? lobTo(this.hits, nozzle, aim, this.s.solid).lift : LOB.lifts[0];
+    this.lift = easing ? follow(this.lift!, need, hold.dt!) : need;
+    const to = view.at(hold.at ?? (aim ? aim.point.distanceTo(view.origin) : OPEN_AT), new THREE.Vector3());
+    const lob = arcTo(this.hits, nozzle, to, this.lift, this.s.solid);
     this.lob = lob;
     const dir = lob.p2.clone().sub(lob.p1).normalize();
     if (!lob.hit) return this.open(lob.p2.clone(), dir, reach, lob.p1.clone());
@@ -196,6 +207,12 @@ export class CottageWalk {
       splash: { point: lob.p2.clone(), reach },
       bend: lob.p1.clone(),
     };
+  }
+
+  /** How far along `view` he aims: to what it meets (not what is soft), or OPEN_AT into the air. */
+  aimDistance(view: THREE.Ray): number {
+    const aim = this.hits.raycast(view, Infinity, this.s.solid);
+    return aim ? aim.point.distanceTo(view.origin) : OPEN_AT;
   }
 
   private open(point: THREE.Vector3, dir: THREE.Vector3, reach: number, bend: THREE.Vector3 | null): WalkLanding {

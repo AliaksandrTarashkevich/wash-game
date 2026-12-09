@@ -27,7 +27,8 @@ import type { DevKit } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
-import { waterLanding, type Landing } from './spray/landing';
+import { AimDepth } from './spray/hand';
+import { aimDistance, waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { MiniSplash } from './water/miniSplash';
@@ -405,8 +406,11 @@ const tracker = new StrokeTracker();
 // The aim trails the cursor by ~30 ms, like a lance in a hand, and smooths out trackpad jitter.
 const aimNdc = new THREE.Vector2();
 
-/** Where the water lands this frame, in turntable space: from the nozzle toward what the aim points at. */
-function aimNow(): Landing & { bend?: THREE.Vector3 | null } {
+// Crossing an edge, the depth aimed at eases over to the new one: the stream sweeps across instead of jumping.
+const depth = new AimDepth();
+
+/** Where the water lands this frame (dt seconds), in turntable space: from the nozzle toward what the aim points at. */
+function aimNow(dt: number): Landing & { bend?: THREE.Vector3 | null } {
   camera.updateMatrixWorld();
   turntable.updateMatrixWorld();
   raycaster.setFromCamera(aimNdc, camera);
@@ -416,10 +420,11 @@ function aimNow(): Landing & { bend?: THREE.Vector3 | null } {
   // Walking, the water starts at the cleaner's lance and arcs over what is in its way.
   if (walk) {
     walk.nozzle(nozzle);
-    return walk.land(ray, reach);
+    return walk.land(ray, reach, { at: depth.next(dt, walk.aimDistance(ray)), dt });
   }
   nozzle.copy(NOZZLE_NDC).unproject(camera).sub(camera.position).normalize().multiplyScalar(1.1).add(camera.position);
-  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes);
+  const at = depth.next(dt, aimDistance(ray, proxies, TABLE.topR, footing, shapes));
+  return waterLanding(ray, nozzle.clone().applyMatrix4(toTable), reach, proxies, TABLE.topR, footing, shapes, { at });
 }
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
@@ -439,16 +444,28 @@ const splashAt = new THREE.Vector3();
 const bendAt = new THREE.Vector3();
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
+/** The stream on the last frame it ran, in turntable space, for scripted checks; null while it is off. */
+let water: { kind: string; from: number[]; point: number[]; bend: number[] | null; dir: number[] } | null = null;
+
 function spray(dt: number): SprayStamp | null {
   const on = (input.active || scripted) && hasPointer && !finale.active && hub.mode === 'play';
   splash.setPointScale(mistScale);
   if (!on && !stream.visible) {
+    water = null;
+    depth.reset();
     tracker.reset();
     splash.update(dt, null);
     sound.update({ on: false, distance: 0 });
     return null;
   }
-  const hit = aimNow();
+  const hit = aimNow(dt);
+  water = {
+    kind: hit.kind,
+    from: nozzle.clone().applyMatrix4(toTable).toArray(),
+    point: hit.point.toArray(),
+    bend: hit.bend ? hit.bend.toArray() : null,
+    dir: hit.dir.toArray(),
+  };
   const open = hit.kind === 'none';
   target.copy(hit.point).applyMatrix4(turntable.matrixWorld);
   if (!open) hitNormal.copy(hit.normal).transformDirection(turntable.matrixWorld);
@@ -956,6 +973,10 @@ if (import.meta.env.DEV) {
        */
       step(n = 1, dt = 1 / 60, draw = true): void {
         for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1);
+      },
+      /** The stream: from the nozzle to where it lands, what it meets, the point a lobbed arc bends through. Turntable space. */
+      get water() {
+        return water;
       },
       /** The dirt the splash throws off right now, and how many bits are flying. */
       get splashDirt(): { levels: number[]; flying: number } {

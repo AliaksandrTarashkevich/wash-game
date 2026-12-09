@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { aim, wallProxies, type Hit } from './aim';
-import { waterLanding } from './landing';
+import { aimDistance, waterLanding } from './landing';
 import { TABLE } from '../props';
 import { WALL } from '../wall';
 import { FRAME } from '../level1/frames';
@@ -195,5 +195,24 @@ describe("waterLanding with a level's own shapes", () => {
     const hit = waterLanding(toward(FRONT.eye, spot), FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, shape(behind));
     expect(hit.frame).toBe(FRAME.wall);
     expect(hit.point.distanceTo(spot)).toBeLessThan(1e-4);
+  });
+});
+
+describe('waterLanding, as the lance holds it', () => {
+  const proxies = wallProxies(WALL_Z);
+
+  it('measures how far along the view the player aims: to what it meets on the diorama', () => {
+    const spot = v(0.1, 0.5, FRONT_Z);
+    expect(aimDistance(toward(FRONT.eye, spot), proxies, TABLE.topR, DESK)).toBeCloseTo(spot.distanceTo(FRONT.eye), 4);
+  });
+
+  it('aims through the depth it is given: the water flies toward the point that far along the view', () => {
+    const spot = v(0.1, 0.5, FRONT_Z);
+    const view = toward(FRONT.eye, spot);
+    // Half a meter short of the wall, in the air: the aim's depth still catching up after crossing an edge.
+    const at = spot.distanceTo(FRONT.eye) - 0.5;
+    const hit = waterLanding(view, FRONT.nozzle, FAN, proxies, TABLE.topR, DESK, undefined, { at });
+    expect(hit.kind).toBe('wash');
+    expect(hit.dir.dot(view.at(at, new THREE.Vector3()).sub(FRONT.nozzle).normalize())).toBeCloseTo(1, 6);
   });
 });

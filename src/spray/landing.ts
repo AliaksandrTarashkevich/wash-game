@@ -35,6 +35,14 @@ const PAST = NEAR;
 const STRIP_STEP = 0.015;
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** How the player holds the lance this frame (spray/hand.ts). */
+export interface Hold {
+  /** How far along the view the player aims, eased across edges (AimDepth). Without it, to what the view meets now. */
+  at?: number;
+  /** The frame's length in seconds: over it a lobbed arc rises or flattens toward the one the spot needs (a walk). */
+  dt?: number;
+}
+
 /** A slice of the strip: how far above the stream's middle it flies, what it meets, and how far away. */
 interface Slice {
   at: number;
@@ -54,6 +62,8 @@ interface Slice {
  * water: aimed just over the top of the wall, the fan's lower edge washes the top while the middle of the spot is in
  * the air, and the slices above the top fly on over the wall.
  * `shapes`: the level's own hit test for what boxes can't describe (the pig's round body), tried along with the boxes.
+ * `hold.at`: how far along the view the point aimed at lies, the depth the hand eases to (AimDepth), so the stream
+ * sweeps across an edge rather than jumping. Without it, the aim is what the view meets now.
  */
 export function waterLanding(
   view: THREE.Ray,
@@ -63,11 +73,11 @@ export function waterLanding(
   tableR: number,
   footing?: Footing,
   shapes?: ShapeHit,
+  hold: Hold = {},
 ): Landing {
   // The boxes, and the level's own shapes if it has any: whichever the ray meets first.
   const cast = (ray: THREE.Ray) => nearer(ray, aim(ray, proxies, tableR, footing), shapes?.(ray) ?? null);
-  const seen = cast(view);
-  const aimed = onDiorama(seen) ? seen.point.clone() : view.at(passing(view, seen), new THREE.Vector3());
+  const aimed = view.at(hold.at ?? aimDistance(view, proxies, tableR, footing, shapes), new THREE.Vector3());
   const dir = aimed.clone().sub(nozzle).normalize();
 
   // The strip: upright and square to the stream, as the spot that washes it (sprayInputs in dirt/mask.ts).
@@ -146,6 +156,15 @@ function splashAround(point: THREE.Vector3, spread: THREE.Vector3, sheet: number
   const a = Math.max(-reach, (lo - n) * step - step / 2);
   const b = Math.min(reach, (hi - n) * step + step / 2);
   return { point: point.clone().addScaledVector(spread, (a + b) / 2), reach: (b - a) / 2 };
+}
+
+/**
+ * How far along the view the player aims: to what the view meets on the diorama; aimed past it, to where the view
+ * passes it.
+ */
+export function aimDistance(view: THREE.Ray, proxies: Proxy[], tableR: number, footing?: Footing, shapes?: ShapeHit): number {
+  const seen = nearer(view, aim(view, proxies, tableR, footing), shapes?.(view) ?? null);
+  return onDiorama(seen) ? seen.point.distanceTo(view.origin) : passing(view, seen);
 }
 
 /** Whether the camera's ray meets the diorama itself (or the desk right around its base). */

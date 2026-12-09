@@ -15,6 +15,11 @@ export const LOB = {
   near: 0.02,
   /** It should land at least this square on (cosine of the angle to the surface's normal), or a higher arc is tried. */
   square: 0.35,
+  /**
+   * How far on past the point it is aimed through the water is followed, in parts of its arc: the aim may be in the
+   * air, its depth still easing over an edge from something near to something far behind it (arcTo).
+   */
+  past: 2,
 };
 
 export interface Lob {
@@ -35,24 +40,52 @@ const bezier = (p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, s: numb
   return out.set(a * p0.x + b * p1.x + c * p2.x, a * p0.y + b * p1.y + c * p2.y, a * p0.z + b * p1.z + c * p2.z);
 };
 
-/** Follows the curve p0 → p2 (control point p1) in straight pieces; the first thing on it, if any. */
-export function traceArc(hits: MeshHit, p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, accept?: SourceFilter): { hit: RayHit | null } {
+/**
+ * Follows the curve p0 → p2 (control point p1) in straight pieces, on past p2 up to `until` (in parts of the curve: 1 is
+ * p2); the first thing on it, if any, and how far along the curve that is.
+ */
+export function traceArc(
+  hits: MeshHit,
+  p0: THREE.Vector3,
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  accept?: SourceFilter,
+  until = 1,
+): { hit: RayHit | null; s: number } {
+  const n = Math.ceil(LOB.segments * until - 1e-9);
   const a = p0.clone();
   const b = new THREE.Vector3();
   const ray = new THREE.Ray();
-  for (let i = 1; i <= LOB.segments; i++) {
-    bezier(p0, p1, p2, i / LOB.segments, b);
+  let s0 = 0;
+  for (let i = 1; i <= n; i++) {
+    const s1 = Math.min(until, i / LOB.segments);
+    bezier(p0, p1, p2, s1, b);
     const len = a.distanceTo(b);
     if (len > 1e-9) {
       ray.origin.copy(a);
       ray.direction.subVectors(b, a).divideScalar(len);
-      // The last piece runs a hair past the end, so the surface it ends on is found.
-      const hit = hits.raycast(ray, len + (i === LOB.segments ? 0.004 : 0), accept);
-      if (hit) return { hit };
+      // The piece ending at p2, and the last one, run a hair past their ends, so the surface they end on is found.
+      const hit = hits.raycast(ray, len + (i === n || i === LOB.segments ? 0.004 : 0), accept);
+      if (hit) return { hit, s: s0 + (s1 - s0) * Math.min(1, a.distanceTo(hit.point) / len) };
     }
     a.copy(b);
+    s0 = s1;
   }
-  return { hit: null };
+  return { hit: null, s: until };
+}
+
+/**
+ * The water's arc from the nozzle toward `to`, raised by `lift` (a share of the distance, as in LOB.lifts), and what
+ * it first meets: on the way there, or flying on past `to`, which may be in the air while the aim's depth eases over
+ * an edge. The control point is that of the part the water flies, so a stream drawn through it ends where it lands.
+ */
+export function arcTo(hits: MeshHit, nozzle: THREE.Vector3, to: THREE.Vector3, lift: number, accept?: SourceFilter): Lob {
+  const p1 = nozzle.clone().lerp(to, 0.5);
+  p1.y += lift * nozzle.distanceTo(to);
+  const { hit, s } = traceArc(hits, nozzle, p1, to, accept, 1 + LOB.past);
+  if (!hit) return { p0: nozzle.clone(), p1, p2: to.clone(), hit: null, lift };
+  // The stretch it flies, 0..s of the curve, is a curve of its own with this control point.
+  return { p0: nozzle.clone(), p1: nozzle.clone().lerp(p1, s), p2: hit.point.clone(), hit, lift };
 }
 
 /**
