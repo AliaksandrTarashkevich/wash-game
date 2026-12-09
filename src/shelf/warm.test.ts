@@ -1,0 +1,76 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { Fader, type LevelRig } from './rig';
+import { warmFlights } from './warm';
+
+/** A stand-in renderer that notes, at each draw, what it would draw and where. */
+function fakeRenderer(start: THREE.WebGLRenderTarget | null, scene: THREE.Scene, rigs: LevelRig[], shelf: { o: number }) {
+  let target = start;
+  const draws: { target: unknown; fades: number[]; shelf: number; culled: number; shadows: boolean }[] = [];
+  const calls: string[] = [];
+  const renderer = {
+    shadowMap: { needsUpdate: false },
+    getRenderTarget: () => target,
+    setRenderTarget: (t: THREE.WebGLRenderTarget | null) => {
+      target = t;
+    },
+    render: () => {
+      calls.push('render');
+      let culled = 0;
+      scene.traverse((o) => {
+        if (o.frustumCulled) culled++;
+      });
+      draws.push({ target, fades: rigs.map((r) => r.fade.value), shelf: shelf.o, culled, shadows: renderer.shadowMap.needsUpdate });
+      renderer.shadowMap.needsUpdate = false;
+    },
+    compile: () => {
+      calls.push('compile');
+      return new Set();
+    },
+  };
+  return { renderer, draws, calls, target: () => target };
+}
+
+function setup() {
+  const scene = new THREE.Scene();
+  const rigs = [0, 1].map(() => {
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    scene.add(root);
+    return { fade: new Fader(root) } as unknown as LevelRig;
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(), new THREE.MeshBasicMaterial());
+  sky.frustumCulled = false;
+  scene.add(sky);
+  rigs[0].fade.set(0);
+  const shelf = { o: 0, setOpacity(o: number) { this.o = o; } };
+  const buffer = new THREE.WebGLRenderTarget(4, 4);
+  const fake = fakeRenderer(null, scene, rigs, shelf);
+  const camera = new THREE.PerspectiveCamera();
+  return { scene, rigs, sky, shelf, buffer, fake, camera };
+}
+
+describe('readying the GPU for flights at load', () => {
+  it('draws everything into the game buffer, whole and then dithering, none of it culled, shadows too', () => {
+    const { scene, rigs, shelf, buffer, fake, camera } = setup();
+    warmFlights(fake.renderer as unknown as THREE.WebGLRenderer, scene, camera, buffer, rigs, shelf, 0);
+    expect(fake.draws).toEqual([
+      { target: buffer, fades: [1, 1], shelf: 1, culled: 0, shadows: true },
+      { target: buffer, fades: [0.5, 0.5], shelf: 0.5, culled: 0, shadows: true },
+    ]);
+    expect(fake.calls).toEqual(['render', 'compile', 'render', 'compile']);
+  });
+
+  it('leaves the scene as it found it, and the shadows to be drawn afresh', () => {
+    const { scene, rigs, sky, shelf, buffer, fake, camera } = setup();
+    warmFlights(fake.renderer as unknown as THREE.WebGLRenderer, scene, camera, buffer, rigs, shelf, 0);
+    expect(rigs.map((r) => r.fade.value)).toEqual([0, 1]);
+    expect(shelf.o).toBe(0);
+    expect(fake.target()).toBeNull();
+    expect(sky.frustumCulled).toBe(false);
+    scene.traverse((o) => {
+      if (o !== sky) expect(o.frustumCulled).toBe(true);
+    });
+    expect(fake.renderer.shadowMap.needsUpdate).toBe(true);
+  });
+});

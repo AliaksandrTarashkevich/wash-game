@@ -121,7 +121,7 @@ const rigs: LevelRig[] = await Promise.all(
   LEVELS.filter((l) => !tableOnly || l === level).map((l) => buildRig(l, { renderer, time, layers: dirtLayers, audio: () => sound.heard })),
 );
 /** When the levels were built and warmed, the frames could start and the first was drawn: ms since the page began loading (dev helper). */
-const startup = { built: performance.now(), warmed: 0, started: 0, drawn: 0 };
+const startup = { built: performance.now(), warming: 0, warmed: 0, started: 0, drawn: 0 };
 /** The level at the table (or the last one that was) and everything of it the game works with. */
 let rig = rigs.find((r) => r.level === level) ?? rigs[0];
 let diorama = rig.diorama;
@@ -1182,6 +1182,7 @@ void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500)
     }
     placeTurntables();
     // LOOKS: every level's world (applyLook) must be in the scene by now, so it warms with the rest.
+    startup.warming = performance.now();
     warmFlights(renderer, scene, camera, composer.inputBuffer, rigs, shelf, shelfOpacity(hub.mode, hub.progress));
     startup.warmed = performance.now();
   })
@@ -1354,7 +1355,7 @@ if (import.meta.env.DEV) {
         }));
       },
       /** When the levels were built and warmed, the frames could start and the first was drawn: ms since the page began loading. */
-      get startup(): { built: number; warmed: number; started: number; drawn: number; levels: number } {
+      get startup(): { built: number; warming: number; warmed: number; started: number; drawn: number; levels: number } {
         return { ...startup, levels: rigs.length };
       },
       /** Materials two figurines share: each must fade on its own, so there should be none. */
