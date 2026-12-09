@@ -1470,6 +1470,8 @@ if (import.meta.env.DEV) {
       soapPartAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
         s.foam.partAt(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
       soapAimed: () => s.aimedPart,
+      /** One part done with its step at once (SoapWash.snap): soaped, or rinsed clean; the next reading moves it on. */
+      soapSnap: (part: number) => s.snap(part),
       snapStage: () => s.snapAll(),
     });
   }
