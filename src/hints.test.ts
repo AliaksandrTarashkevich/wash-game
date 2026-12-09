@@ -211,6 +211,32 @@ describe('a hint at the moment it helps', () => {
     const h = new Hints(memory());
     expect(shows(run(h, 30, table({ at: 'shelf', picked: true })))).toEqual([]);
   });
+
+  it('on a level that soaps first, says so a second in, before anything else', () => {
+    const h = new Hints(memory());
+    const soap = table({ stage: 'soap' });
+    expect(shows(run(h, HINT_TIME.soap - 0.25, soap))).toEqual([]);
+    const changes = run(h, 0.5, soap);
+    expect(shows(changes)).toEqual(['soap']);
+    expect(changes[0]).toMatchObject({ text: { title: 'Soap first, then rinse', icon: 'foam' } });
+  });
+
+  it('never on a level without soap, and not once the rinse has begun', () => {
+    const h = new Hints(memory());
+    expect(shows(run(h, 30, table({ spraying: true })))).not.toContain('soap');
+    expect(h.isDone('soap')).toBe(false);
+    const rinsed = new Hints(memory());
+    expect(shows(run(rinsed, 30, table({ stage: 'rinse', spraying: true })))).not.toContain('soap');
+    expect(rinsed.isDone('soap')).toBe(true);
+  });
+
+  it('keeps V for the rinse: no water hint while the foam gun is on', () => {
+    const h = new Hints(memory());
+    for (const id of ['soap', 'turn', 'tilt'] as HintId[]) h.learn(id);
+    expect(shows(run(h, 90, table({ spraying: true, partsDone: 1, stage: 'soap' })))).toEqual([]);
+    expect(shows(run(h, 1, table({ spraying: true, partsDone: 1, stage: 'switch' })))).toEqual([]);
+    expect(shows(run(h, 1, table({ spraying: true, partsDone: 1, stage: 'rinse' })))).toEqual(['water']);
+  });
 });
 
 describe('one hint at a time, each once', () => {
@@ -349,6 +375,17 @@ describe('the animated pictures', () => {
     expect(iconPose('keyV', 0.05 * loop).tint).toBe(0);
     expect(iconPose('keyV', 0.3 * loop).tint).toBe(1);
     expect(iconPose('keyV', 1.3 * loop).tint).toBe(2);
+  });
+
+  it('spread the foam over the dirt first, then rinse it all off', () => {
+    const f = (u: number) => iconPose('foam', u * ICON_LOOP.foam).foam!;
+    expect(f(0.02)).toMatchObject({ soap: 0, rinse: 0 });
+    expect(f(0.3).soap).toBeGreaterThan(0);
+    expect(f(0.3).rinse).toBe(0);
+    expect(f(0.45)).toMatchObject({ soap: 1, rinse: 0, show: 1 });
+    expect(f(0.65).rinse).toBeGreaterThan(0);
+    expect(f(0.9)).toMatchObject({ rinse: 1, show: 1 });
+    expect(f(0.995).show).toBeLessThan(0.5);
   });
 
   it('click, and the pointer comes in, clicks with a ripple, and goes', () => {

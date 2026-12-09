@@ -4,13 +4,13 @@ import { WATER_ORDER } from './water/look';
  * Hints that show up once each, at the moment they help: a few seconds at the table without spraying; a while spraying
  * without turning the model, then without tilting or zooming it; the first part clean (or a minute in) without trying
  * another water; a big patch washed with the narrow jet; the first steps of a level you walk; the shelf with nobody
- * clicking. One at a time, with a quiet gap between, and never over the finale, the pause menu or a one-line toast.
+ * clicking; a level that soaps first (soap, then rinse). One at a time, with a quiet gap between, and never over the finale, the pause menu or a one-line toast.
  * A hint the player has seen, or whose trick the player found alone, never comes back: the browser remembers
  * (localStorage), and `?hints=reset` forgets.
  *
  * This file holds the rules and the words; hintCard.ts draws the card and wires it to the game.
  */
-export type HintId = 'walk' | 'spray' | 'pick' | 'turn' | 'fan' | 'tilt' | 'water';
+export type HintId = 'walk' | 'soap' | 'spray' | 'pick' | 'turn' | 'fan' | 'tilt' | 'water';
 
 /**
  * Where the game is, as the hints see it: washing at the table (turning a turntable, or walking a level as the tiny
@@ -24,6 +24,12 @@ export interface HintView {
   tilt: number;
   zoom: number;
 }
+
+/**
+ * The step of a level that soaps first: soap → switch (the short pause) → rinse → done. The same steps as SoapStep in
+ * the soap lane's soap/soap.ts (branch `soap-stage`), which main.ts passes on once that lands.
+ */
+export type HintStage = 'soap' | 'switch' | 'rinse' | 'done';
 
 /** What the game looks like to the hints, read a few times a second. */
 export interface HintInput {
@@ -41,10 +47,12 @@ export interface HintInput {
   water: string;
   /** A model was picked from the shelf before, on this visit or an earlier one. */
   picked: boolean;
+  /** On a level that soaps first, its step; left out on a level without soap. */
+  stage?: HintStage;
 }
 
 /** The little animated picture on a hint's card (hintCard.ts draws it). */
-export type HintIcon = 'click' | 'swipe' | 'tilt' | 'keyV' | 'key2' | 'wasd' | 'point';
+export type HintIcon = 'click' | 'swipe' | 'tilt' | 'keyV' | 'key2' | 'wasd' | 'point' | 'foam';
 
 /** A hint's words: a short title, and a line under it where keys in square brackets show as key caps ("[Q] [E]"). */
 export interface HintText {
@@ -65,6 +73,10 @@ export const HINTS: Record<HintId, HintSpec> = {
   walk: {
     at: ['walk'],
     text: { title: 'Go for a walk', detail: 'Walk with [W] [A] [S] [D] or the arrow keys', icon: 'wasd' },
+  },
+  soap: {
+    at: ['table', 'walk'],
+    text: { title: 'Soap first, then rinse', detail: 'Cover it all in foam, then the water rinses it off', icon: 'foam' },
   },
   spray: {
     at: ['table', 'walk'],
@@ -95,7 +107,7 @@ export const HINTS: Record<HintId, HintSpec> = {
 };
 
 /** Which hint goes first when several are due. */
-export const HINT_ORDER: HintId[] = ['walk', 'spray', 'pick', 'turn', 'fan', 'tilt', 'water'];
+export const HINT_ORDER: HintId[] = ['walk', 'soap', 'spray', 'pick', 'turn', 'fan', 'tilt', 'water'];
 
 /** A hint's words where the player is: a walked level says "Look around" rather than "Give it a spin". */
 export function hintText(id: HintId, at: HintPlace): HintText {
@@ -126,6 +138,8 @@ export const HINT_TIME = {
   fan: 4,
   /** After a walked level lands at the table. */
   walk: 1.5,
+  /** At the table of a level that soaps first, before the foam is all on. */
+  soap: 1,
   /** On the shelf with nobody picking a model. */
   pick: 8,
   /** Up on screen; it counts as seen after `seen`. */
@@ -293,6 +307,8 @@ export class Hints {
     if (s.picked) out.push(...this.learn('pick'));
     if (!at(s)) return;
     if (s.spraying) out.push(...this.learn('spray'));
+    // The water came on after the soap: the player has seen both steps.
+    if (s.stage === 'rinse' || s.stage === 'done') out.push(...this.learn('soap'));
     // A new place (landing at the table) moves the view by itself: only changes within one visit count.
     if (!same || !prev) return;
     this.moved.turn += Math.abs(wrap(s.view.turn - prev.view.turn));
@@ -320,6 +336,8 @@ export class Hints {
     switch (id) {
       case 'walk':
         return this.here >= T.walk;
+      case 'soap':
+        return s.stage === 'soap' && this.here >= T.soap;
       case 'spray':
         return this.here >= T.spray;
       case 'pick':
@@ -331,6 +349,8 @@ export class Hints {
       case 'tilt':
         return this.sprayed >= T.tilt && this.done.has('turn');
       case 'water':
+        // While the foam gun is on, V's water would only show later, in the rinse.
+        if (s.stage === 'soap' || s.stage === 'switch') return false;
         return this.here >= T.settle && (s.partsDone > 0 || this.table >= T.water);
     }
   }
@@ -363,7 +383,7 @@ const ease = (x: number) => {
 const pulse = (t: number, a: number, b: number, c: number, d: number) => (t < a || t > d ? 0 : t < b ? ease((t - a) / (b - a)) : t <= c ? 1 : 1 - ease((t - c) / (d - c)));
 
 /** Seconds one loop of each icon's animation takes. */
-export const ICON_LOOP: Record<HintIcon, number> = { click: 1.4, swipe: 2, tilt: 4, keyV: 1.5, key2: 1.5, wasd: 2.4, point: 2 };
+export const ICON_LOOP: Record<HintIcon, number> = { click: 1.4, swipe: 2, tilt: 4, keyV: 1.5, key2: 1.5, wasd: 2.4, point: 2, foam: 3.2 };
 
 /** How far apart the two fingertips rest on the pad, from its middle, in icon px; and how far they travel. */
 export const FINGERS = { gap: 7, swipe: 11, tilt: 7, pinch: 8 } as const;
@@ -380,6 +400,11 @@ export interface IconPose {
   press?: number;
   /** The pointer: how far it has come in (0 away … 1 on the model), its press, and its ripple's age 0–1 (null: none). */
   pointer?: { in: number; press: number; ripple: number | null };
+  /**
+   * A dirty patch: how far the foam has spread over it, and how far the water has rinsed it, 0 … 1 from the left; and
+   * how much of it shows (it fades out and back in where the loop starts again).
+   */
+  foam?: { soap: number; rinse: number; show: number };
 }
 
 /**
@@ -431,5 +456,8 @@ export function iconPose(icon: HintIcon, t: number): IconPose {
       const ripple = u >= 0.46 && u < 0.86 ? (u - 0.46) / 0.4 : null;
       return { pointer: { in: u < 0.86 ? come : 1 - ease((u - 0.86) / 0.14), press, ripple } };
     }
+    case 'foam':
+      // Foam spreads over the dirty patch, rests a beat, then the water rinses foam and dirt off; the clean patch rests.
+      return { foam: { soap: ease((u - 0.06) / 0.34), rinse: ease((u - 0.48) / 0.32), show: u < 0.04 ? ease(u / 0.04) : 1 - ease((u - 0.94) / 0.06) } };
   }
 }

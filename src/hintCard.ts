@@ -29,7 +29,7 @@ const CARD = {
 /** Seconds the card takes to fade in or out (CSS transition). */
 const FADE = 0.35;
 /** With reduced motion the picture holds still at this share of its loop: the key down, the fingers on their way. */
-const STILL: Record<HintIcon, number> = { click: 0.3, swipe: 0.3, tilt: 0.2, keyV: 0.3, key2: 0.3, wasd: 0.12, point: 0.5 };
+const STILL: Record<HintIcon, number> = { click: 0.3, swipe: 0.3, tilt: 0.2, keyV: 0.3, key2: 0.3, wasd: 0.12, point: 0.5, foam: 0.66 };
 
 // The card's own styles, kept here rather than in index.html so this file is the whole of it. Colors and fonts follow
 // the rest of the HUD (index.html's --ink and --round).
@@ -282,6 +282,99 @@ function pointer(ctx: CanvasRenderingContext2D, p: NonNullable<IconPose['pointer
   ctx.restore();
 }
 
+/** The soap hint's patch (icon px), its colours, and its foam: bubbles across and down it (0–1) and how big (icon px). */
+const PATCH = { x: 9, y: 14, w: 58, h: 32, r: 8, dirty: '#8a6a4a', speck: '#6f5139', clean: '#f4c7a1', bubble: '#bcd7ea' };
+const BUBBLES: [number, number, number][] = [
+  [0.08, 0.3, 5],
+  [0.12, 0.75, 6],
+  [0.22, 0.45, 5.5],
+  [0.3, 0.15, 4.5],
+  [0.34, 0.8, 5],
+  [0.42, 0.42, 6.5],
+  [0.5, 0.12, 4],
+  [0.55, 0.72, 5.5],
+  [0.64, 0.35, 5],
+  [0.7, 0.85, 4.5],
+  [0.76, 0.18, 5.5],
+  [0.84, 0.55, 6],
+  [0.92, 0.25, 4.5],
+  [0.94, 0.8, 5],
+];
+
+/** A dirty patch: foam spreads over it from the left, then the water rinses foam and dirt off together. */
+function foam(ctx: CanvasRenderingContext2D, f: NonNullable<IconPose['foam']>): void {
+  const P = PATCH;
+  const rx = P.x + P.w * f.rinse;
+  ctx.save();
+  ctx.globalAlpha = f.show;
+  ctx.save();
+  box(ctx, P.x, P.y, P.w, P.h, P.r);
+  ctx.clip();
+  ctx.fillStyle = P.dirty;
+  ctx.fillRect(P.x, P.y, P.w, P.h);
+  ctx.fillStyle = P.speck;
+  for (const [bx, by, br] of BUBBLES) {
+    ctx.beginPath();
+    ctx.arc(P.x + (1 - bx) * P.w, P.y + (1 - by) * P.h, br * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = P.clean;
+  ctx.fillRect(P.x, P.y, rx - P.x, P.h);
+  // Each bubble pops in as the foam passes it, and is gone where the water has been.
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = P.bubble;
+  ctx.lineWidth = 1.2;
+  for (const [bx, by, br] of BUBBLES) {
+    const x = P.x + bx * P.w;
+    const grow = Math.min(1, Math.max(0, (f.soap * 1.1 - bx) / 0.1));
+    if (grow <= 0 || x < rx) continue;
+    ctx.beginPath();
+    ctx.arc(x, P.y + by * P.h, br * grow, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // The water at the rinse's front: a wavy band, and a few drops thrown ahead of it.
+  if (f.rinse > 0 && f.rinse < 1) {
+    ctx.fillStyle = BLUE;
+    ctx.globalAlpha = 0.85 * f.show;
+    ctx.beginPath();
+    ctx.moveTo(rx - 5, P.y);
+    for (let y = 0; y <= P.h; y += 4) ctx.lineTo(rx + 1.5 * Math.sin(y * 0.5 + f.rinse * 20), P.y + y);
+    ctx.lineTo(rx - 5, P.y + P.h);
+    ctx.closePath();
+    ctx.fill();
+    for (const [dx, dy] of [
+      [5, 8],
+      [8, 19],
+      [4.5, 27],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(rx + dx, P.y + dy, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = f.show;
+  }
+  ctx.restore();
+  box(ctx, P.x, P.y, P.w, P.h, P.r);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  // Clean: a little glint.
+  if (f.rinse >= 1) {
+    ctx.translate(P.x + P.w - 11, P.y + 9);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const r = i % 2 === 0 ? 5 : 1.4;
+      ctx.lineTo(r * Math.sin(a), -r * Math.cos(a));
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 /** A green tick in a circle, popping in: the player did what the hint said. `age` in seconds. */
 function tick(ctx: CanvasRenderingContext2D, age: number): void {
   const k = Math.min(1, age / 0.3);
@@ -354,6 +447,9 @@ export function drawIcon(ctx: CanvasRenderingContext2D, icon: HintIcon, t: numbe
     }
     case 'point':
       pointer(ctx, pose.pointer!);
+      break;
+    case 'foam':
+      foam(ctx, pose.foam!);
       break;
   }
   ctx.restore();
