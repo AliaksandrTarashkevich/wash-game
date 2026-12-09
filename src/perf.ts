@@ -82,6 +82,9 @@ export function estimateCost(q: Quality): number {
  * - Frames at full speed: up a rung. A fast display shows its headroom as frames under 12 ms (three seconds of them).
  *   A 60 Hz display never gets past 16.7 ms, so after a few steady seconds it simply tries the next rung, goes back
  *   if that was too much, and then waits twice as long before trying again. Once a try holds, back to five seconds.
+ * - While the stream is on, it only goes down: no tries, no climbing, and a cut that didn't help waits to be undone.
+ *   The player is watching the wall then, and any change of rung changes the light (the effects fade, see
+ *   qualityFade.ts, but they still fade). The seconds keep counting, so the climb comes once the stream is off.
  * The first two seconds (shaders compiling) and any second with a sudden long pause or frames under 2 fps (a hidden
  * or throttled tab) don't count.
  */
@@ -107,6 +110,8 @@ export class QualityGovernor {
   private cut: { from: number; before: number } | null = null;
   /** Frame time at which a cut made no difference; no cuts while frames stay there. */
   private stuckAt: number | null = null;
+  /** A cut that made no difference while the stream was on: the rung to go back to once it is off. */
+  private restore: number | null = null;
 
   constructor(ladder: Ladder) {
     this.ladder = ladder;
@@ -116,8 +121,11 @@ export class QualityGovernor {
     return this.ladder.levels[this.level];
   }
 
-  /** Milliseconds since the previous frame. Returns the new quality when it should change, else null. */
-  frame(intervalMs: number): Quality | null {
+  /**
+   * Milliseconds since the previous frame, and whether the stream is on. Returns the new quality when it should
+   * change, else null.
+   */
+  frame(intervalMs: number, spraying = false): Quality | null {
     // A pause is one sudden long frame, or frames under 2 fps (a page throttled in the background). A GPU that
     // runs 2–5 fps on every frame still needs cuts.
     if (intervalMs > 500 || (intervalMs > 200 && intervalMs > 4 * this.lastMs)) this.paused = true;
@@ -145,7 +153,20 @@ export class QualityGovernor {
     if (cut && avg > cut.before * 0.9) {
       this.stuckAt = cut.before;
       this.slow = 0;
+      if (spraying) {
+        this.restore = cut.from;
+        return null;
+      }
       return this.set(cut.from);
+    }
+    // A useless cut kept while the stream was on is undone once it is off.
+    if (this.restore !== null && !spraying) {
+      const to = this.restore;
+      this.restore = null;
+      if (to < this.level) {
+        this.slow = 0;
+        return this.set(to);
+      }
     }
     if (avg > SLOW_MS) {
       this.quick = 0;
@@ -160,6 +181,7 @@ export class QualityGovernor {
       if (this.stuckAt !== null && avg <= this.stuckAt * 1.1) return null;
       const next = this.cutTo(avg);
       if (next === null) return null;
+      this.restore = null;
       this.cut = { from: this.level, before: avg };
       return this.set(next);
     }
@@ -172,7 +194,7 @@ export class QualityGovernor {
     }
     this.quick = avg < QUICK_MS ? this.quick + 1 : 0;
     this.steady = avg <= STEADY_MS ? this.steady + 1 : 0;
-    if (this.level === 0) return null;
+    if (this.level === 0 || spraying) return null;
     if (this.quick >= 3) return this.set(this.level - 1);
     if (this.steady >= this.wait) {
       this.tried = { from: this.level, at: this.windows };

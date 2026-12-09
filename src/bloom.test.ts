@@ -27,4 +27,19 @@ describe('SwitchableBloom', () => {
     expect(blur).toHaveBeenCalledOnce();
     expect(bloom.intensity).toBeCloseTo(0.55);
   });
+
+  it('fades: its glow scales with its strength, and its passes run until it reaches zero', () => {
+    const bloom = new SwitchableBloom({ intensity: 0.55, mipmapBlur: true });
+    const blur = vi.spyOn(bloom.mipmapBlurPass, 'render').mockImplementation(() => {});
+    vi.spyOn(bloom.luminancePass, 'render').mockImplementation(() => {});
+    bloom.strength = 0.25;
+    expect(bloom.intensity).toBeCloseTo(0.55 * 0.25);
+    expect(bloom.active).toBe(true);
+    bloom.update(renderer, input);
+    expect(blur).toHaveBeenCalledOnce();
+    bloom.strength = 0;
+    expect(bloom.active).toBe(false);
+    bloom.update(renderer, input);
+    expect(blur).toHaveBeenCalledOnce();
+  });
 });

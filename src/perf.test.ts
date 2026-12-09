@@ -17,12 +17,19 @@ function gpu(cssW: number, cssH: number, slower = 1): (q: Quality) => number {
  * Plays `secs` seconds on a display refreshing at `hz`, each frame taking `frameMs` of the current quality.
  * Returns every switch the governor made: when (seconds) and to which rung of the ladder.
  */
-function play(g: QualityGovernor, frameMs: (q: Quality) => number, secs: number, hz = 60): { t: number; level: number }[] {
+function play(
+  g: QualityGovernor,
+  frameMs: (q: Quality) => number,
+  secs: number,
+  hz = 60,
+  /** Whether the stream is on at `t` seconds into this play. */
+  spraying: (t: number) => boolean = () => false,
+): { t: number; level: number }[] {
   const switches: { t: number; level: number }[] = [];
   for (let t = 0; t < secs * 1000; ) {
     const interval = Math.max(1000 / hz, frameMs(g.quality));
     t += interval;
-    if (g.frame(interval)) switches.push({ t: t / 1000, level: g.level });
+    if (g.frame(interval, spraying(t / 1000))) switches.push({ t: t / 1000, level: g.level });
   }
   return switches;
 }
@@ -152,5 +159,50 @@ describe('QualityGovernor', () => {
     expect(back.t - firstTry.t).toBeLessThan(3);
     expect(secondTry.level).toBe(0);
     expect(secondTry.t - back.t).toBeGreaterThan(10);
+  });
+});
+
+describe('QualityGovernor while the stream is on', () => {
+  // Full quality takes 21 ms a frame on a 60 Hz display; everything else fits in 60 fps.
+  const edge = (q: Quality) => (q.ao === 'high' ? 21 : 15);
+
+  it('still cuts while the stream is on, but tries no better rung until it is off', () => {
+    const g = fresh();
+    const during = play(g, edge, 45, 60, () => true);
+    expect(during.map(({ level }) => level)).toEqual([2]);
+    // The steady seconds while spraying count: the first try comes right after the stream stops.
+    const after = play(g, edge, 3);
+    expect(after.map(({ level }) => level)).toEqual([1]);
+  });
+
+  it('climbs on a fast display only once the stream is off', () => {
+    const g = fresh();
+    play(g, gpu(1512, 900, 3), 30);
+    expect(g.level).toBeGreaterThan(0);
+    const from = g.level;
+    expect(play(g, gpu(788, 840), 20, 120, () => true)).toEqual([]);
+    expect(g.level).toBe(from);
+    expect(play(g, gpu(788, 840), 5, 120).length).toBeGreaterThan(0);
+    expect(g.level).toBeLessThan(from);
+  });
+
+  it('keeps a cut that did not speed frames up while the stream is on, and undoes it once the stream is off', () => {
+    const g = fresh();
+    const during = play(g, () => 33.3, 30, 60, () => true);
+    expect(during).toHaveLength(1);
+    expect(g.level).toBeGreaterThan(0);
+    expect(play(g, () => 33.3, 5).map(({ level }) => level)).toEqual([0]);
+    // And it stays there: frames that slow for another reason buy no cuts.
+    expect(play(g, () => 33.3, 30)).toEqual([]);
+  });
+
+  it('goes back from a try that turns out too slow even while the stream is on', () => {
+    const g = fresh();
+    play(g, edge, 4);
+    expect(g.level).toBe(2);
+    // Tries climb back to full quality, which is too slow; the stream comes on right then.
+    for (let t = 0; g.level !== 0 && t < 60; t += 0.5) play(g, edge, 0.5);
+    expect(g.level).toBe(0);
+    expect(play(g, edge, 20, 60, () => true).map(({ level }) => level)).toEqual([1]);
   });
 });
