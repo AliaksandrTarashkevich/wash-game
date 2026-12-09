@@ -236,10 +236,15 @@ export class Hud {
     this.hintTimer = window.setTimeout(() => this.hint.classList.remove('on'), HINT_MS);
   }
 
-  /** On the shelf (the title screen and hub) the washing HUD steps aside; `pick` shows a pointer over something to click. */
+  /**
+   * On the shelf (the title screen and hub) the washing HUD steps aside: it fades out of sight (index.html) and is out
+   * of reach at once, so Tab and screen readers skip the parts list and the nozzle buttons. `pick` shows a pointer
+   * over something to click.
+   */
   setShelf(on: boolean, pick = false): void {
     document.body.classList.toggle('shelf', on);
     document.body.classList.toggle('pick', on && pick);
+    for (const el of [this.card, this.list, this.score, this.bar, this.compare, this.end, this.reticle]) el.inert = on;
   }
 
   /** While the level ends, the nozzle bar and the reticle step aside and the cursor comes back. */

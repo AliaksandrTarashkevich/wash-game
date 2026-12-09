@@ -79,7 +79,9 @@
   .nozzles kbd {
     position: absolute; top: 5px; right: 7px; font: 600 10px var(--round); opacity: 0.5;
   }
-  body.ending .nozzles, body.ending .reticle { opacity: 0; pointer-events: none; transition: opacity 0.4s; }
+  body.ending .nozzles, body.ending .reticle {
+    opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.4s, visibility 0.4s;
+  }
   body.ending canvas { cursor: default; }
   .compare {
     position: fixed; width: 44px; margin-left: -22px; display: none; cursor: ew-resize; touch-action: none;
@@ -137,10 +139,11 @@
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes rise-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   @keyframes star-pop { 0% { transform: scale(0.3); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
-  /* The shelf: the title screen and hub. The washing HUD steps aside; the plaques are in the 3D picture. */
-  .hud, .parts, .score, .nozzles { transition: opacity 0.4s; }
+  /* The shelf: the title screen and hub. The washing HUD steps aside, out of sight once it has faded and out of reach
+     at once (hud.setShelf makes it inert); the plaques are in the 3D picture. */
+  .hud, .parts, .score, .nozzles { transition: opacity 0.4s, visibility 0.4s; }
   body.shelf .hud, body.shelf .parts, body.shelf .score, body.shelf .nozzles, body.shelf .reticle, body.shelf .compare,
-  body.shelf .end { opacity: 0; pointer-events: none; }
+  body.shelf .end { opacity: 0; visibility: hidden; pointer-events: none; }
   body.shelf canvas { cursor: default; }
   body.shelf.pick canvas { cursor: pointer; }
   #hint .shelf-keys, body.shelf #hint .play-keys { display: none; }
