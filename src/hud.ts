@@ -31,12 +31,40 @@ function iconStyle(icon: number, s: number = ICONS.shown): string {
 const HINT_MS = 6000;
 
 /** The end card and the before/after handle, in CSS px, for drawInto. Keep in step with index.html. */
-const END = { w: 440, h: 188, bottom: 16, star: 52, starGap: 6, labelTop: 112 };
-/** The end card's buttons, left to right: label and color. Keep in step with index.html. */
+const END = { w: 460, h: 188, bottom: 16, star: 52, starGap: 6, labelTop: 112, button: { w: 136, h: 44, gap: 10, icon: 18, iconGap: 6, lip: 3 } };
+/**
+ * Small line icons drawn in the button's text color, as SVG paths on a 24 px square: one stroke for all three, so they
+ * read as one set. The same path draws the button on the page and in a screenshot (Path2D).
+ */
+export const GLYPH = {
+  /** A circle with an arrow at the top: round again. */
+  again: 'M19.05 10.43A7.5 7.5 0 1 1 13.3 5.61M11.2 2.4L14.4 5.6L11.2 8.8',
+  /** A camera: its body with the viewfinder hump, and the lens. */
+  photo: 'M3.5 10a2.5 2.5 0 0 1 2.5-2.5h2.5l1.5-2.5h4l1.5 2.5h2.5a2.5 2.5 0 0 1 2.5 2.5v6.5a2.5 2.5 0 0 1-2.5 2.5h-12a2.5 2.5 0 0 1-2.5-2.5zM15.2 13a3.2 3.2 0 1 1-6.4 0a3.2 3.2 0 1 1 6.4 0',
+  /** A shelf on two legs with a little diorama standing on it. */
+  shelf: 'M3 15h18M5.5 15v4.5M18.5 15v4.5M8 15V9.5A1.5 1.5 0 0 1 9.5 8h5A1.5 1.5 0 0 1 16 9.5V15',
+} as const;
+export const GLYPH_STROKE = 2.4;
+/** An icon of GLYPH as inline SVG, colored by the text around it. */
+export const glyphSvg = (d: string) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${GLYPH_STROKE}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+/** Strokes an icon of GLYPH into a 2D canvas: `size` px square, its top left at (x, y). */
+export function drawGlyph(ctx: CanvasRenderingContext2D, d: string, x: number, y: number, size: number, color: string): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 24, size / 24);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = GLYPH_STROKE;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke(new Path2D(d));
+  ctx.restore();
+}
+/** The end card's buttons, left to right: class, label, fill, text and icon color, icon. Keep in step with index.html. */
 const END_BUTTONS = [
-  ['Wash again', '#d9ecf8'],
-  ['Save photo', '#f6e3cc'],
-  ['Put on shelf', '#dcefd2'],
+  { cls: 'again', label: 'Wash again', fill: '#2678b8', ink: '#ffffff', glyph: GLYPH.again },
+  { cls: 'photo', label: 'Save photo', fill: '#f6c453', ink: '#5a3622', glyph: GLYPH.photo },
+  { cls: 'shelf', label: 'Put on shelf', fill: '#2a8452', ink: '#ffffff', glyph: GLYPH.shelf },
 ] as const;
 
 /** Points as the score card shows them. */
@@ -150,7 +178,7 @@ export class Hud {
     this.end.innerHTML = `
       <div class="stars"><span class="star"></span><span class="star"></span><span class="star"></span></div>
       <div class="pts"></div>
-      <div class="buttons"><button type="button" class="again">Wash again</button><button type="button" class="photo">Save photo</button><button type="button" class="shelf">Put on shelf</button></div>`;
+      <div class="buttons">${END_BUTTONS.map((b) => `<button type="button" class="${b.cls}">${glyphSvg(b.glyph)}<span>${b.label}</span></button>`).join('')}</div>`;
     (this.end.querySelector('.again') as HTMLButtonElement).addEventListener('click', () => this.onAgain?.());
     (this.end.querySelector('.photo') as HTMLButtonElement).addEventListener('click', () => this.onPhoto?.());
     (this.end.querySelector('.shelf') as HTMLButtonElement).addEventListener('click', () => this.onShelf?.());
@@ -385,24 +413,41 @@ export class Hud {
       const sy = Math.floor(icon / ICONS.cols) * ICONS.cell;
       if (this.icons.complete) ctx.drawImage(this.icons, sx, sy, ICONS.cell, ICONS.cell, x + (w - row) / 2 + i * (st + END.starGap * s), y + 14 * s, st, st);
     }
+    ctx.save();
     ctx.fillStyle = '#6b4630';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `bold ${22 * s}px ${FONT}`;
     ctx.fillText(`${formatPoints(this.endCard.points)} points`, x + w / 2, y + 92 * s);
-    const bw = 128 * s;
-    const gap = 10 * s;
-    const bh = 44 * s;
+    // The buttons: a bright fill with a darker lip along the bottom, an icon and the label centered together.
+    const b = END.button;
+    const bw = b.w * s;
+    const gap = b.gap * s;
+    const bh = b.h * s;
     const by = y + h - 18 * s - bh;
-    END_BUTTONS.forEach(([text, bg], i) => {
+    ctx.font = `bold ${15 * s}px ${FONT}`;
+    ctx.textAlign = 'start';
+    END_BUTTONS.forEach((button, i) => {
       const bx = x + w / 2 - (END_BUTTONS.length * bw + (END_BUTTONS.length - 1) * gap) / 2 + i * (bw + gap);
-      ctx.fillStyle = bg;
+      ctx.save();
+      ctx.shadowColor = 'rgba(120, 60, 30, 0.16)';
+      ctx.shadowBlur = 8 * s;
+      ctx.shadowOffsetY = 3 * s;
+      ctx.fillStyle = button.fill;
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, 16 * s);
       ctx.fill();
-      ctx.fillStyle = '#6b4630';
-      ctx.font = `bold ${15 * s}px ${FONT}`;
-      ctx.fillText(text, bx + bw / 2, by + bh / 2 + 1 * s);
+      ctx.restore();
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.fillRect(bx, by + bh - b.lip * s, bw, b.lip * s);
+      ctx.restore();
+      const tw = ctx.measureText(button.label).width;
+      const left = bx + (bw - (b.icon * s + b.iconGap * s + tw)) / 2;
+      drawGlyph(ctx, button.glyph, left, by + (bh - b.icon * s) / 2 - 1 * s, b.icon * s, button.ink);
+      ctx.fillStyle = button.ink;
+      ctx.fillText(button.label, left + (b.icon + b.iconGap) * s, by + bh / 2);
     });
     ctx.restore();
   }
