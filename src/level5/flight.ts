@@ -15,6 +15,8 @@ export interface Flight {
 export const FLY_IN: Flight = { lift: 0.75, twirl: 1 };
 export const FLY_OUT: Flight = { lift: 0.9, twirl: 1 };
 export const FLY_BACK: Flight = { lift: 0.45, twirl: 0 };
+/** From the rack to the show round the stand, at the end: a calm arc, no twirl. */
+export const FLY_SHOW: Flight = { lift: 0.55, twirl: 0 };
 
 const AXIS = new THREE.Vector3(0, 1, 0);
 const twirlQ = new THREE.Quaternion();

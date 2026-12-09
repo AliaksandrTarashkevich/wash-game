@@ -8,9 +8,9 @@ import { TABLE } from '../props';
 import type { Hit } from '../spray/aim';
 import { MeshHit } from '../spray/meshHit';
 import { DISH_PAINT, DISH_START, glaze, restCentre, restMatrix } from './dirt';
-import { flightPose, FLY_BACK, FLY_IN, FLY_OUT, settle } from './flight';
+import { flightPose, FLY_BACK, FLY_IN, FLY_OUT, FLY_SHOW, settle } from './flight';
 import { dishTexture } from './patterns';
-import { pilePoses, pose, rackPoses, STAND, standPose, type Pose } from './places';
+import { pilePoses, pose, rackPoses, showPose, showPoses, STAND, standPose, type Pose, type ShowSpot } from './places';
 import { buildDish, DISHES, type DishId, type Profile } from './shapes';
 import { DishVoice } from './sounds';
 import { buildStand } from './stand';
@@ -25,8 +25,9 @@ const LOOK = { base: 'wood', backdrop: 'kitchen', worlds: [] } as const;
 /**
  * Level 5: the washing-up. A set of dishes waits dirty in a pile on the kitchen counter. One at a time a dish flies to
  * the stand in the middle of the turntable; washed clean it squeaks, sparkles and flies to the drying rack, and the
- * next one flies in. After the sixth, the big plate with a picture under its gravy, the rack gleams. No timer, nothing
- * to fail: a calm one.
+ * next one flies in. After the sixth, the big plate with a picture under its gravy, the set gathers round the stand,
+ * the big plate back in the middle, and a gleam passes over it: the replay and the before/after line cross the whole
+ * set. No timer, nothing to fail: a calm one.
  */
 export const dishes: Level = {
   id: 'dishes',
@@ -74,6 +75,8 @@ interface Dish {
   stand: Pose & { lips: [number, number] };
   pile: Pose;
   rack: Pose;
+  /** Where it shows at the end, in turntable space; null: back on the stand (the big plate). */
+  show: Pose | null;
   /** How big it is, 0–1, for its sounds. */
   size: number;
 }
@@ -95,6 +98,7 @@ function build(kit: LevelKit): Diorama {
   const profiles = Object.fromEntries(shapes.map((s) => [s.spec.id, s.profile])) as Record<DishId, Profile>;
   const piles = pilePoses(profiles);
   const racks = rackPoses(profiles);
+  const shows = showPoses(profiles);
   const biggest = Math.max(...shapes.map((s) => s.profile.radius));
   const list: Dish[] = shapes.map((shape, k) => {
     const map = dishTexture(shape, PATTERN_SIZE[shape.spec.id], 8);
@@ -124,6 +128,7 @@ function build(kit: LevelKit): Diorama {
       stand: standPose(shape.profile),
       pile: piles[shape.spec.id],
       rack: racks[shape.spec.id],
+      show: shape.spec.id === 'bigPlate' ? null : shows[shape.spec.id],
       size: shape.profile.radius / biggest,
     };
   });
@@ -182,7 +187,7 @@ function build(kit: LevelKit): Diorama {
     uDishRect: { value: dirt.atlas.uv },
     uDishAtlas: { value: new THREE.Vector2(dirt.atlas.width, dirt.atlas.height) },
   });
-  /** The rack's gleam: a band of light passing along the clean dishes in it (addGleam). */
+  /** The end's gleam: a band of light passing over the clean set, gathered round the stand (addGleam). */
   const gleam = { value: new THREE.Vector2(-10, 0) };
   list.forEach((d, k) => {
     for (const r of d.rest) attachDirt(r, dishSpace);
@@ -198,23 +203,41 @@ function build(kit: LevelKit): Diorama {
   const standHits = new MeshHit([{ mesh: stand.plinth, key: null }], root);
   const voice = new DishVoice(() => kit.audio());
   const seq = new Sequence(list.length);
-  /** Seconds since each dish landed on the stand (its settle), and since the set was done (the rack's gleam). */
+  /** Seconds since each dish landed on the stand (its settle), and since the set gathered (the end's gleam). */
   const landed = list.map(() => Infinity);
   let gleamT = -1;
+  /** Seconds since the gather began (the set flying from the rack to show round the stand), or -1 before it. */
+  let gatherT = -1;
+  /** Where each dish was when "Wash again" sent it back to the pile, in world space (null: from the rack). */
+  const backFrom: (Pose | null)[] = list.map(() => null);
   let seeded = false;
   const restored = new Set<number>();
   const lips: [number, number] = [...list[0].stand.lips];
 
+  // The gather at the end: a beat with the rack full, then the set flies to the turntable one after another (the mug
+  // after its saucer, to land on it), the big plate last, back onto the stand; it rests there through the replay and
+  // the card.
+  const GATHER = { pause: 0.5, stagger: 0.2, fly: 1.1, rest: 0.6 };
+  const GATHER_ORDER: DishId[] = ['pan', 'bowl', 'saucer', 'mug', 'plate', 'bigPlate'];
+  const gatherAt = list.map((d) => GATHER.pause + GATHER_ORDER.indexOf(d.id) * GATHER.stagger);
+  const GATHER_FOR = Math.max(...gatherAt) + GATHER.fly + GATHER.rest;
+  const BIG = list.findIndex((d) => d.id === 'bigPlate');
+  /** How far dish k is on its way to the show, 0–1 (0 before it leaves the rack); -1 while there's no gather. */
+  const gathered = (k: number) => (gatherT < 0 ? -1 : THREE.MathUtils.clamp((gatherT - gatherAt[k]) / GATHER.fly, 0, 1));
+
   // Where each dish stands now, by its stage.
   const tmp = pose(new THREE.Vector3(), new THREE.Quaternion());
-  const standWorld = (d: Dish) => {
+  /** A pose in turntable space, in world space (the kitchen's, where the dishes fly). */
+  const toWorld = (local: Pose) => {
     root.updateWorldMatrix(true, false);
-    const m = new THREE.Matrix4().compose(d.stand.p, d.stand.q, new THREE.Vector3(1, 1, 1)).premultiply(root.matrixWorld);
+    const m = new THREE.Matrix4().compose(local.p, local.q, new THREE.Vector3(1, 1, 1)).premultiply(root.matrixWorld);
     const p = new THREE.Vector3();
     const q = new THREE.Quaternion();
     m.decompose(p, q, new THREE.Vector3());
     return pose(p, q);
   };
+  const standWorld = (d: Dish) => toWorld(d.stand);
+  const showOf = (d: Dish) => d.show ?? d.stand;
   /**
    * Whether the dishes off the turntable may go into the kitchen yet: not before the first frame. The engine compiles
    * the kitchen's shaders before it has made the dirt the dishes' materials read, so until then they wait off stage.
@@ -240,10 +263,20 @@ function build(kit: LevelKit): Diorama {
       tmp.q.copy(d.stand.q);
       put(d, root, tmp);
     } else if (s === 'waiting') put(d, KITCHEN.dishes, d.pile);
-    else if (s === 'away') put(d, KITCHEN.dishes, d.rack);
-    else if (s === 'in') put(d, KITCHEN.dishes, flightPose(d.pile, standWorld(d), t, FLY_IN, tmp));
+    else if (s === 'away') {
+      const u = gathered(k);
+      if (u <= 0) put(d, KITCHEN.dishes, d.rack);
+      else if (u < 1) put(d, KITCHEN.dishes, flightPose(d.rack, toWorld(showOf(d)), u, FLY_SHOW, tmp));
+      else {
+        const at = showOf(d);
+        tmp.p.copy(at.p);
+        tmp.p.y -= settle(gatherT - gatherAt[k] - GATHER.fly);
+        tmp.q.copy(at.q);
+        put(d, root, tmp);
+      }
+    } else if (s === 'in') put(d, KITCHEN.dishes, flightPose(d.pile, standWorld(d), t, FLY_IN, tmp));
     else if (s === 'out') put(d, KITCHEN.dishes, flightPose(standWorld(d), d.rack, t, FLY_OUT, tmp));
-    else put(d, KITCHEN.dishes, flightPose(d.rack, d.pile, t, FLY_BACK, tmp));
+    else put(d, KITCHEN.dishes, flightPose(backFrom[k] ?? d.rack, d.pile, t, FLY_BACK, tmp));
   };
   const placeAll = () => list.forEach((_, k) => place(k));
 
@@ -263,7 +296,8 @@ function build(kit: LevelKit): Diorama {
 
   /** The lips slide to hold the dish on the stand (or the one coming); returns whether they still move. */
   const slideLips = (dt: number) => {
-    const k = seq.current;
+    // At the end the lips hold the big plate, back on the stand.
+    const k = seq.current ?? (gatherT >= 0 ? BIG : null);
     if (k === null) return false;
     const target = list[k].stand.lips;
     let moving = false;
@@ -279,7 +313,7 @@ function build(kit: LevelKit): Diorama {
   const GLEAM_FOR = 1.6;
   const showGleam = (t: number) => {
     const u = Math.min(1, Math.max(0, t / GLEAM_FOR));
-    gleam.value.set(THREE.MathUtils.lerp(0.5, 2.8, u), Math.sin(Math.PI * u) * 0.75);
+    gleam.value.set(THREE.MathUtils.lerp(-1.7, 1.9, u), Math.sin(Math.PI * u) * 0.9);
   };
 
   /** From a dish's rest pose to where it stands now, in turntable space (Diorama.moved). */
@@ -295,6 +329,16 @@ function build(kit: LevelKit): Diorama {
   root.updateMatrixWorld(true);
 
   const invRay = new THREE.Ray();
+  /** Where a ray meets dish k as it stands now, in turntable space, or null. */
+  const dishHit = (k: number, ray: THREE.Ray) => {
+    const m = movedOf(k);
+    invRay.copy(ray).applyMatrix4(m.clone().invert());
+    const h = hits.raycast(invRay, Infinity, (src) => hits.sources[src].key === list[k].id);
+    if (!h) return null;
+    const point = h.point.clone().applyMatrix4(m);
+    const normal = (h.front ? h.normal : h.normal.clone().negate()).transformDirection(m);
+    return { point, normal, distance: point.distanceTo(ray.origin) };
+  };
   return {
     root,
     footing: base.footing,
@@ -311,18 +355,22 @@ function build(kit: LevelKit): Diorama {
       }
       const k = seq.current;
       if (k !== null && (seq.stage[k] === 'play' || seq.stage[k] === 'clean')) {
-        const m = movedOf(k);
-        const inv = m.clone().invert();
-        invRay.copy(ray).applyMatrix4(inv);
-        const h = hits.raycast(invRay, Infinity, (src) => hits.sources[src].key === list[k].id);
-        if (h) {
-          const point = h.point.clone().applyMatrix4(m);
-          const d = point.distanceTo(ray.origin);
-          if (d < bestD) {
-            const n = (h.front ? h.normal : h.normal.clone().negate()).transformDirection(m);
-            best = { kind: 'wash', point, normal: n, frame: k };
-          }
+        const h = dishHit(k, ray);
+        if (h && h.distance < bestD) {
+          best = { kind: 'wash', point: h.point, normal: h.normal, frame: k };
+          bestD = h.distance;
         }
+      }
+      // At the end the water splashes off the clean set round the stand, not through it.
+      if (gatherT >= 0) {
+        list.forEach((d, i) => {
+          if (d.holder.parent !== root) return;
+          const h = dishHit(i, ray);
+          if (h && h.distance < bestD) {
+            best = { kind: 'solid', point: h.point, normal: h.normal, frame: null };
+            bestD = h.distance;
+          }
+        });
       }
       return best;
     },
@@ -349,13 +397,18 @@ function build(kit: LevelKit): Diorama {
         saveSeed(seed.value);
       }
       if (t > 30) {
-        // Shown done: everything in the rack at once.
+        // Shown done: the set at once where the end leaves it, round the stand.
         seq.finish();
-        placeAll();
+        gatherT = GATHER_FOR;
         gleam.value.set(-10, 0);
+        placeAll();
+        slideLips(10);
         return false;
       }
+      // The last dish lands in the rack; the set gathers round the stand; a gleam passes over it.
       if (!seq.finished) return true;
+      if (gatherT < 0) gatherT = 0;
+      if (gatherT < GATHER_FOR) return true;
       if (gleamT < 0) gleamT = 0;
       return gleamT <= GLEAM_FOR;
     },
@@ -364,6 +417,21 @@ function build(kit: LevelKit): Diorama {
       answer(seq.update(dt));
       for (let k = 0; k < landed.length; k++) landed[k] += dt;
       const sliding = slideLips(dt);
+      let gathering = false;
+      if (gatherT >= 0 && gatherT < GATHER_FOR) {
+        const before = gatherT;
+        gatherT = Math.min(GATHER_FOR, gatherT + dt);
+        // One soft whoosh under the whole flight of the set, and a clink as each lands.
+        if (before < GATHER.pause && gatherT >= GATHER.pause) voice.fly(GATHER_FOR - GATHER.pause - GATHER.rest);
+        list.forEach((d, k) => {
+          const land = gatherAt[k] + GATHER.fly;
+          if (before < land && gatherT >= land) {
+            if (d.show) voice.clink(d.size * 0.5);
+            else voice.tock(d.size);
+          }
+        });
+        gathering = true;
+      }
       let gleaming = false;
       if (gleamT >= 0 && gleamT <= GLEAM_FOR) {
         gleamT += dt;
@@ -372,10 +440,18 @@ function build(kit: LevelKit): Diorama {
       }
       placeAll();
       const settling = landed.some((t) => t < 0.6);
-      return seq.moving || sliding || settling || gleaming;
+      return seq.moving || sliding || settling || gathering || gleaming;
     },
     reset() {
       seeded = false;
+      list.forEach((d, k) => {
+        if (!d.holder.parent) return void (backFrom[k] = null);
+        d.holder.updateWorldMatrix(true, false);
+        const at = pose(new THREE.Vector3(), new THREE.Quaternion());
+        d.holder.matrixWorld.decompose(at.p, at.q, new THREE.Vector3());
+        backFrom[k] = at;
+      });
+      gatherT = -1;
       gleamT = -1;
       gleam.value.set(-10, 0);
       restored.clear();
@@ -389,8 +465,34 @@ function build(kit: LevelKit): Diorama {
         return new THREE.Vector3(x, y, z).applyMatrix4(new THREE.Matrix4().compose(list[k].stand.p, list[k].stand.q, new THREE.Vector3(1, 1, 1)));
       };
       return {
-        /** Where each dish is: its stage, and which one stands on the stand. */
-        dishes: () => ({ stage: [...seq.stage], current: seq.current, playing: seq.playing }),
+        /**
+         * Where each dish is: its stage, which one stands on the stand, how far the gather at the end is (seconds, -1
+         * before it), and each dish's middle in world space (null while it's off stage).
+         */
+        dishes: () => ({
+          stage: [...seq.stage],
+          current: seq.current,
+          playing: seq.playing,
+          gather: +gatherT.toFixed(3),
+          gathered: gatherT >= GATHER_FOR,
+          at: list.map((d) => (d.holder.parent ? d.holder.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(3)) : null)),
+        }),
+        /** The set at once where the end leaves it: in show round the stand (for frames). */
+        showNow(): void {
+          seq.finish();
+          gatherT = GATHER_FOR;
+          gleamT = -1;
+          gleam.value.set(-10, 0);
+          placeAll();
+          slideLips(10);
+        },
+        /** Moves a dish's show spot, to try a layout live (lost on reload; the table is SHOW in places.ts). */
+        showSpot(id: DishId, spot: ShowSpot): void {
+          const d = list.find((x) => x.id === id);
+          if (!d || !d.show) return;
+          d.show = showPose(spot);
+          placeAll();
+        },
         /** Aims at a point of the dish on the stand, in its own frame (y along its axis, the front +y; meters). */
         aimAtDish(x: number, y: number, z: number): void {
           root.updateMatrixWorld(true);
@@ -403,7 +505,7 @@ function build(kit: LevelKit): Diorama {
         seed: () => seed.value,
         /** Each dish's dirt mask side in texels, before the atlas scales them all to fit. */
         masks: () => parts.map((p) => ({ key: p.key, mask: p.mask })),
-        /** Shows the rack's gleam `t` seconds in, held there until the next frame moves it on (for frames). */
+        /** Shows the end's gleam `t` seconds in, held there until the next frame moves it on (for frames). */
         gleamAt(t: number): void {
           gleamT = Math.min(t, GLEAM_FOR);
           showGleam(gleamT);
@@ -414,8 +516,8 @@ function build(kit: LevelKit): Diorama {
 }
 
 /**
- * The rack's gleam on a dish's material: a band of warm light that passes along the counter from left to right
- * (`gleam`: x the band's middle in world x, y its strength), only where the dish is clean. Chains onto the dirt's patch.
+ * The end's gleam on a dish's material: a band of warm light that passes over the set from left to right (`gleam`: x
+ * the band's middle in world x, y its strength), only where the dish is clean. Chains onto the dirt's patch.
  */
 function addGleam(mat: THREE.MeshStandardMaterial, gleam: { value: THREE.Vector2 }): void {
   const before = mat.onBeforeCompile;
@@ -430,9 +532,9 @@ function addGleam(mat: THREE.MeshStandardMaterial, gleam: { value: THREE.Vector2
       .replace('#include <common>', '#include <common>\nvarying vec3 vDishWorld;\nuniform vec2 uDishGleam;')
       .replace(
         '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n{ float d_band = (vDishWorld.x + 0.35 * vDishWorld.y - uDishGleam.x) / 0.12;\n  totalEmissiveRadiance += vec3(1.0, 0.94, 0.82) * exp(-d_band * d_band) * uDishGleam.y * (1.0 - w_left); }',
+        '#include <emissivemap_fragment>\n{ float d_band = (vDishWorld.x + 0.35 * vDishWorld.y - uDishGleam.x) / 0.06;\n  totalEmissiveRadiance += vec3(1.0, 0.94, 0.82) * exp(-d_band * d_band) * uDishGleam.y * (1.0 - w_left); }',
       );
   };
-  mat.customProgramCacheKey = () => `dish-gleam-v1:${key}`;
+  mat.customProgramCacheKey = () => `dish-gleam-v2:${key}`;
   mat.needsUpdate = true;
 }
