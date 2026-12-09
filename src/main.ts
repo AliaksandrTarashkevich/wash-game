@@ -1,10 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
-  BloomEffect,
   BrightnessContrastEffect,
   HueSaturationEffect,
-  DepthOfFieldEffect,
   EffectComposer,
   EffectPass,
   RenderPass,
@@ -14,9 +12,11 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { backdropTexture, contactShadowTexture, loadTexture, softDotTexture } from './textures';
+import { loadTexture, softDotTexture } from './textures';
 import { buildWall, WALL, wallFrameAt, wallHeight } from './wall';
-import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, buildTurntable, lightLamp, TABLE } from './props';
+import { buildBench, buildGrass, buildIvy, buildLamp, buildMoss, buildPlants, lightLamp, TABLE } from './props';
+import { buildSoilBase } from './look/base-soil';
+import { buildWindowBackdrop } from './look/backdrop-window';
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas, type FrameSource } from './dirt/surfaces';
@@ -25,7 +25,7 @@ import { ATLAS, atlasUv } from './dirt/atlas';
 import { FRAME, WALL_GAP, behindProp, frameOccluders, levelFrames } from './level1/frames';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
-import { aim, propProxies, wallProxies, type Hit } from './spray/aim';
+import { aim, propProxies, wallProxies, type Footing, type Hit } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { capture, TurntableControls } from './controls';
@@ -35,11 +35,14 @@ import { dirtShare } from './progress';
 import { PARTS, blockArea, blockParts } from './level1/parts';
 import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
-import { GlowSwitch } from './glow';
+import { Breath, GlowSwitch } from './glow';
 import { Finale, WashHistory } from './finale';
 import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
-import { ResolutionGovernor } from './perf';
+import { qualityLadder, QualityGovernor, type Quality } from './perf';
+import { EdgeBlur } from './edgeBlur';
+import { SwitchableBloom } from './bloom';
+import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
 
 // Level 1: the grimy garden wall on its turntable, with a mural under the grime.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -57,16 +60,39 @@ renderer.toneMapping = THREE.NoToneMapping;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = backdropTexture();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.32;
+// Around the diorama: an oak desk by a window, a sheer curtain and a plant, a garden outside (src/look/).
+const backdrop = buildWindowBackdrop();
+scene.add(backdrop.group);
+scene.background = backdrop.background;
+scene.environmentIntensity = backdrop.env;
+
+// The diorama stands on a round piece of garden: lawn on top, the soil cut like a cake on the side (src/look/). It is
+// thicker than a turntable, so everything on it is lifted by LIFT to stand it on the desk.
+const wallZ = -0.12;
+const frontZ = wallZ + WALL.T / 2;
+const base = buildSoilBase(
+  [
+    { x: 0.4, z: frontZ + 0.08, r: 0.15 },
+    { x: 0.22, z: frontZ + 0.12, r: 0.08 },
+    { x: 0.6, z: frontZ + 0.16, r: 0.07 },
+  ],
+  wallZ,
+  // The lawn is worn bare where people would stand in front of the bench.
+  new THREE.Vector2(-0.33, 0.2),
+);
+const LIFT = -base.bottom;
+/** Where the stream can land below the table top: down the cut side to the desk. */
+const footing: Footing = { bottom: base.bottom, floorR: 20 };
 
 const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
-const look = new THREE.Vector3(0, 0.5, -0.02);
+// The camera looks at the wall and follows the lifted diorama a third of the way, so the base shows whole.
+const look = new THREE.Vector3(0, 0.5 + LIFT / 3, -0.02);
 const camAzim = THREE.MathUtils.degToRad(4);
-// Swipe to turn, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-const controls = new TurntableControls(renderer.domElement, { dist: 4.1, elev: THREE.MathUtils.degToRad(13) });
+// Swipe to turn and tilt, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
+// 4.6 m back: the tall m2 wall and the thick base both fit between the cards at the top and the nozzle bar.
+const controls = new TurntableControls(renderer.domElement, { dist: 4.6, elev: THREE.MathUtils.degToRad(13) });
 function placeCamera(): void {
   const { dist, elev } = controls;
   camera.position.set(
@@ -81,7 +107,7 @@ placeCamera();
 // Light: a warm low sun from the left, a soft fill, a warm rim from behind.
 const sun = new THREE.DirectionalLight('#ffc48a', 4.4);
 sun.position.set(-2.6, 3.0, 2.3);
-sun.target.position.set(0, 0.25, 0);
+sun.target.position.set(0, 0.25 + LIFT, 0);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 const sc = sun.shadow.camera;
@@ -95,30 +121,15 @@ sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.012;
 sun.shadow.radius = 6;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight('#ffe3c8', '#c9714a', 0.6));
+scene.add(new THREE.HemisphereLight(backdrop.hemi.sky, backdrop.hemi.ground, backdrop.hemi.intensity));
 const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
 rim.position.set(2.4, 1.7, -2.2);
 scene.add(rim);
 
-// Ground: only the shadows show, over the backdrop.
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: '#7a3a1a', opacity: 0.18 }));
-ground.receiveShadow = true;
-scene.add(ground);
-const blob = new THREE.Mesh(
-  new THREE.PlaneGeometry(2.9, 2.9).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ map: contactShadowTexture(), transparent: true, depthWrite: false }),
-);
-blob.position.y = 0.002;
-scene.add(blob);
-
-// The diorama.
-const wallZ = -0.12;
-const frontZ = wallZ + WALL.T / 2;
-const turntable = buildTurntable([
-  { x: 0.4, z: frontZ + 0.08, r: 0.15 },
-  { x: 0.22, z: frontZ + 0.12, r: 0.08 },
-  { x: 0.6, z: frontZ + 0.16, r: 0.07 },
-]);
+// The diorama turns with its base.
+const turntable = new THREE.Group();
+turntable.position.y = LIFT;
+turntable.add(base.group);
 scene.add(turntable);
 // Everything on the table washes: the wall, its pillars, the bench and the lamp. Their dirt lives on the GPU in one
 // atlas, and starts fully grimy.
@@ -136,9 +147,19 @@ const dirtLayers = {
   grime: loadTexture('grime.webp', { tile: true }),
   moss: loadTexture('moss.webp', { tile: true }),
 };
-// Near the end the leftover dirt glows, so the last bits are easy to find (glow.ts).
+// Near the end the leftover dirt glows, so the last bits are easy to find; it breathes in play (glow.ts).
 let glow = new GlowSwitch();
-const dirt: DirtLook = { mask: maskUniform, atlas, time, layers: dirtLayers, glow: { value: 0 }, replay: { value: null }, finale: finaleOff() };
+const breath = new Breath();
+const dirt: DirtLook = {
+  mask: maskUniform,
+  atlas,
+  time,
+  layers: dirtLayers,
+  glow: { value: 0 },
+  breath: { value: 0 },
+  replay: { value: null },
+  finale: finaleOff(),
+};
 const wall = buildWall({ mural: loadTexture('mural.webp'), dirt });
 wall.position.set(0, TABLE.H, wallZ);
 const washable = (root: THREE.Object3D) => root.children.filter((c) => c.userData.washable) as THREE.Mesh[];
@@ -200,9 +221,10 @@ turntable.add(
   ]),
 );
 // What the stream can hit, as boxes in turntable space (measured while the table is unturned).
-const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench), ...propProxies([lamp], FRAME.lamp)];
+const proxies = [...wallProxies(wallZ), ...propProxies([bench], FRAME.bench, turntable), ...propProxies([lamp], FRAME.lamp, turntable)];
 
-// Post: ambient occlusion, tilt-shift depth of field, bloom, filmic tone, vignette, anti-aliasing.
+// Post: ambient occlusion, tilt-shift on the table's near edge, bloom, filmic tone, vignette, anti-aliasing.
+// When frames run slow, the quality governor below turns the costly ones down before it touches the resolution.
 const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
 composer.addPass(new RenderPass(scene, camera));
 const ao = new N8AOPostPass(scene, camera, SHOT_W, SHOT_H);
@@ -215,13 +237,15 @@ ao.setQualityMode('High');
 // Half resolution: the same picture (0.08% of pixels differ visibly at 1536×1024) at less than half the cost.
 ao.configuration.halfRes = true;
 composer.addPass(ao);
-const dof = new DepthOfFieldEffect(camera, { focusDistance: controls.dist, focusRange: 0.5, bokehScale: 4.5, resolutionScale: 0.75 });
-dof.target = new THREE.Vector3(0, TABLE.H + wallHeight() * 0.5, frontZ);
-composer.addPass(new EffectPass(camera, dof));
+// Everything on the table stays sharp; only its near edge goes soft, as in the concepts. It shares the grade's
+// pass, which saves a full-screen copy.
+const edgeBlur = new EdgeBlur(camera, new THREE.Vector3(0, LIFT + TABLE.H + wallHeight() * 0.5, frontZ));
+const bloom = new SwitchableBloom({ luminanceThreshold: 0.78, luminanceSmoothing: 0.2, intensity: 0.55, mipmapBlur: true, radius: 0.7 });
 composer.addPass(
   new EffectPass(
     camera,
-    new BloomEffect({ luminanceThreshold: 0.78, luminanceSmoothing: 0.2, intensity: 0.55, mipmapBlur: true, radius: 0.7 }),
+    edgeBlur,
+    bloom,
     new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
     new HueSaturationEffect({ saturation: 0.1 }),
     new BrightnessContrastEffect({ contrast: 0.06 }),
@@ -249,7 +273,9 @@ function resize(): void {
   composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  mistScale = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  const bufferHeight = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+  mistScale = bufferHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  edgeBlur.setHeight(bufferHeight);
 }
 window.addEventListener('resize', resize);
 resize();
@@ -271,8 +297,8 @@ function setPointer(e: PointerEvent): void {
 }
 canvas.addEventListener('pointerleave', () => hud.moveReticle(null));
 // Browsers allow sound only after a gesture: the first click or key starts it.
-// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it.
-const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low');
+// Two kinds of wash to compare: ?water=patter adds soft drops drumming in it. ?mute: no sound at all (scripted checks).
+const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low', params.has('mute'));
 muteWhenAway(sound, window, document);
 // The water dips under each chime and the final chord, so they ring out over it.
 const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));
@@ -338,7 +364,7 @@ function aimNow(): Hit {
   turntable.updateMatrixWorld();
   raycaster.setFromCamera(aimNdc, camera);
   const ray = raycaster.ray.clone().applyMatrix4(toTable.copy(turntable.matrixWorld).invert());
-  return aim(ray, proxies, TABLE.topR);
+  return aim(ray, proxies, TABLE.topR, footing);
 }
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
@@ -346,6 +372,7 @@ const stream = new Stream();
 pickNozzle(tool);
 scene.add(stream.mesh);
 const splash = new Splash(softDotTexture());
+splash.tableTop = LIFT + TABLE.H;
 scene.add(splash.group);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
@@ -452,6 +479,8 @@ function readPercent(): void {
       history.record(mask.washTime, parts.allDone ? 100 : percent);
       hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
       if (parts.allDone && finale.start()) beginFinale();
+      // A reading may tick a part off, sparkle or start the finale: draw it, even if the picture had come to rest.
+      wake();
     })
     .catch(() => {});
 }
@@ -488,6 +517,11 @@ const saver = new SaveScheduler(async () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saver.hidden();
 });
+// The dirt lives only in GPU memory. If the browser drops the WebGL context (a GPU reset, too many WebGL pages at once),
+// it's gone and the wall shows clean: no saves from then on, and once the context is back the page reloads, so the level
+// comes back from its last save.
+renderer.domElement.addEventListener('webglcontextlost', () => void saver.stop());
+renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 
 /** Puts a saved level back; gives up (and starts fresh) if it takes longer than `patience` ms. */
 async function restoreLevel(patience = 3000): Promise<void> {
@@ -527,6 +561,7 @@ function updateFinale(dt: number): void {
 }
 hud.onCompare = (x) => {
   compareX = x;
+  wake();
 };
 
 /** "Wash again": fresh dirt, a fresh score, the lamp off. */
@@ -550,6 +585,7 @@ hud.onAgain = () => {
   hud.setPlaying(true);
   saver.resume();
   readPercent();
+  wake();
 };
 
 /** "Save photo": the view as it is (with the before/after line, if it shows) as a PNG. */
@@ -592,35 +628,118 @@ function tick(dt: number, draw = true): void {
   dirt.glow.value = finale.active ? 0 : glow.value;
   updateFinale(dt);
   measure(dt);
+  // Once nothing else moves, the glow stops breathing and the picture comes to rest.
+  moving = stillMoving();
+  breath.update(dt, moving.length === 0);
+  dirt.breath.value = breath.at(time.value);
+  if (dirt.glow.value > 0 && breath.moving) moving.push('breath');
   if (draw) composer.render(dt);
 }
 
-// Keep ~60 fps: if frames run slow, render fewer pixels (the HTML layer stays sharp). Fixed-size shots don't adapt.
-const governor = new ResolutionGovernor(renderer.getPixelRatio());
-let last = performance.now();
-let framesDrawn = 0;
-function frame(now: number): void {
-  const interval = now - last;
-  const dt = Math.min(0.05, interval / 1000);
-  last = now;
-  if (!fixedSize) {
-    const ratio = governor.frame(interval);
-    if (ratio !== null) {
-      renderer.setPixelRatio(ratio);
-      resize();
-    }
-  }
-  tick(dt);
-  if (++framesDrawn === 45) (window as unknown as { __ready: boolean }).__ready = true;
-  requestAnimationFrame(frame);
+/** The frames to draw before the game may sleep: shaders compile, the quality settles, the textures arrive. */
+const WARMUP = 45;
+/** What still moves on screen; the frame loop sleeps once nothing does. */
+let moving: string[] = [];
+function stillMoving(): string[] {
+  return restless({
+    warmup: framesDrawn < WARMUP,
+    spray: input.active || scripted || stream.visible,
+    turn: controls.moving,
+    splash: splash.busy,
+    sparkles: sparkles.busy,
+    wet: mask.settling,
+    glow: glow.easing(percent),
+    // The combo drifts down with each reading, and the points count up; in the finale the combo stands still.
+    score: (score.draining && !finale.active) || hud.counting,
+    finale: finale.active && !cardShown,
+    save: saver.waiting,
+  });
 }
+
+// Keep ~60 fps by walking down a quality ladder: the effects go first, the resolution last (see perf.ts). The HTML
+// layer stays sharp either way. Fixed-size shots stay at full quality.
+const ladder = qualityLadder(renderer.getPixelRatio(), window.devicePixelRatio);
+const governor = new QualityGovernor(ladder);
+let aoMode = 'High';
+/** Puts a rung of the ladder on screen. */
+function applyQuality(q: Quality): void {
+  ao.enabled = q.ao !== 'off';
+  const mode = q.ao === 'medium' ? 'Medium' : 'High';
+  if (q.ao !== 'off' && mode !== aoMode) {
+    ao.setQualityMode(mode);
+    aoMode = mode;
+  }
+  edgeBlur.active = q.edgeBlur;
+  bloom.active = q.bloom;
+  if (!fixedSize && q.ratio !== renderer.getPixelRatio()) {
+    renderer.setPixelRatio(q.ratio);
+    resize();
+  }
+}
+/** A rung held from the console (dev helper); null lets the governor choose. */
+let heldLevel: number | null = null;
+let framesDrawn = 0;
+
+// 30 or 60 frames a second: F switches, and the choice is kept for the next visit. 30 at first: half the frames to
+// draw, so a fanless laptop stays cool. The governor still keeps every frame fit for 60 (FramePacer).
+const storage = (() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
+const pacer = new FramePacer(storedFps(storage));
+hud.setFps(pacer.fps);
+window.addEventListener('keydown', (e) => {
+  // By the key's place, so it works on any keyboard layout; Cmd+F stays the browser's find.
+  if (e.code !== 'KeyF' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  pacer.fps = pacer.fps === 30 ? 60 : 30;
+  storeFps(storage, pacer.fps);
+  hud.setFps(pacer.fps);
+  hud.showHint(pacer.fps === 30 ? '30 fps, easy on the laptop · F: 60 fps' : '60 fps, the smoothest · F: 30 fps');
+});
+
+/** One tick of the browser's frame clock; returns whether anything still moves. */
+function frame(now: number, woke: boolean): boolean {
+  // The first frame after a sleep draws at once and steps one frame: the sleep is no frame, and says nothing of speed.
+  const pace = pacer.tick(now, woke);
+  if (pace.sample !== null && !fixedSize && heldLevel === null) {
+    const q = governor.frame(pace.sample);
+    if (q) applyQuality(q);
+  }
+  // Between frames at 30 fps: nothing to draw yet. Only a drawn frame decides that the picture has come to rest.
+  if (!pace.draw) return true;
+  // The pointer may have moved while the game slept: the aim starts where it points, not where it was.
+  if (woke) aimNdc.copy(pointer);
+  tick(pace.dt);
+  if (++framesDrawn === WARMUP) (window as unknown as { __ready: boolean }).__ready = true;
+  return moving.length > 0;
+}
+
+// The game sleeps when nothing moves: no stream, the table at rest, every splash, sparkle, drip, glow fade, count and
+// the finale done. Then it draws nothing at all, so a laptop stays cool while the player looks. Anything that may
+// change the picture wakes it for the next frame: a press, a release or a drag (a plain move only moves the HTML
+// reticle), the wheel, a pinch, a key, a new size, focus, the tab coming back, a texture arriving, a reading.
+const loop = new FrameLoop((cb) => requestAnimationFrame(cb), frame);
+let playing = false;
+function wake(): void {
+  if (playing) loop.wake();
+}
+const wakeOn = { capture: true, passive: true };
+for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'keydown', 'keyup', 'gesturestart', 'gesturechange', 'gestureend', 'resize', 'blur', 'focus']) {
+  window.addEventListener(type, wake, wakeOn);
+}
+window.addEventListener('pointermove', (e) => e.buttons !== 0 && wake(), wakeOn);
+document.addEventListener('visibilitychange', wake);
+THREE.DefaultLoadingManager.onProgress = wake;
 // The first frame waits for a saved level to come back.
 void Promise.race([restoreLevel(), new Promise((r) => setTimeout(r, 3000))])
   .catch(() => {})
   .finally(() => {
     readPercent();
-    last = performance.now();
-    requestAnimationFrame(frame);
+    playing = true;
+    loop.start();
   });
 
 // Dev helpers exist only on the dev server (npm run dev), never in a build.
@@ -699,12 +818,15 @@ if (import.meta.env.DEV) {
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         return (performance.now() - t0) / n;
       },
-      get view(): { dist: number; elev: number; spin: number } {
-        return { dist: controls.dist, elev: controls.elev, spin: controls.spin };
+      get view(): { dist: number; elev: number; spin: number; lookY: number } {
+        return { dist: controls.dist, elev: controls.elev, spin: controls.spin, lookY: look.y };
       },
-      /** Turns, tilts or zooms the view at once. */
-      setView(v: { dist?: number; elev?: number; spin?: number }): void {
-        Object.assign(controls, v);
+      /** Turns, tilts or zooms the view at once; lookY moves the point the camera looks at up or down. */
+      setView(v: { dist?: number; elev?: number; spin?: number; lookY?: number }): void {
+        const { lookY, ...rest } = v;
+        Object.assign(controls, rest);
+        if (lookY !== undefined) look.y = lookY;
+        placeCamera();
       },
       get audio(): { context: string; target: number } {
         return sound.state;
@@ -715,6 +837,16 @@ if (import.meta.env.DEV) {
       },
       get pixelRatio(): number {
         return renderer.getPixelRatio();
+      },
+      /** The rung of the quality ladder on screen, and the whole ladder. */
+      get quality(): { level: number; held: boolean; ladder: Quality[] } & Quality {
+        const level = heldLevel ?? governor.level;
+        return { level, held: heldLevel !== null, ladder: ladder.levels, ...ladder.levels[level] };
+      },
+      /** Holds a rung of the ladder (with ?size, only its effects); null hands the choice back to the governor. */
+      setQuality(level: number | null): void {
+        heldLevel = level === null ? null : THREE.MathUtils.clamp(Math.round(level), 0, ladder.levels.length - 1);
+        applyQuality(ladder.levels[heldLevel ?? governor.level]);
       },
       get percent(): number {
         return percent;
@@ -803,6 +935,28 @@ if (import.meta.env.DEV) {
       get spraying(): boolean {
         return input.active || scripted;
       },
+      /** The frame rate F chose: 30 or 60. */
+      get fps(): number {
+        return pacer.fps;
+      },
+      /** Whether the frame loop sleeps, what still moves, and how many frames it has drawn. */
+      get sleep(): { asleep: boolean; moving: string[]; framesDrawn: number } {
+        return { asleep: loop.asleep, moving: [...moving], framesDrawn };
+      },
     },
   });
+  // A helper may change the picture: every call wakes the frame loop, as the player's input does.
+  const game = (window as unknown as { __game: object }).__game;
+  for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
+    const fn: unknown = d.value;
+    if (typeof fn !== 'function') continue;
+    Object.defineProperty(game, key, {
+      ...d,
+      value(this: unknown, ...args: unknown[]) {
+        const out: unknown = (fn as (...a: unknown[]) => unknown).apply(this, args);
+        wake();
+        return out;
+      },
+    });
+  }
 }

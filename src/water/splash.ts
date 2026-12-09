@@ -78,6 +78,8 @@ void main() {
  */
 export class Splash {
   readonly group = new THREE.Group();
+  /** World height of the top of the base, where drops landing on it vanish. A thick base lifts it above TABLE.H. */
+  tableTop = TABLE.H;
   private readonly drops: Drop[] = [];
   private readonly dropMesh: THREE.InstancedMesh;
   private readonly bits: Bit[] = [];
@@ -162,6 +164,11 @@ export class Splash {
   /** The dirt showing where the spot cuts in, as last set, and how many bits are in the air. */
   get dirtState(): { levels: number[]; flying: number } {
     return { levels: [...this.dirt], flying: this.bits.filter((b) => b.alive).length };
+  }
+
+  /** Whether any drop, bit of dirt or wisp of mist is still in the air. */
+  get busy(): boolean {
+    return this.drops.some((d) => d.alive) || this.bits.some((b) => b.alive) || this.mistAge.some((a) => a < MIST_LIFE);
   }
 
   /** A point on the line the water lands along. */
@@ -270,7 +277,7 @@ export class Splash {
       if (!d.runoff) d.v.y += GRAVITY * dt;
       d.p.addScaledVector(d.v, dt);
       const onTable = d.p.x * d.p.x + d.p.z * d.p.z < tableR2;
-      if (d.age > d.life || d.p.y < 0 || (onTable && d.p.y < TABLE.H)) {
+      if (d.age > d.life || d.p.y < 0 || (onTable && d.p.y < this.tableTop)) {
         d.alive = false;
         this.dropMesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
         return;
@@ -290,7 +297,7 @@ export class Splash {
       b.v.y += GRAVITY * 1.4 * dt;
       b.p.addScaledVector(b.v, dt);
       const onTable = b.p.x * b.p.x + b.p.z * b.p.z < tableR2;
-      if (b.age > b.life || b.p.y < 0 || (onTable && b.p.y < TABLE.H)) {
+      if (b.age > b.life || b.p.y < 0 || (onTable && b.p.y < this.tableTop)) {
         b.alive = false;
         this.bitMesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
         return;

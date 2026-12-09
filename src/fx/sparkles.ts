@@ -134,4 +134,9 @@ export class Sparkles {
     this.mat.uniforms.uTime.value = this.time;
     this.points.visible = this.time < this.lastBirth + SPARKLE.life;
   }
+
+  /** Whether a burst still twinkles, or is yet to start. */
+  get busy(): boolean {
+    return this.points.visible;
+  }
 }

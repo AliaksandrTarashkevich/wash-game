@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { CHIME, CHORD, chimeFrequency, crackleBuffer, dripTimes, muteWhenAway, patterBuffer, peak, washBuffer, WATER } from './audio';
+import {
+  CHIME,
+  CHORD,
+  chimeFrequency,
+  crackleBuffer,
+  dripTimes,
+  muteWhenAway,
+  patterBuffer,
+  peak,
+  washBuffer,
+  WATER,
+  WaterSound,
+} from './audio';
 import { mulberry32 } from './rand';
 
 type Update = { on: boolean; distance: number };
@@ -11,6 +23,16 @@ function setup() {
   muteWhenAway({ update: (s: Update) => calls.push(s) }, win, doc);
   return { calls, win, doc };
 }
+
+describe('?mute', () => {
+  it('keeps the game silent: a click or a key makes no audio context at all', () => {
+    const sound = new WaterSound('low', true);
+    // Node has no AudioContext, so making one here would throw.
+    expect(() => sound.unlock()).not.toThrow();
+    expect(sound.context).toBeNull();
+    expect(sound.state.context).toBe('none');
+  });
+});
 
 describe('muteWhenAway', () => {
   it('silences the spray as soon as the window loses focus', () => {

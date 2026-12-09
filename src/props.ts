@@ -2,42 +2,10 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mulberry32, wave1 } from './rand';
 import { CAP, HEADER, WALL, wallHeight, pillarHeight } from './wall';
-import { woodTexture, wetMaskTexture } from './textures';
+import { woodTexture } from './textures';
 
+/** The base's top, in turntable space: the diorama stands at y = H; the lawn is flat out to topR and ends at about R. */
 export const TABLE = { R: 1.0, H: 0.12, topR: 0.945 };
-
-/** Round display turntable: light maple body, dark polished top with a wet patch. */
-export function buildTurntable(wetSpots: Array<{ x: number; z: number; r: number }>): THREE.Group {
-  const g = new THREE.Group();
-  const profile: Array<[number, number]> = [
-    [0, 0], [0.975, 0], [0.994, 0.006], [1.0, 0.022], [1.0, 0.098], [0.996, 0.112], [0.986, 0.119], [0.962, 0.1205], [0, 0.1205],
-  ];
-  const lathe = new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 180);
-  const maple = woodTexture('#e2b37b', '#c58b50', '#f3d2a0', 3, 260);
-  maple.repeat.set(5, 1);
-  const body = new THREE.Mesh(lathe, new THREE.MeshStandardMaterial({ map: maple, roughness: 0.46 }));
-  body.castShadow = true;
-  body.receiveShadow = true;
-  g.add(body);
-
-  const topGeo = new THREE.CircleGeometry(TABLE.topR, 180).rotateX(-Math.PI / 2);
-  const walnut = woodTexture('#5a2914', '#3a170a', '#7e4220', 9, 320);
-  const wet = wetMaskTexture(TABLE.topR, wetSpots);
-  const topMat = new THREE.MeshStandardMaterial({ map: walnut, roughness: 0.32 });
-  topMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uWet = { value: wet };
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uWet;\nfloat t_wet = 0.0;')
-      .replace('#include <map_fragment>', '#include <map_fragment>\nt_wet = texture2D(uWet, vMapUv).r;\ndiffuseColor.rgb *= mix(1.0, 0.7, t_wet);')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.04, t_wet);');
-  };
-  topMat.customProgramCacheKey = () => 'table-top-wet';
-  const top = new THREE.Mesh(topGeo, topMat);
-  top.position.y = 0.1209;
-  top.receiveShadow = true;
-  g.add(top);
-  return g;
-}
 
 /**
  * Moves every child mesh's own transform into its geometry, so each mesh sits at identity and its object space is

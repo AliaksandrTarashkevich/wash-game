@@ -38,6 +38,16 @@ export function layoutKey(...parts: unknown[]): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+/**
+ * Whether a packed mask still holds any mud, grime or moss. A level washed clean ends in the finale, which clears its
+ * save, so a save with none comes from a mask the GPU lost (the browser dropped the WebGL context, and the dirt lives
+ * only in GPU memory). It would bring back a clean wall and a finale nobody washed for, so it is never written or loaded.
+ */
+export function hasDirt(mask: Uint8Array): boolean {
+  for (let i = 0; i < mask.length; i += 4) if (mask[i] | mask[i + 1] | mask[i + 2]) return true;
+  return false;
+}
+
 /** The record stored for a level: plain data with its own copy of the mask. */
 export function encode(s: LevelState): Record<string, unknown> {
   return {
@@ -53,13 +63,16 @@ export function encode(s: LevelState): Record<string, unknown> {
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
-/** A stored record back as a level state; null unless it is a whole save of this version, layout and mask size. */
+/**
+ * A stored record back as a level state; null unless it is a whole save of this version, layout and mask size, with
+ * dirt left on it.
+ */
 export function decode(rec: unknown, layout: string, maskBytes: number): LevelState | null {
   if (!rec || typeof rec !== 'object') return null;
   const r = rec as Record<string, unknown>;
   if (r.v !== SAVE.version || r.layout !== layout || !isNum(r.washTime)) return null;
   const mask = r.mask instanceof ArrayBuffer ? new Uint8Array(r.mask) : r.mask instanceof Uint8Array ? r.mask : null;
-  if (!mask || mask.length !== maskBytes) return null;
+  if (!mask || mask.length !== maskBytes || !hasDirt(mask)) return null;
   const score = r.score as Record<string, unknown> | null;
   if (!score || !isNum(score.total) || !isNum(score.level)) return null;
   if (!Array.isArray(r.done) || !r.done.every((p) => Number.isInteger(p))) return null;
@@ -124,8 +137,9 @@ export class SaveStore {
     }
   }
 
+  /** Writes the level; a mask with no dirt left (hasDirt) is not written, and the save before it stays. */
   save(key: string, state: LevelState): Promise<void> {
-    return this.kv ? this.kv.put(key, encode(state)) : Promise.resolve();
+    return this.kv && hasDirt(state.mask) ? this.kv.put(key, encode(state)) : Promise.resolve();
   }
 
   clear(key: string): Promise<void> {
@@ -165,6 +179,11 @@ export class SaveScheduler {
       this.armed = false;
       this.flush();
     }
+  }
+
+  /** A save is due once the spray has rested long enough: until then the frames must keep coming. */
+  get waiting(): boolean {
+    return this.armed && !this.stopped;
   }
 
   /** The page is being hidden: save now, if anything changed. */

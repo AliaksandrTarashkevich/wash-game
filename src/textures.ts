@@ -17,24 +17,6 @@ function colorTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
   return t;
 }
 
-function dataTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.NoColorSpace;
-  return t;
-}
-
-/** Cream-to-peach backdrop, like a photo studio sweep. */
-export function backdropTexture(): THREE.Texture {
-  const { c, ctx } = makeCanvas(8, 512);
-  const g = ctx.createLinearGradient(0, 0, 0, 512);
-  g.addColorStop(0, '#f8d6b8');
-  g.addColorStop(0.55, '#f3ba92');
-  g.addColorStop(1, '#ea9f74');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 8, 512);
-  return colorTexture(c);
-}
-
 const loader = new THREE.TextureLoader();
 
 /**
@@ -50,38 +32,6 @@ export function loadTexture(name: string, opts: { tile?: boolean; color?: boolea
     t.wrapT = THREE.RepeatWrapping;
   }
   return t;
-}
-
-/** Wet patch on the turntable top: white = wet. UVs follow THREE.CircleGeometry. */
-export function wetMaskTexture(radius: number, spots: Array<{ x: number; z: number; r: number }>): THREE.Texture {
-  const S = 512;
-  const { c, ctx } = makeCanvas(S, S);
-  const rnd = mulberry32(5);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, S, S);
-  ctx.filter = 'blur(6px)';
-  for (const s of spots) {
-    // Circle UV: u = (x/r + 1)/2, v = (-z/r + 1)/2 after rotating the disc flat. Canvas y is flipped.
-    const u = (s.x / radius + 1) / 2;
-    const v = (-s.z / radius + 1) / 2;
-    const cx = u * S;
-    const cy = (1 - v) * S;
-    const rr = (s.r / (2 * radius)) * S;
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    for (let i = 0; i <= 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      const k = 0.75 + rnd() * 0.45;
-      const px = cx + Math.cos(a) * rr * k * 1.5;
-      const py = cy + Math.sin(a) * rr * k;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.filter = 'none';
-  return dataTexture(c);
 }
 
 /** Wood with long grain lines running along the canvas width. */
@@ -128,7 +78,7 @@ export function softDotTexture(): THREE.Texture {
   return colorTexture(c);
 }
 
-/** Dark soft blob for the contact shadow under the turntable. */
+/** Dark soft blob for the contact shadow under the base. */
 export function contactShadowTexture(): THREE.Texture {
   const S = 256;
   const { c, ctx } = makeCanvas(S, S);

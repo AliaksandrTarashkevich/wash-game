@@ -8,9 +8,15 @@ export const VIEW = { distMin: 2.4, distMax: 6.2, elevMin: deg(4), elevMax: deg(
 /** Spin (rad/s) per pixel of horizontal swipe, and per pixel of right-button drag (rad). */
 const SWIPE_SPIN = 0.025;
 const DRAG_SPIN = 0.006;
-/** Zoom per pixel of vertical swipe or wheel, and per pixel of pinch. */
-const SWIPE_ZOOM = 0.0015;
+/** Zoom per pixel of mouse wheel, and per pixel of pinch. */
+const WHEEL_ZOOM = 0.0015;
 const PINCH_ZOOM = 0.01;
+/** Tilt (rad) per pixel of two-finger swipe up or down. */
+const SWIPE_TILT = 0.0015;
+/** Chrome and Safari on a Mac report a mouse wheel in whole steps of this many pixels; a trackpad never does. */
+const MAC_WHEEL_STEP = 4.000244140625;
+/** A pause (ms) that ends a scroll: the next one may come from the other device. */
+const SCROLL_PAUSE = 300;
 /** Q/E turn speed (rad/s) and W/S tilt speed (rad/s). */
 const KEY_SPIN = 1.0;
 const KEY_TILT = 0.6;
@@ -30,7 +36,7 @@ interface SafariGestureEvent extends Event {
 
 /**
  * Turning the table and moving the camera, built for the MacBook trackpad first:
- * two-finger swipe left/right turns, pinch or two-finger swipe up/down zooms.
+ * two-finger swipe left/right turns, up/down tilts, pinch zooms.
  * With a mouse: right-button drag turns, the wheel zooms. Q/E turn, W/S tilt.
  * The table keeps spinning a little after a swipe and slows down, like a real one.
  */
@@ -43,6 +49,8 @@ export class TurntableControls {
   private dragX: number | null = null;
   private dragged = 0;
   private gesture: number | null = null;
+  private wheelScroll = false;
+  private scrollAt = -Infinity;
 
   constructor(el: HTMLElement, init: { dist: number; elev: number }) {
     this.dist = init.dist;
@@ -115,7 +123,25 @@ export class TurntableControls {
     }
     // Content follows the fingers: swiping left turns the front of the diorama to the left.
     this.spinVel -= dx * SWIPE_SPIN;
-    this.dist = this.clampDist(this.dist * Math.exp(dy * SWIPE_ZOOM));
+    if (this.fromWheel(e)) this.dist = this.clampDist(this.dist * Math.exp(dy * WHEEL_ZOOM));
+    // Fingers moving down pull the top of the diorama toward you: the camera rises to look from above.
+    else this.elev = THREE.MathUtils.clamp(this.elev - dy * SWIPE_TILT, VIEW.elevMin, VIEW.elevMax);
+  }
+
+  /**
+   * Browsers don't say whether a scroll comes from a mouse wheel or a trackpad, so guess from the first event of
+   * each scroll and keep the guess until it pauses: a fast swipe grows to big whole steps halfway through.
+   * A wheel counts lines (Firefox), steps by exactly 4.000244140625 px (Chrome and Safari on a Mac) or starts
+   * with a big whole notch, like 100 px (Chrome on Windows). A trackpad starts small, in fractions or sideways.
+   */
+  private fromWheel(e: WheelEvent): boolean {
+    if (e.deltaX === 0 && e.deltaY === 0) return this.wheelScroll;
+    if (e.timeStamp - this.scrollAt > SCROLL_PAUSE) {
+      const dy = Math.abs(e.deltaY);
+      this.wheelScroll = e.deltaMode !== 0 || (e.deltaX === 0 && (dy % MAC_WHEEL_STEP === 0 || (Number.isInteger(dy) && dy >= 50)));
+    }
+    this.scrollAt = e.timeStamp;
+    return this.wheelScroll;
   }
 
   update(dt: number): void {
@@ -133,5 +159,12 @@ export class TurntableControls {
       this.spin += this.spinVel * dt;
     }
     this.spinVel *= Math.pow(0.04, dt);
+    // Below a crawl the table stops dead, so the picture comes to rest (0.06°/s is invisible).
+    if (Math.abs(this.spinVel) < 1e-3) this.spinVel = 0;
+  }
+
+  /** Whether the view is moving: the table still turns, or a turn or tilt key is held. */
+  get moving(): boolean {
+    return this.spinVel !== 0 || this.dragged !== 0 || this.keys.size > 0;
   }
 }

@@ -41,15 +41,20 @@ export function wallProxies(wallZ: number): Proxy[] {
 }
 
 /**
- * One box per mesh of the given props, read from their current world matrices (build them with the table unturned).
- * They wash as `frame`, or are solid when frame is null.
+ * One box per mesh of the given props, read from their current world matrices (build them with the table unturned)
+ * and put into the space of `space` (the turntable, which a thick base lifts). They wash as `frame`, or are solid when
+ * frame is null.
  */
-export function propProxies(objects: THREE.Object3D[], frame: number | null = null): Proxy[] {
+export function propProxies(objects: THREE.Object3D[], frame: number | null = null, space?: THREE.Object3D): Proxy[] {
   const list: Proxy[] = [];
+  space?.updateMatrixWorld(true);
+  const toSpace = space ? space.matrixWorld.clone().invert() : null;
   for (const o of objects) {
     o.updateMatrixWorld(true);
     o.traverse((m) => {
-      if ((m as THREE.Mesh).isMesh) list.push({ frame, box: new THREE.Box3().setFromObject(m) });
+      if (!(m as THREE.Mesh).isMesh) return;
+      const box = new THREE.Box3().setFromObject(m);
+      list.push({ frame, box: toSpace ? box.applyMatrix4(toSpace) : box });
     });
   }
   return list;
@@ -68,15 +73,23 @@ function boxNormal(box: THREE.Box3, p: THREE.Vector3): THREE.Vector3 {
   return faces[0][1];
 }
 
-const GROUND_R = 20;
 const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -TABLE.H);
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 /**
- * The first thing a ray meets: a proxy box, the table top, the table's rim, or the studio floor.
+ * The base under the diorama, in turntable space: how far down its side goes, and how far the desk it stands on
+ * reaches from its axis (0: no desk).
+ */
+export interface Footing {
+  bottom: number;
+  floorR: number;
+}
+
+/**
+ * The first thing a ray meets: a proxy box, the table top, the base's round side, or the desk under it.
  * The ray and the result are in turntable space.
  */
-export function aim(ray: THREE.Ray, proxies: Proxy[], tableR: number): Hit {
+export function aim(ray: THREE.Ray, proxies: Proxy[], tableR: number, footing: Footing = { bottom: 0, floorR: 20 }): Hit {
   let best = Infinity;
   let hit: Hit = { kind: 'none', point: new THREE.Vector3(), normal: new THREE.Vector3(), frame: null };
   const p = new THREE.Vector3();
@@ -95,7 +108,7 @@ export function aim(ray: THREE.Ray, proxies: Proxy[], tableR: number): Hit {
     consider(p.distanceTo(ray.origin), p, v(0, 1, 0), null);
   }
 
-  // The table's round side: |o.xz + t·d.xz| = R for 0 <= y <= TABLE.H.
+  // The base's round side: |o.xz + t·d.xz| = R for bottom <= y <= TABLE.H.
   const o = ray.origin;
   const d = ray.direction;
   const a = d.x * d.x + d.z * d.z;
@@ -107,12 +120,13 @@ export function aim(ray: THREE.Ray, proxies: Proxy[], tableR: number): Hit {
       const t = (-b - Math.sqrt(disc)) / (2 * a);
       if (t > 0) {
         ray.at(t, p);
-        if (p.y >= 0 && p.y <= TABLE.H) consider(t, p, v(p.x, 0, p.z).normalize(), null);
+        if (p.y >= footing.bottom && p.y <= TABLE.H) consider(t, p, v(p.x, 0, p.z).normalize(), null);
       }
     }
   }
 
-  if (ray.intersectPlane(groundPlane, p) && p.x * p.x + p.z * p.z <= GROUND_R * GROUND_R) {
+  groundPlane.constant = -footing.bottom;
+  if (ray.intersectPlane(groundPlane, p) && p.x * p.x + p.z * p.z <= footing.floorR * footing.floorR) {
     consider(p.distanceTo(ray.origin), p, v(0, 1, 0), null);
   }
   return hit;
