@@ -3,7 +3,7 @@ import type { Press } from '../levels/level';
 
 /**
  * The pig's skin gives under the water like jelly. Where the stream lands, the skin sinks in. Once the stream moves
- * on, it springs back, past its rest and back again, slower and slower for about a second. Each dent is a damped spring stuck
+ * on, it springs back, past its rest and back again a couple of times, and is still within about half a second. Each dent is a damped spring stuck
  * to the skin in the atlas's space, where the meshes' dirtPos stand, so it stays on its spot as the pig shakes. The
  * vertex shader moves the skin by all of them at once. The water's hit test keeps the skin's rest shape.
  */
@@ -18,8 +18,8 @@ export const JELLY = {
    * How deep the water presses, meters, for each unit of the nozzle's power (the fan has 1). The skin gives no deeper
    * than `deepest`, which the 0° jet (power 2.6) reaches.
    */
-  press: 0.02,
-  deepest: 0.04,
+  press: 0.012,
+  deepest: 0.024,
   /** Along the fan's upright sheet a dent reaches this share of the sheet's half height, never less than across. */
   sheet: 1,
   /**
@@ -36,7 +36,7 @@ export const JELLY = {
   pull: 1.5,
   /** The skin's spring: how many times a second it wobbles, and how soon the wobble dies (its damping ratio). */
   hz: 3,
-  damping: 0.2,
+  damping: 0.3,
   /** A dent the water has left is gone once it is this close to rest, meters, and this slow, meters a second. */
   still: 1e-4,
   stillSpeed: 2e-3,
