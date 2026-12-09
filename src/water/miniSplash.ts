@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Splash, type DirtLevels, type SplashEmitter } from './splash';
+import type { SplashLook } from './look';
 
 /**
  * The wall's splash at the cottage's scale. The whole splash is drawn shrunk k times around the world's origin, and
@@ -46,6 +47,11 @@ export class MiniSplash {
 
   setDirt(levels: DirtLevels | null): void {
     this.splash.setDirt(levels);
+  }
+
+  /** The wall's splash look, drawn at this scale. */
+  setLook(look: SplashLook): void {
+    this.splash.setLook(look);
   }
 
   update(dt: number, emit: SplashEmitter | null): void {

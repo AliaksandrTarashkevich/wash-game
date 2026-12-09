@@ -32,6 +32,7 @@ import { aimDistance, waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { MiniSplash } from './water/miniSplash';
+import { WATER_LOOKS, WATER_ORDER, cycleWaterLook, waterLookIn, withWaterLook, type WaterLookId } from './water/look';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
@@ -439,6 +440,19 @@ scene.add(stream.mesh);
 const splash = walk ? new MiniSplash(softDotTexture(), walk.splash) : new Splash(softDotTexture());
 splash.tableTop = LIFT + TABLE.H;
 scene.add(splash.group);
+// How the water looks (water/look.ts): ?water=<id>, or V on the dev server. It is lit by the scene's sun.
+let waterLook: WaterLookId = waterLookIn(location.search);
+function setWaterLook(id: WaterLookId): void {
+  waterLook = id;
+  stream.setLook(WATER_LOOKS[id]);
+  splash.setLook(WATER_LOOKS[id].splash);
+}
+stream.setLight(
+  sun.position.clone().sub(sun.target.position),
+  sun.color.clone().multiplyScalar(sun.intensity / Math.PI),
+  new THREE.Color(backdrop.hemi.sky).multiplyScalar(backdrop.hemi.intensity),
+);
+setWaterLook(waterLook);
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
 const target = new THREE.Vector3();
@@ -454,6 +468,7 @@ let water: { kind: string; from: number[]; point: number[]; bend: number[] | nul
 function spray(dt: number): SprayStamp | null {
   const on = (input.active || scripted) && hasPointer && !finale.active && hub.mode === 'play';
   splash.setPointScale(mistScale);
+  stream.setPointScale(mistScale);
   if (!on && !stream.visible) {
     water = null;
     depth.reset();
@@ -1144,6 +1159,19 @@ if (import.meta.env.DEV) {
     },
   });
   const game = (window as unknown as { __game: object }).__game;
+  // V: the next look of the water (Shift+V: the one before); the address keeps it for a reload.
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyV' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const id = cycleWaterLook(waterLook, e.shiftKey ? -1 : 1);
+    setWaterLook(id);
+    window.history.replaceState(window.history.state, '', withWaterLook(location.search, id) + location.hash);
+    hud.showHint(`Water ${WATER_ORDER.indexOf(id) + 1}/${WATER_ORDER.length}: ${WATER_LOOKS[id].name} · V: next`);
+  });
+  Object.assign(game, {
+    /** The look of the water (water/look.ts), and a way to pick one. */
+    waterLook: () => waterLook,
+    setWaterLook: (id: WaterLookId) => setWaterLook(id),
+  });
   const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
   Object.assign(game, diorama.dev?.(devKit));
   // A helper may change the picture: every call wakes the frame loop, as the player's input does.
