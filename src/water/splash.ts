@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mulberry32 } from '../rand';
 import { TABLE } from '../props';
 import { fanFrame } from '../spray/hand';
+import { DROPS_CAP, MIST_CAP, WATER_LOOKS, type SplashLook } from './look';
 
 /** Where the water lands this frame, in world space. */
 export interface SplashEmitter {
@@ -38,11 +39,10 @@ interface Bit {
   alive: boolean;
 }
 
-const DROPS = 420;
+/** The drops and mist dots of the water as it was (`now`); a look may ask for more, up to DROPS_CAP and MIST_CAP. */
 const MIST = 100;
 const DROP_RATE = 650;
 const MIST_RATE = 60;
-const MIST_LIFE = 1.6;
 const GRAVITY = -2.4;
 /**
  * Muddy drops and flakes knocked off: how many at most, how many a second off a full layer, and their colors per layer
@@ -75,6 +75,52 @@ void main() {
 }
 `;
 
+const FOAM_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+// Foam spreading over the surface from the strip where the water lands: streaks race outward, the edge is ragged and
+// reaches farther downhill, where the water runs. Meters on the patch; the strip runs along x.
+const FOAM_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uAlpha;
+uniform float uReach;
+uniform float uFoam;
+uniform vec2 uSize;
+uniform vec2 uDown;
+varying vec2 vUv;
+float fHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float fNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(fHash(i), fHash(i + vec2(1.0, 0.0)), u.x), mix(fHash(i + vec2(0.0, 1.0)), fHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+void main() {
+  vec2 p = (vUv - 0.5) * uSize;
+  vec2 q = vec2(max(abs(p.x) - uReach, 0.0), p.y);
+  float d = length(q);
+  // Downhill the water runs on: the foam reaches up to twice as far.
+  float down = max(dot(q / max(d, 1e-5), uDown), 0.0);
+  float r = d / (uFoam * (1.0 + down));
+  float n = fNoise(vec2(p.x * 38.0 + sign(p.y) * 17.0, d * 30.0 - uTime * 2.6));
+  float m = fNoise(vec2(p.x * 90.0, p.y * 90.0 - uTime * 1.5));
+  float edge = 1.0 - smoothstep(0.45, 1.0, r + (n - 0.5) * 0.55);
+  float bubbles = 1.0 - 0.6 * smoothstep(0.6, 0.85, m) * smoothstep(0.15, 0.5, r);
+  float a = uAlpha * edge * bubbles * (0.55 + 0.45 * n) * (1.0 - 0.35 * smoothstep(0.0, 0.25, r) * (1.0 - n));
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(vec3(0.93, 0.96, 1.0) * (0.85 + 0.3 * n), a);
+}
+`;
+
 /**
  * Droplets, mist and knocked-off bits of dirt where the stream lands, along the fan's strip. World space; emits only
  * while water is landing, and dirt only while there is dirt where the spot cuts in.
@@ -85,6 +131,7 @@ export class Splash {
   tableTop = TABLE.H;
   private readonly drops: Drop[] = [];
   private readonly dropMesh: THREE.InstancedMesh;
+  private readonly dropMat: THREE.MeshStandardMaterial;
   private readonly bits: Bit[] = [];
   private readonly bitMesh: THREE.InstancedMesh;
   private bitAcc = 0;
@@ -98,6 +145,14 @@ export class Splash {
   private readonly mistVel: THREE.Vector3[] = [];
   private readonly mistAge: number[] = [];
   private readonly rnd = mulberry32(13);
+  /** For what the water as it was never had, so its own random sequence stays as it was. */
+  private readonly rnd2 = mulberry32(29);
+  private look: SplashLook = WATER_LOOKS.now.splash;
+  private pointScale = 512;
+  private readonly foam: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  private readonly foamX = new THREE.Vector3();
+  private readonly foamY = new THREE.Vector3();
+  private readonly foamZ = new THREE.Vector3();
   private dropAcc = 0;
   private mistAcc = 0;
   private nextDrop = 0;
@@ -109,13 +164,13 @@ export class Splash {
   private static readonly UP = new THREE.Vector3(0, 1, 0);
 
   constructor(dot: THREE.Texture) {
-    const dropMat = new THREE.MeshStandardMaterial({
+    this.dropMat = new THREE.MeshStandardMaterial({
       color: '#ffffff', emissive: '#cfe8ff', emissiveIntensity: 0.45, roughness: 0.04, transparent: true, opacity: 0.88,
     });
-    this.dropMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), dropMat, DROPS);
+    this.dropMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), this.dropMat, DROPS_CAP);
     this.dropMesh.frustumCulled = false;
     this.dropMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < DROPS; i++) {
+    for (let i = 0; i < DROPS_CAP; i++) {
       this.drops.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), age: 0, life: 1, size: 0, runoff: false, alive: false });
       this.dropMesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
     }
@@ -132,13 +187,13 @@ export class Splash {
     this.group.add(this.bitMesh);
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MIST * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(MIST), 1).setUsage(THREE.DynamicDrawUsage));
-    const sizes = new Float32Array(MIST);
-    for (let i = 0; i < MIST; i++) {
-      sizes[i] = 0.06 + this.rnd() * 0.06;
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MIST_CAP * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(MIST_CAP), 1).setUsage(THREE.DynamicDrawUsage));
+    const sizes = new Float32Array(MIST_CAP);
+    for (let i = 0; i < MIST_CAP; i++) {
+      sizes[i] = 0.06 + (i < MIST ? this.rnd() : this.rnd2()) * 0.06;
       this.mistVel.push(new THREE.Vector3());
-      this.mistAge.push(MIST_LIFE);
+      this.mistAge.push(Infinity);
     }
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     this.mistMat = new THREE.ShaderMaterial({
@@ -152,11 +207,55 @@ export class Splash {
     this.mist = new THREE.Points(geo, this.mistMat);
     this.mist.frustumCulled = false;
     this.group.add(this.mist);
+
+    this.foam = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.ShaderMaterial({
+        vertexShader: FOAM_VERT,
+        fragmentShader: FOAM_FRAG,
+        uniforms: {
+          uTime: { value: 0 },
+          uAlpha: { value: 0 },
+          uReach: { value: 0 },
+          uFoam: { value: 0.05 },
+          uSize: { value: new THREE.Vector2(1, 1) },
+          uDown: { value: new THREE.Vector2(0, -1) },
+        },
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    this.foam.name = 'foam';
+    this.foam.visible = false;
+    this.foam.frustumCulled = false;
+    this.group.add(this.foam);
+    this.setLook(this.look);
+  }
+
+  /** How the splash looks (look.ts): how many drops, how big and bright, the mist, the foam. */
+  setLook(look: SplashLook): void {
+    this.look = look;
+    this.dropMesh.count = look.maxDrops;
+    this.nextDrop %= look.maxDrops;
+    this.dropMat.emissiveIntensity = look.dropGlow;
+    this.dropMat.opacity = look.dropOpacity;
+    this.mist.geometry.setDrawRange(0, look.mistMax);
+    this.nextMist %= look.mistMax;
+    const blending = look.mistBlend === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending;
+    if (this.mistMat.blending !== blending) {
+      this.mistMat.blending = blending;
+      this.mistMat.needsUpdate = true;
+    }
+    this.mistMat.uniforms.uScale.value = this.pointScale * look.mistSize;
   }
 
   /** Pixels per world unit at distance 1, for sizing the mist: the drawing buffer's height over 2·tan(fov/2). */
   setPointScale(scale: number): void {
-    this.mistMat.uniforms.uScale.value = scale;
+    this.pointScale = scale;
+    this.mistMat.uniforms.uScale.value = scale * this.look.mistSize;
   }
 
   /** What shows where the spot cuts in, or null: bits of it fly off with the water. */
@@ -171,7 +270,13 @@ export class Splash {
 
   /** Whether any drop, bit of dirt or wisp of mist is still in the air. */
   get busy(): boolean {
-    return this.drops.some((d) => d.alive) || this.bits.some((b) => b.alive) || this.mistAge.some((a) => a < MIST_LIFE);
+    const life = this.look.mistLife;
+    return (
+      this.drops.some((d) => d.alive) ||
+      this.bits.some((b) => b.alive) ||
+      this.mistAge.some((a) => a < life) ||
+      this.foam.material.uniforms.uAlpha.value > 0.01
+    );
   }
 
   /** A point on the line the water lands along. */
@@ -181,12 +286,13 @@ export class Splash {
 
   private spawnDrop(e: SplashEmitter): void {
     const d = this.drops[this.nextDrop];
-    this.nextDrop = (this.nextDrop + 1) % DROPS;
+    this.nextDrop = (this.nextDrop + 1) % this.look.maxDrops;
     const r = this.rnd;
+    const look = this.look;
     const vertical = Math.abs(e.normal.y) < 0.5;
     d.alive = true;
     d.age = 0;
-    d.runoff = vertical && r() < 0.18;
+    d.runoff = vertical && r() < look.runoff;
     this.landing(e, d.p).addScaledVector(e.normal, 0.004);
     d.p.x += (r() - 0.5) * 0.03;
     d.p.y += (r() - 0.5) * 0.03;
@@ -194,8 +300,8 @@ export class Splash {
     if (d.runoff) {
       d.p.y -= r() * 0.02;
       d.v.set((r() - 0.5) * 0.02, -0.15 - r() * 0.25, 0).addScaledVector(e.normal, 0.01);
-      d.life = 0.6 + r() * 0.9;
-      d.size = 0.0018 + r() * 0.0025;
+      d.life = (0.6 + r() * 0.9) * look.dropLife;
+      d.size = (0.0018 + r() * 0.0025) * look.dropSize;
     } else {
       // Bounce back off the surface, mostly toward where the water came from, and up.
       d.v.copy(e.normal).multiplyScalar(0.35 + r() * 0.9);
@@ -203,9 +309,9 @@ export class Splash {
       d.v.x += (r() - 0.5) * 1.4;
       d.v.y += (r() - 0.25) * 1.3;
       d.v.z += (r() - 0.5) * 0.4;
-      d.v.multiplyScalar(0.3 + r() * 0.6);
-      d.life = 0.18 + r() * 0.36;
-      d.size = 0.0011 + r() * 0.0028;
+      d.v.multiplyScalar(0.3 + r() * 0.6).multiplyScalar(look.dropSpeed);
+      d.life = (0.18 + r() * 0.36) * look.dropLife;
+      d.size = (0.0011 + r() * 0.0028) * look.dropSize;
     }
   }
 
@@ -233,7 +339,7 @@ export class Splash {
 
   private spawnMist(e: SplashEmitter, pos: Float32Array): void {
     const i = this.nextMist;
-    this.nextMist = (this.nextMist + 1) % MIST;
+    this.nextMist = (this.nextMist + 1) % this.look.mistMax;
     const r = this.rnd;
     const at = this.landing(e, this.dir);
     pos[i * 3] = at.x + (r() - 0.5) * 0.08 + e.normal.x * 0.02;
@@ -242,7 +348,37 @@ export class Splash {
     this.mistVel[i].copy(e.normal).multiplyScalar(0.02 + r() * 0.05);
     this.mistVel[i].x += (r() - 0.5) * 0.06;
     this.mistVel[i].y += 0.01 + r() * 0.03;
+    this.mistVel[i].multiplyScalar(this.look.mistSpeed);
     this.mistAge[i] = 0;
+  }
+
+  /** The foam follows the strip while the water lands, then fades where it was. */
+  private updateFoam(dt: number, emit: SplashEmitter | null): void {
+    const u = this.foam.material.uniforms;
+    const target = emit ? this.look.foam : 0;
+    u.uAlpha.value += (target - u.uAlpha.value) * (1 - Math.exp(-dt / (emit ? 0.06 : 0.22)));
+    if (target === 0 && u.uAlpha.value < 0.01) u.uAlpha.value = 0;
+    u.uTime.value += dt;
+    this.foam.visible = u.uAlpha.value > 0.01;
+    if (!emit || this.look.foam === 0) return;
+    // The patch lies on the surface: x along the strip as it lands, z out of the surface.
+    const z = this.foamZ.copy(emit.normal).normalize();
+    const x = this.foamX.copy(this.along).addScaledVector(z, -this.along.dot(z));
+    if (x.lengthSq() < 1e-8) x.set(1, 0, 0).addScaledVector(z, -z.x);
+    x.normalize();
+    const y = this.foamY.crossVectors(z, x);
+    this.m.makeBasis(x, y, z);
+    this.foam.quaternion.setFromRotationMatrix(this.m);
+    this.foam.position.copy(emit.point).addScaledVector(z, 0.003);
+    const size = this.look.foamSize;
+    // Room for the foam running twice as far downhill, whichever way the strip lies.
+    this.foam.scale.set(2 * (emit.reach + 2 * size), 4 * size, 1);
+    u.uReach.value = emit.reach;
+    u.uFoam.value = size;
+    u.uSize.value.set(this.foam.scale.x, this.foam.scale.y);
+    // Down the surface, in the patch's own axes.
+    u.uDown.value.set(-x.y, -y.y);
+    if (u.uDown.value.lengthSq() > 1e-6) u.uDown.value.normalize();
   }
 
   update(dt: number, emit: SplashEmitter | null): void {
@@ -254,9 +390,9 @@ export class Splash {
     if (emit) {
       // The line the fan's strip lands along: square to the stream, turned as the lance is.
       this.along.copy(fanFrame(emit.incoming, emit.turn ?? 0).spread);
-      this.dropAcc += dt * DROP_RATE;
+      this.dropAcc += dt * DROP_RATE * this.look.drops;
       for (; this.dropAcc >= 1; this.dropAcc--) this.spawnDrop(emit);
-      this.mistAcc += dt * MIST_RATE;
+      this.mistAcc += dt * MIST_RATE * this.look.mist;
       for (; this.mistAcc >= 1; this.mistAcc--) this.spawnMist(emit, pos);
       // From the top: moss covers mud, mud covers grime.
       const [mud, grime, moss] = this.dirt;
@@ -270,6 +406,7 @@ export class Splash {
     } else {
       this.bitAcc = 0;
     }
+    this.updateFoam(dt, emit);
 
     const tableR2 = TABLE.R * TABLE.R;
     this.drops.forEach((d, i) => {
@@ -320,17 +457,18 @@ export class Splash {
     this.bitMesh.instanceMatrix.needsUpdate = true;
     if (this.bitMesh.instanceColor) this.bitMesh.instanceColor.needsUpdate = true;
 
-    for (let i = 0; i < MIST; i++) {
+    const mistLife = this.look.mistLife;
+    for (let i = 0; i < MIST_CAP; i++) {
       const age = (this.mistAge[i] += dt);
-      if (age >= MIST_LIFE) {
+      if (age >= mistLife) {
         alpha[i] = 0;
         continue;
       }
       pos[i * 3] += this.mistVel[i].x * dt;
       pos[i * 3 + 1] += this.mistVel[i].y * dt;
       pos[i * 3 + 2] += this.mistVel[i].z * dt;
-      const t = age / MIST_LIFE;
-      alpha[i] = 0.3 * Math.min(1, t * 6) * (1 - t);
+      const t = age / mistLife;
+      alpha[i] = this.look.mistAlpha * Math.min(1, t * 6) * (1 - t);
     }
     posAttr.needsUpdate = true;
     alphaAttr.needsUpdate = true;
