@@ -291,6 +291,11 @@ export class Hud {
     this.keys.replaceChildren(...chips);
   }
 
+  /** A one-line hint shows at the top now (the hint card, hintCard.ts, waits for it to go). */
+  get toastOn(): boolean {
+    return this.hint.classList.contains('on');
+  }
+
   /** Shows a one-line hint at the top for a few seconds. */
   showHint(text: string): void {
     this.hint.textContent = text;
