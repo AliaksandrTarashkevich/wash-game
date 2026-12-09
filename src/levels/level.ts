@@ -7,7 +7,6 @@ import type { MeshDirtLook } from '../dirt/meshMaterial';
 import type { FrameSource } from '../dirt/surfaces';
 import type { PartAt } from '../parts';
 import type { Footing, Hit, Proxy } from '../spray/aim';
-import type { Nozzle } from '../spray/nozzles';
 import type { MeshDirtSpec } from './dirt';
 
 /**
@@ -54,7 +53,7 @@ export interface Press {
   /** The way the water flies, unit length. */
   dir: THREE.Vector3;
   /** The nozzle it comes from: its spot and its power. */
-  nozzle: Nozzle;
+  nozzle: import('../spray/nozzles').Nozzle;
 }
 
 /** A level's diorama, built. Points and boxes are in turntable space, where y = TABLE.H is the top of the base. */

@@ -23,7 +23,7 @@ import { ATLAS } from './dirt/atlas';
 import { MeshAtlas } from './dirt/meshAtlas';
 import type { MeshDirtLook } from './dirt/meshMaterial';
 import { levelFor } from './levels';
-import type { DevKit, Press } from './levels/level';
+import type { DevKit } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
@@ -357,15 +357,15 @@ const incoming = new THREE.Vector3();
 const splashAt = new THREE.Vector3();
 
 /** Where the water presses on the level this frame, for the level's own answer to it (Diorama.update). */
-let press: Press | null = null;
+let press: import('./levels/level').Press | null = null;
 /** Whether the level still moves on its own (the pig's skin springing back): the game keeps drawing until it settles. */
 let levelMoving = false;
 
 /** Moves the stream and the splashes, and returns this frame's stamp on whatever washes (or null). */
 function spray(dt: number): SprayStamp | null {
-  press = null;
   const on = (input.active || scripted) && hasPointer && !finale.active;
   splash.setPointScale(mistScale);
+  press = null;
   if (!on && !stream.visible) {
     tracker.reset();
     splash.update(dt, null);
@@ -624,7 +624,6 @@ function stillMoving(): string[] {
   return restless({
     warmup: framesDrawn < WARMUP,
     spray: input.active || scripted || stream.visible,
-    level: levelMoving,
     turn: controls.moving,
     splash: splash.busy,
     sparkles: sparkles.busy,
@@ -634,6 +633,7 @@ function stillMoving(): string[] {
     score: (score.draining && !finale.active) || hud.counting,
     finale: finale.active && !cardShown,
     reaction: finale.active && reacting,
+    level: levelMoving,
     save: saver.waiting,
   });
 }
