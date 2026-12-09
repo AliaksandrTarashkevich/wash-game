@@ -262,6 +262,26 @@
     .menu-arrow svg { animation: none; transform: translateY(-5px); }
     .menu-card { transition: none; }
   }
+  /* The loading screen (src/shelf/loading.ts), from the first paint until the game's first frame: the title screen's
+     name, and a pill where its call to action goes, a drop bobbing in it. Over everything the script adds, and in the
+     way of the pointer. At the first frame the title screen fades in under it, then it fades out. Keep its words in
+     step with GAME_TITLE and WAIT_HINT, its drop with the call to action's (ICON.drop at 30 px). */
+  #loading {
+    position: fixed; inset: 0; z-index: 1; background: #efe2cc; color: var(--ink); font-family: var(--round);
+    user-select: none; cursor: default; transition: opacity 0.4s ease-out 0.35s;
+  }
+  #loading.off { opacity: 0; pointer-events: none; }
+  /* Its pill goes first, quickly, so its words never cross the call to action's. */
+  #loading .menu-cta { transition: opacity 0.15s ease-out; }
+  #loading.off .menu-cta { opacity: 0; }
+  #loading .icon {
+    background-image: url(/ui/icons.png); background-size: 150px auto; background-position: -90px 0;
+    animation: drip 1.1s ease-in-out infinite;
+  }
+  @keyframes drip { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    #loading .icon { animation: none; }
+  }
   /* The line of keys (hud.ts builds it from keyLine.ts and paints the same into screenshots): key caps and what they
      do, in a small panel at the bottom left that stops short of the nozzle bar. Keep in step with hud.ts KEYS. */
   #keys {
@@ -283,6 +303,10 @@
 </style>
 </head>
 <body>
+<div id="loading" role="status">
+  <h1 class="menu-title">wash-game</h1>
+  <div class="menu-cta"><span class="icon"></span><span class="text">Warming up the water…</span></div>
+</div>
 <div id="keys"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

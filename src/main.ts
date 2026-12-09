@@ -65,6 +65,7 @@ import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/m
 import { ShelfMenu } from './shelf/menuHud';
 import { arrangeRig, buildRig, restoreRig, sharedMaterials, showDone, type LevelRig } from './shelf/rig';
 import { FlightWarmup, WAIT_HINT } from './shelf/warm';
+import { LoadingScreen } from './shelf/loading';
 import { saltShaders } from './coldShaders';
 import { CameraBlend, mixViews, orbitPosition, shelfView, type OrbitView } from './shelf/view';
 import { TURNTABLE_KEYS } from './keyLine';
@@ -100,8 +101,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NoToneMapping;
 document.body.appendChild(renderer.domElement);
-// ?cold (measurement only): every shader is new to this machine, as on a player's first visit (src/coldShaders.ts).
-const cold = params.has('cold') ? saltShaders(renderer.getContext() as WebGL2RenderingContext) : null;
+// ?cold (measuring, dev server only): every shader is new to this machine, as on a player's first visit (src/coldShaders.ts).
+const cold = import.meta.env.DEV && params.has('cold') ? saltShaders(renderer.getContext() as WebGL2RenderingContext) : null;
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -1180,7 +1181,10 @@ function frame(now: number, woke: boolean): boolean {
   // The pointer may have moved while the game slept: the aim starts where it points, not where it was.
   if (woke) aimNdc.copy(pointer);
   tick(pace.dt);
-  if (framesDrawn === 0) startup.drawn = performance.now();
+  if (framesDrawn === 0) {
+    startup.drawn = performance.now();
+    loading.hide();
+  }
   if (++framesDrawn === WARMUP) (window as unknown as { __ready: boolean }).__ready = true;
   return moving.length > 0;
 }
@@ -1222,6 +1226,8 @@ const warmup = new FlightWarmup({
   idle: () => !hub.flying,
 });
 const waitCue = { show: () => hud.showHint(WAIT_HINT), hide: () => hud.hideHint(WAIT_HINT) };
+// The loading screen goes at the first frame (src/shelf/loading.ts); the rest of the warm-up starts once it has gone.
+const loading = new LoadingScreen();
 // The first frame waits for the saved levels to come back, and for its shaders.
 fitRig();
 void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500))])
@@ -1244,8 +1250,8 @@ void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500)
     playing = true;
     startup.started = performance.now();
     loop.start();
-    void warmup
-      .rest()
+    void loading.gone
+      .then(() => warmup.rest())
       .catch((e) => console.error('The warm-up failed:', e))
       .then(() => {
         startup.warmed = performance.now();
