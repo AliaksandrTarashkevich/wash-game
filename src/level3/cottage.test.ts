@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { modelName, stopsCamera } from './cottage';
+import { COTTAGE, modelName, SCREENS, SOFT } from './cottage';
 
-describe('stopsCamera', () => {
-  it('stops the camera at the house, but not at the low fence it looks over, nor at what is soft', () => {
-    expect(stopsCamera('wash:door')).toBe(true);
-    expect(stopsCamera('wash:back_wall')).toBe(true);
-    expect(stopsCamera('wash:fence_left')).toBe(false);
-    expect(stopsCamera('wash:fence_right')).toBe(false);
-    expect(stopsCamera('grass')).toBe(false);
-    expect(stopsCamera('tree_leaves')).toBe(false);
+describe('the cottage garden', () => {
+  it('has room past the lawn: he walks to the table, never off it', () => {
+    expect(COTTAGE.edge).toBeGreaterThan(1.05);
+    expect(COTTAGE.edge + 0.02).toBeLessThan(COTTAGE.tableR);
+  });
+
+  it('lets him, the water and the camera through what is soft; curtains hide what is behind them', () => {
+    for (const n of ['grass', 'flowers', 'leaves', 'tree_leaves', 'curtains']) expect(SOFT.has(n)).toBe(true);
+    expect(SOFT.has('wash:door')).toBe(false);
+    for (const n of SCREENS) expect(SOFT.has(n)).toBe(true);
   });
 });
 

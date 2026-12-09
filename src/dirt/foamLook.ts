@@ -73,10 +73,11 @@ vec2 f_bubbles(vec3 p) {
 `;
 
 /**
- * The foam over a surface's color, in color_fragment after the dirt (needs w_auv, w_col, w_left, wWet, w_aa and
- * uPattern of the dirt materials, and `vec3 w_foamP`, the point in meters the bubbles are laid in). It sets wFoam (how
- * much foam shows) and wFoamH (the bubbles' height, for the light). Soaping, the bare spots glow near the end; rinsing,
- * whatever is left, foam or dirt.
+ * The foam over a surface's color, in color_fragment after the dirt (needs w_auv, w_col, w_left, w_glowAt, wWet, w_aa
+ * and uPattern of the dirt materials, and `vec3 w_foamP`, the point in meters the bubbles are laid in). It sets wFoam
+ * (how much foam shows) and wFoamH (the bubbles' height, for the light). What glows near the end (w_glowAt): soaping,
+ * the bare spots; rinsing, whatever is left, foam or dirt. Foam covers the surface as dirt does (w_left), so a lit
+ * window's light doesn't show through it.
  */
 export const FOAM_COLOR = /* glsl */ `
 float w_foam = texture2D(uFoam, w_auv).r;
@@ -95,7 +96,8 @@ float w_dome = smoothstep(0.0, 0.32, w_bub.x);
 vec3 w_fcol = mix(vec3(${FOAM_LOOK.film.join(', ')}), vec3(${FOAM_LOOK.color.join(', ')}), mix(0.75, w_dome, w_fdetail));
 w_fcol *= 0.94 + 0.1 * w_bub.y * w_fdetail;
 w_col = mix(w_col, w_fcol, wFoam * mix(1.0 - ${f(FOAM_LOOK.see)}, 1.0, w_fthick));
-w_left = uFoamStage < 0.5 ? w_left : uFoamStage < 1.5 ? w_fcounts * (1.0 - wFoam) : max(w_left, wFoam);
+w_glowAt = uFoamStage < 0.5 ? w_glowAt : uFoamStage < 1.5 ? w_fcounts * (1.0 - wFoam) : max(w_left, wFoam);
+w_left = max(w_left, wFoam);
 // Foam isn't a wet sheen: each bubble shines on its own (FOAM_NORMAL, FOAM_GLINTS).
 wWet *= 1.0 - wFoam;
 float wFoamH = wFoam * w_fdetail * (0.55 + 0.45 * w_fthick) * (0.35 + 0.65 * w_dome);

@@ -110,7 +110,7 @@ const FRAG_GLINTS = /* glsl */ `
   totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * (g_on * g_tw * g_dot * wWet * 6.0);
   // Near the end the leftover dirt glows, so the last bits are easy to find (GLOW_LOOK).
   float w_breath = 1.0 - uGlowLook.y * (0.5 - 0.5 * uBreath);
-  totalEmissiveRadiance += uGlowColor * (uGlow * w_left * w_breath * uGlowLook.x);
+  totalEmissiveRadiance += uGlowColor * (uGlow * w_glowAt * w_breath * uGlowLook.x);
 }
 `;
 
@@ -198,13 +198,15 @@ vec3 w_col = mix(w_clean, w_grime, w_vis.g);
 w_col = mix(w_col, w_mud, w_vis.r);
 w_col = mix(w_col, w_moss, w_vis.b);
 float wWet = w_wet;
-// The dirt darkens under its glow, so the glow's own color reads (see FRAG_GLINTS).
 float w_left = max(w_vis.r, max(w_vis.g, w_vis.b));
+// What glows near the end: the dirt left, or on a level that soaps first, what its stage still needs (FOAM_COLOR).
+float w_glowAt = w_left;
 #ifdef W_SOAP
 vec3 w_foamP = w_lp;
 ${FOAM_COLOR}
 #endif
-w_col *= 1.0 - uGlowLook.z * uGlow * w_left;
+// The dirt darkens under its glow, so the glow's own color reads (see FRAG_GLINTS).
+w_col *= 1.0 - uGlowLook.z * uGlow * w_glowAt;
 // Wet paint, brick and wood look deeper and richer, then lighten again as they dry.
 w_col = mix(w_col, pow(max(w_col, 0.0), vec3(1.1)) * 0.95, wWet);
 diffuseColor.rgb = w_col;

@@ -104,4 +104,25 @@ describe('edge blur', () => {
     blur.active = true;
     expect(blur.bokehScale).toBeCloseTo(EDGE.radius * 1000);
   });
+
+  it('fades: the blur radius scales with its strength, at any resolution, and at zero none of its passes run', () => {
+    const blur = new EdgeBlur(new THREE.PerspectiveCamera(), focus);
+    blur.setHeight(1000);
+    blur.strength = 0.5;
+    expect(blur.bokehScale).toBeCloseTo(EDGE.radius * 500);
+    blur.setHeight(2000);
+    expect(blur.bokehScale).toBeCloseTo(EDGE.radius * 1000);
+    const coc = vi.spyOn((blur as unknown as { cocPass: Pass }).cocPass, 'render').mockImplementation(() => {});
+    vi.spyOn(blur.blurPass, 'render').mockImplementation(() => {});
+    const parts = blur as unknown as { bokehNearBasePass: Pass; bokehNearFillPass: Pass };
+    vi.spyOn(parts.bokehNearBasePass, 'render').mockImplementation(() => {});
+    vi.spyOn(parts.bokehNearFillPass, 'render').mockImplementation(() => {});
+    blur.update({} as THREE.WebGLRenderer, {} as THREE.WebGLRenderTarget);
+    expect(coc).toHaveBeenCalledOnce();
+    blur.strength = 0;
+    expect(blur.active).toBe(false);
+    expect(blur.bokehScale).toBe(0);
+    blur.update({} as THREE.WebGLRenderer, {} as THREE.WebGLRenderTarget);
+    expect(coc).toHaveBeenCalledOnce();
+  });
 });

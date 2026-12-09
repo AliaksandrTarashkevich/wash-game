@@ -24,6 +24,24 @@ export interface MeshDirtOptions {
    * level and edge darkening (w_lv, w_rim), the point and normal in space (w_sp, w_sn), and the noises.
    */
   paint?: string;
+  /** What the surface shows once clean, under its dirt: a surprise such as a painted picture (surprise/decal.ts). */
+  under?: Under;
+}
+
+/**
+ * What a washable surface shows once clean, under its dirt: GLSL that runs after the layers' colors are set, so no film
+ * of dirt lets it show through, and may change `w_clean` (the clean color, linear) and `w_glow` (0–1, how much of the
+ * material's own light shows, as a lit window's). It reads the point and normal in space (w_sp, w_sn) and `w_was`:
+ * how much dirt showed here when the level began (0–1). A surprise shows only where some did, so it is found only by
+ * washing: never on a spot that starts clean, such as a narrow gap the water cannot reach, or the seam along the edge
+ * of an unwrap's island, where the dirt thins out.
+ */
+export interface Under {
+  /** Declarations: its uniforms and functions. */
+  pars: string;
+  /** Statements in main(). */
+  main: string;
+  uniforms: Record<string, THREE.IUniform>;
 }
 
 /**
@@ -105,10 +123,18 @@ w_mud = mix(w_mudTex, vec3(dot(w_mudTex, W_LUMA)) * vec3(1.15, 0.95, 0.7), 0.6) 
 w_moss = w_mossTex * vec3(0.82, 0.86, 0.62) * w_rim.b;
 `;
 
+// For what lies under the dirt: how much of it showed here at the start, from the dirt each texel started with (the
+// replay keeps it), read as the surface reads the dirt now.
+const UNDER_WAS = /* glsl */ `
+vec4 w_r0 = texture2D(uReplayMap, w_auv);
+vec3 w_vis0 = smoothstep(0.5 - w_aas, 0.5 + w_aas, layerLevels(w_r0.yzw, texture2D(uPattern, w_auv).rgb));
+float w_was = max(w_vis0.r, max(w_vis0.g, w_vis0.b));
+`;
+
 // The texel of the atlas this fragment reads, the end of the level's replay, and the layers over the clean surface:
 // grime, then mud, then moss, each where its level is above 0.5, as the measurement counts them. Textures and
 // derivatives are taken outside any branch.
-const FRAG_COLOR = (paint: string) => /* glsl */ `
+const FRAG_COLOR = (paint: string, under: string) => /* glsl */ `
 vec3 w_sp = vDirtPos;
 vec3 w_sn = normalize(vDirtNormal);
 vec3 w_tw = pow(abs(w_sn), vec3(4.0));
@@ -138,17 +164,24 @@ vec3 w_mud = w_mudTex;
 vec3 w_moss = w_mossTex;
 float w_gloss = 0.0;
 ${paint}
+// What the surface shows once clean, if more than its own color (a surprise under the dirt), and how much of its own
+// light shows.
+float w_glow = 1.0;
+${under && UNDER_WAS}${under}
 vec3 w_col = mix(w_clean, w_grime, w_vis.g);
 w_col = mix(w_col, w_mud, w_vis.r);
 w_col = mix(w_col, w_moss, w_vis.b);
 float wWet = w_wet;
 float w_left = max(w_vis.r, max(w_vis.g, w_vis.b));
+// What glows near the end: the dirt left, or on a level that soaps first, what its stage still needs (FOAM_COLOR).
+float w_glowAt = w_left;
 #ifdef W_SOAP
 vec3 w_foamP = w_sp;
 ${FOAM_COLOR}
+w_gloss *= 1.0 - wFoam;
 #endif
 // The dirt darkens under its glow, so the glow's own color reads.
-w_col *= 1.0 - uGlowLook.z * uGlow * w_left;
+w_col *= 1.0 - uGlowLook.z * uGlow * w_glowAt;
 // Wet things look deeper and richer, then lighten again as they dry.
 w_col = mix(w_col, pow(max(w_col, 0.0), vec3(1.1)) * 0.95, wWet);
 diffuseColor.rgb = w_col;
@@ -159,6 +192,8 @@ float wGloss = w_gloss * w_left;
 // Fresh-washed surfaces glisten (FRAG_GLINTS in material.ts), laid in space: streaks of water slide down and a few
 // beads twinkle. Near the end the leftover dirt glows.
 const FRAG_GLINTS = /* glsl */ `
+// A surface's own light (a lit window) shows only where it is clean.
+totalEmissiveRadiance *= w_glow * (1.0 - w_left);
 {
   vec3 w_V = normalize(vViewPosition);
   vec3 w_H = normalize(normalize(vec3(0.35, 0.55, 1.0)) + w_V);
@@ -174,7 +209,7 @@ const FRAG_GLINTS = /* glsl */ `
   float g_dot = smoothstep(0.4, 0.0, length(g_f));
   totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * (g_on * g_tw * g_dot * wWet * 6.0);
   float w_breath = 1.0 - uGlowLook.y * (0.5 - 0.5 * uBreath);
-  totalEmissiveRadiance += uGlowColor * (uGlow * w_left * w_breath * uGlowLook.x);
+  totalEmissiveRadiance += uGlowColor * (uGlow * w_glowAt * w_breath * uGlowLook.x);
 }
 `;
 
@@ -191,6 +226,7 @@ function hash(s: string): string {
  */
 export function patchMeshDirtMaterial(mat: THREE.MeshStandardMaterial, look: MeshDirtLook, opts: MeshDirtOptions): void {
   const paint = opts.paint ?? DEFAULT_PAINT;
+  const under = opts.under ?? { pars: '', main: '', uniforms: {} };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPartUv = { value: look.atlas.uv[opts.part] };
     shader.uniforms.uMask = look.mask;
@@ -207,12 +243,13 @@ export function patchMeshDirtMaterial(mat: THREE.MeshStandardMaterial, look: Mes
     shader.uniforms.uReplayWet = look.finale.wetFor;
     shader.uniforms.uGlowColor = { value: GLOW_LOOK.color };
     shader.uniforms.uGlowLook = { value: GLOW_LOOK.params };
+    Object.assign(shader.uniforms, under.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + VERT_PARS)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_MAIN);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + FRAG_PARS)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_COLOR(paint))
+      .replace('#include <common>', '#include <common>\n' + FRAG_PARS + under.pars)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_COLOR(paint, under.main))
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + FRAG_GLINTS)
       .replace(
         '#include <roughnessmap_fragment>',
@@ -221,7 +258,7 @@ export function patchMeshDirtMaterial(mat: THREE.MeshStandardMaterial, look: Mes
     if (look.foam) patchFoamShader(shader, look.foam, look.time);
   };
   if (look.foam) mat.defines = { ...mat.defines, W_SOAP: '' };
-  const key = `mesh-dirt-v1:${hash(paint)}${look.foam ? ':soap' : ''}`;
+  const key = `mesh-dirt-v1:${hash(paint + under.pars + under.main)}${look.foam ? ':soap' : ''}`;
   mat.customProgramCacheKey = () => key;
   mat.needsUpdate = true;
 }
