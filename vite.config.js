@@ -6,10 +6,32 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MEDIA_DIR = path.resolve(here, '../../media/007-wash-game');
 
+// three's DRACOLoader names its default decoder files with new URL(..., import.meta.url), so every build copied all
+// five of them (1.3 MB) into dist/assets, though the game always loads the one in public/draco (setDecoderPath).
+// Build only: the defaults point at public/draco instead, and dist keeps a single decoder.
+let base = '/';
+const dracoFromPublic = {
+  name: 'draco-from-public',
+  apply: 'build',
+  enforce: 'pre',
+  configResolved(config) {
+    base = config.base;
+  },
+  transform(code, id) {
+    if (!id.replaceAll('\\', '/').endsWith('/three/examples/jsm/loaders/DRACOLoader.js')) return null;
+    const out = code.replace(
+      /new URL\(\s*'\.\.\/libs\/draco\/(?:gltf\/)?([\w.]+)',\s*import\.meta\.url\s*\)\.toString\(\)/g,
+      (_, file) => JSON.stringify(`${base}draco/${file}`),
+    );
+    if (out === code) this.warn('DRACOLoader no longer names its decoder files as expected: dist copies them again');
+    return { code: out, map: null };
+  },
+};
+
 // Dev-only helper: the page POSTs a PNG data URL to /__shot and it lands in media/007-wash-game/<dir>/.
 export default defineConfig({
   server: { port: 5199, strictPort: true },
-  plugins: [{
+  plugins: [dracoFromPublic, {
     name: 'save-shot',
     configureServer(server) {
       server.middlewares.use('/__shot', (req, res) => {
