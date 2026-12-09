@@ -95,6 +95,19 @@ describe('the finale', () => {
     expect(f.showCard).toBe(true);
   });
 
+  it('holds the gleam while the level still reacts, then rewinds the whole way', () => {
+    const f = new Finale();
+    f.start();
+    // The pig still shakes the water off at 2.6 s: the dirt mustn't come back onto it yet.
+    for (let i = 0; i < 26; i++) f.update(0.1, true);
+    expect(f.phase).toBe('gleam');
+    expect(f.replay).toBeNull();
+    // Once it stops, the rewind runs from its start, not from the time spent waiting.
+    f.update(0.1, false);
+    expect(f.phase).toBe('rewind');
+    expect(f.replay).toBeGreaterThan(0.9);
+  });
+
   it('starts once, even when the last two parts finish together', () => {
     const f = new Finale();
     // Both parts' events arrive in one reading, and every later reading still finds the level done.
