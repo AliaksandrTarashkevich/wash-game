@@ -1,5 +1,6 @@
 import { shownPercent } from './progress';
 import { NOZZLE_BAR, type Nozzle } from './spray/nozzles';
+import { isGesture, keyLine, TURNTABLE_KEYS } from './keyLine';
 
 const FONT = 'ui-rounded, "Arial Rounded MT Bold", "SF Pro Rounded", system-ui, sans-serif';
 const RING_R = 19;
@@ -15,13 +16,36 @@ export function iconUv(icon: number): [number, number, number, number] {
   const row = Math.floor(icon / ICONS.cols);
   return [col / ICONS.cols, 1 - (row + 1) / ICONS.rows, 1 / ICONS.cols, 1 / ICONS.rows];
 }
+/**
+ * How far the score card sits from the right edge, in CSS px: the pause button has the corner, until the level ends
+ * and the points take it. Keep in step with index.html.
+ */
+const SCORE_RIGHT = { play: 96, ending: 18 };
+/**
+ * The line of keys at the bottom left, in CSS px, for drawInto: a small panel that stops short of the nozzle bar
+ * (`clear` from the middle), its chips in rows. Keep in step with index.html.
+ */
+const KEYS = {
+  left: 18,
+  bottom: 16,
+  clear: 122,
+  padX: 12,
+  padY: 8,
+  rowGap: 6,
+  colGap: 14,
+  row: 20,
+  radius: 16,
+  label: 12.5,
+  labelGap: 6,
+  cap: { min: 20, padX: 6, gap: 3, radius: 6, font: 11, lip: 2 },
+};
 /** The nozzle bar's buttons, in CSS px: size and gap, for drawInto. Keep in step with index.html. */
 const BAR = { button: 76, gap: 8, pad: 8, bottom: 16 };
 /** The part list under the card, in CSS px, for drawInto. Keep in step with index.html. */
 const LIST = { top: 96, row: 20, tick: 14, gap: 8, padX: [12, 18], padY: 9, font: 13 };
 
 /** CSS background for an icon of the sheet at a size (the shown size by default). */
-function iconStyle(icon: number, s: number = ICONS.shown): string {
+export function iconStyle(icon: number, s: number = ICONS.shown): string {
   const x = -(icon % ICONS.cols) * s;
   const y = -Math.floor(icon / ICONS.cols) * s;
   return `background-image: url(${ICONS.url}); background-size: ${ICONS.cols * s}px auto; background-position: ${x}px ${y}px`;
@@ -31,13 +55,49 @@ function iconStyle(icon: number, s: number = ICONS.shown): string {
 const HINT_MS = 6000;
 
 /** The end card and the before/after handle, in CSS px, for drawInto. Keep in step with index.html. */
-const END = { w: 440, h: 188, bottom: 16, star: 52, starGap: 6, labelTop: 112 };
-/** The end card's buttons, left to right: label and color. Keep in step with index.html. */
+const END = { w: 460, h: 188, bottom: 16, star: 52, starGap: 6, labelTop: 112, button: { w: 136, h: 44, gap: 10, icon: 18, iconGap: 6, lip: 3 } };
+/**
+ * Small line icons drawn in the button's text color, as SVG paths on a 24 px square: one stroke for all three, so they
+ * read as one set. The same path draws the button on the page and in a screenshot (Path2D).
+ */
+export const GLYPH = {
+  /** A circle with an arrow at the top: round again. */
+  again: 'M19.05 10.43A7.5 7.5 0 1 1 13.3 5.61M11.2 2.4L14.4 5.6L11.2 8.8',
+  /** A camera: its body with the viewfinder hump, and the lens. */
+  photo: 'M3.5 10a2.5 2.5 0 0 1 2.5-2.5h2.5l1.5-2.5h4l1.5 2.5h2.5a2.5 2.5 0 0 1 2.5 2.5v6.5a2.5 2.5 0 0 1-2.5 2.5h-12a2.5 2.5 0 0 1-2.5-2.5zM15.2 13a3.2 3.2 0 1 1-6.4 0a3.2 3.2 0 1 1 6.4 0',
+  /** A shelf on two legs with a little diorama standing on it. */
+  shelf: 'M3 15h18M5.5 15v4.5M18.5 15v4.5M8 15V9.5A1.5 1.5 0 0 1 9.5 8h5A1.5 1.5 0 0 1 16 9.5V15',
+  /** A soft triangle: go on. */
+  play: 'M8 5.5v13l10.5-6.5z',
+  /** A speaker with two waves: the sound on. */
+  sound: 'M4 9.5h3.5l4.5-4v13l-4.5-4H4zM15.5 9.2a4 4 0 0 1 0 5.6M18.4 6.5a7.8 7.8 0 0 1 0 11',
+  /** The speaker crossed out: the sound off. */
+  soundOff: 'M4 9.5h3.5l4.5-4v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5',
+} as const;
+export const GLYPH_STROKE = 2.4;
+/** An icon of GLYPH as inline SVG, colored by the text around it. */
+export const glyphSvg = (d: string) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${GLYPH_STROKE}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+/** Strokes an icon of GLYPH into a 2D canvas: `size` px square, its top left at (x, y). */
+export function drawGlyph(ctx: CanvasRenderingContext2D, d: string, x: number, y: number, size: number, color: string): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 24, size / 24);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = GLYPH_STROKE;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke(new Path2D(d));
+  ctx.restore();
+}
+/** The end card's buttons, left to right: class, label, fill, text and icon color, icon. Keep in step with index.html. */
 const END_BUTTONS = [
-  ['Wash again', '#d9ecf8'],
-  ['Save photo', '#f6e3cc'],
-  ['Put on shelf', '#dcefd2'],
+  { cls: 'again', label: 'Wash again', fill: '#2678b8', ink: '#ffffff', glyph: GLYPH.again },
+  { cls: 'photo', label: 'Save photo', fill: '#f6c453', ink: '#5a3622', glyph: GLYPH.photo },
+  { cls: 'shelf', label: 'Put on shelf', fill: '#2a8452', ink: '#ffffff', glyph: GLYPH.shelf },
 ] as const;
+/** How far below the top the hint shows, in CSS px; on the shelf, under the game's name. Keep in step with index.html. */
+const HINT_TOP = { play: 18, shelf: 104 };
 
 /** Points as the score card shows them. */
 const formatPoints = (p: number) => Math.round(p).toLocaleString('en-US');
@@ -79,6 +139,10 @@ export class Hud {
   private compareX: number | null = null;
   private readonly end: HTMLDivElement;
   private endCard: { stars: number; points: number } | null = null;
+  /** The line of keys: how you turn and look (a walk level brings its own), and the frame rate F switches. */
+  private readonly keys: HTMLElement | null;
+  private viewKeys = TURNTABLE_KEYS;
+  private fps = 30;
   /** The points as shown, counting up toward the score; the combo and its ring as shown. */
   private shownPoints = 0;
   private points = 0;
@@ -150,11 +214,13 @@ export class Hud {
     this.end.innerHTML = `
       <div class="stars"><span class="star"></span><span class="star"></span><span class="star"></span></div>
       <div class="pts"></div>
-      <div class="buttons"><button type="button" class="again">Wash again</button><button type="button" class="photo">Save photo</button><button type="button" class="shelf">Put on shelf</button></div>`;
+      <div class="buttons">${END_BUTTONS.map((b) => `<button type="button" class="${b.cls}">${glyphSvg(b.glyph)}<span>${b.label}</span></button>`).join('')}</div>`;
     (this.end.querySelector('.again') as HTMLButtonElement).addEventListener('click', () => this.onAgain?.());
     (this.end.querySelector('.photo') as HTMLButtonElement).addEventListener('click', () => this.onPhoto?.());
     (this.end.querySelector('.shelf') as HTMLButtonElement).addEventListener('click', () => this.onShelf?.());
     this.icons.src = ICONS.url;
+    this.keys = document.getElementById('keys');
+    this.renderKeys();
     document.body.append(this.card, this.list, this.score, this.bar, this.hint, this.compare, this.end, this.reticle);
   }
 
@@ -196,14 +262,33 @@ export class Hud {
 
   /** The frame rate, in the line of keys at the bottom (F switches it). */
   setFps(fps: number): void {
-    const el = document.getElementById('fps');
-    if (el) el.textContent = `F: ${fps} fps`;
+    this.fps = fps;
+    this.renderKeys();
   }
 
   /** How you move and look, in the line of keys at the bottom: the turntable's by default, a walk level's own. */
   setViewKeys(text: string): void {
-    const el = document.getElementById('view-keys');
-    if (el) el.textContent = text;
+    this.viewKeys = text;
+    this.renderKeys();
+  }
+
+  /** The line of keys as chips: key caps (a gesture in words) and what they do. */
+  private renderKeys(): void {
+    if (!this.keys) return;
+    const chips = keyLine(this.viewKeys, this.fps).map((c) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      for (const k of c.keys) {
+        const cap = document.createElement(isGesture(k) ? 'b' : 'kbd');
+        cap.textContent = k;
+        chip.append(cap);
+      }
+      const label = document.createElement('span');
+      label.textContent = c.label;
+      chip.append(label);
+      return chip;
+    });
+    this.keys.replaceChildren(...chips);
   }
 
   /** Shows a one-line hint at the top for a few seconds. */
@@ -214,10 +299,21 @@ export class Hud {
     this.hintTimer = window.setTimeout(() => this.hint.classList.remove('on'), HINT_MS);
   }
 
-  /** On the shelf (the title screen and hub) the washing HUD steps aside; `pick` shows a pointer over something to click. */
+  /**
+   * On the shelf (the title screen and hub) the washing HUD steps aside: it fades out of sight (index.html) and is out
+   * of reach at once, so Tab and screen readers skip the parts list and the nozzle buttons. `pick` shows a pointer
+   * over something to click.
+   */
   setShelf(on: boolean, pick = false): void {
     document.body.classList.toggle('shelf', on);
     document.body.classList.toggle('pick', on && pick);
+    for (const el of [this.card, this.list, this.score, this.bar, this.compare, this.end, this.reticle]) el.inert = on;
+  }
+
+  /** Paused, the game stands still under the pause menu: the washing HUD is out of reach and the reticle hides. */
+  setPaused(on: boolean): void {
+    document.body.classList.toggle('paused', on);
+    for (const el of [this.card, this.list, this.score, this.bar, this.compare, this.end, this.reticle]) el.inert = on;
   }
 
   /** While the level ends, the nozzle bar and the reticle step aside and the cursor comes back. */
@@ -320,7 +416,10 @@ export class Hud {
     this.drawCard(ctx, scale);
     this.drawScore(ctx, scale);
     this.drawParts(ctx, scale);
-    if (!document.body.classList.contains('ending')) this.drawBar(ctx, scale);
+    if (!document.body.classList.contains('ending')) {
+      this.drawBar(ctx, scale);
+      this.drawKeys(ctx, scale);
+    }
     this.drawHint(ctx, scale);
     this.drawCompare(ctx, scale);
     this.drawEnd(ctx, scale);
@@ -391,24 +490,41 @@ export class Hud {
       const sy = Math.floor(icon / ICONS.cols) * ICONS.cell;
       if (this.icons.complete) ctx.drawImage(this.icons, sx, sy, ICONS.cell, ICONS.cell, x + (w - row) / 2 + i * (st + END.starGap * s), y + 14 * s, st, st);
     }
+    ctx.save();
     ctx.fillStyle = '#6b4630';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `bold ${22 * s}px ${FONT}`;
     ctx.fillText(`${formatPoints(this.endCard.points)} points`, x + w / 2, y + 92 * s);
-    const bw = 128 * s;
-    const gap = 10 * s;
-    const bh = 44 * s;
+    // The buttons: a bright fill with a darker lip along the bottom, an icon and the label centered together.
+    const b = END.button;
+    const bw = b.w * s;
+    const gap = b.gap * s;
+    const bh = b.h * s;
     const by = y + h - 18 * s - bh;
-    END_BUTTONS.forEach(([text, bg], i) => {
+    ctx.font = `bold ${15 * s}px ${FONT}`;
+    ctx.textAlign = 'start';
+    END_BUTTONS.forEach((button, i) => {
       const bx = x + w / 2 - (END_BUTTONS.length * bw + (END_BUTTONS.length - 1) * gap) / 2 + i * (bw + gap);
-      ctx.fillStyle = bg;
+      ctx.save();
+      ctx.shadowColor = 'rgba(120, 60, 30, 0.16)';
+      ctx.shadowBlur = 8 * s;
+      ctx.shadowOffsetY = 3 * s;
+      ctx.fillStyle = button.fill;
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, 16 * s);
       ctx.fill();
-      ctx.fillStyle = '#6b4630';
-      ctx.font = `bold ${15 * s}px ${FONT}`;
-      ctx.fillText(text, bx + bw / 2, by + bh / 2 + 1 * s);
+      ctx.restore();
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.fillRect(bx, by + bh - b.lip * s, bw, b.lip * s);
+      ctx.restore();
+      const tw = ctx.measureText(button.label).width;
+      const left = bx + (bw - (b.icon * s + b.iconGap * s + tw)) / 2;
+      drawGlyph(ctx, button.glyph, left, by + (bh - b.icon * s) / 2 - 1 * s, b.icon * s, button.ink);
+      ctx.fillStyle = button.ink;
+      ctx.fillText(button.label, left + (b.icon + b.iconGap) * s, by + bh / 2);
     });
     ctx.restore();
   }
@@ -421,7 +537,7 @@ export class Hud {
     const w = ctx.measureText(text).width + 36 * s;
     const h = 40 * s;
     const x = ctx.canvas.width / 2 - w / 2;
-    const y = 18 * s;
+    const y = (document.body.classList.contains('shelf') ? HINT_TOP.shelf : HINT_TOP.play) * s;
     ctx.save();
     ctx.shadowColor = 'rgba(120, 60, 30, 0.18)';
     ctx.shadowBlur = 18 * s;
@@ -479,6 +595,100 @@ export class Hud {
       }
       ctx.fillStyle = '#6b4630';
       ctx.fillText(p.name, x + (LIST.padX[0] + LIST.tick + LIST.gap) * s, cy + 0.5 * s);
+    });
+    ctx.restore();
+  }
+
+  /** The line of keys: chips laid out in rows the way the panel's flex wrap does. */
+  private drawKeys(ctx: CanvasRenderingContext2D, s: number): void {
+    const k = KEYS;
+    const capFont = `700 ${k.cap.font * s}px ${FONT}`;
+    const labelFont = `600 ${k.label * s}px ${FONT}`;
+    const boldFont = `700 ${k.label * s}px ${FONT}`;
+    ctx.save();
+    // Each chip's parts and their widths.
+    const chips = keyLine(this.viewKeys, this.fps).map((c) => {
+      const parts = c.keys.map((key) => {
+        const gesture = isGesture(key);
+        ctx.font = gesture ? boldFont : capFont;
+        const tw = ctx.measureText(key).width;
+        return { key, gesture, w: gesture ? tw : Math.max(k.cap.min * s, tw + 2 * k.cap.padX * s) };
+      });
+      ctx.font = labelFont;
+      const lw = ctx.measureText(c.label).width;
+      const w = parts.reduce((sum, p) => sum + p.w, 0) + Math.max(0, parts.length - 1) * k.cap.gap * s + (parts.length ? k.labelGap * s : 0) + lw;
+      return { parts, label: c.label, w };
+    });
+    const inner = Math.max(0, ctx.canvas.width / 2 - (k.clear + k.left) * s) - 2 * k.padX * s;
+    const rows: (typeof chips)[] = [[]];
+    let x = 0;
+    for (const chip of chips) {
+      const row = rows[rows.length - 1];
+      const at = row.length ? x + k.colGap * s : 0;
+      if (row.length && at + chip.w > inner) {
+        rows.push([chip]);
+        x = chip.w;
+      } else {
+        row.push(chip);
+        x = at + chip.w;
+      }
+    }
+    const widths = rows.map((row) => row.reduce((sum, c) => sum + c.w, 0) + (row.length - 1) * k.colGap * s);
+    const w = Math.max(...widths) + 2 * k.padX * s;
+    const h = (rows.length * k.row + (rows.length - 1) * k.rowGap + 2 * k.padY) * s;
+    const px = k.left * s;
+    const py = ctx.canvas.height - k.bottom * s - h;
+    ctx.save();
+    ctx.shadowColor = 'rgba(120, 60, 30, 0.14)';
+    ctx.shadowBlur = 12 * s;
+    ctx.shadowOffsetY = 4 * s;
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(px, py, w, h, k.radius * s);
+    ctx.fill();
+    ctx.restore();
+    ctx.textBaseline = 'middle';
+    rows.forEach((row, r) => {
+      const mid = py + (k.padY + r * (k.row + k.rowGap) + k.row / 2) * s;
+      let cx = px + k.padX * s;
+      for (const chip of row) {
+        chip.parts.forEach((p, i) => {
+          if (i) cx += k.cap.gap * s;
+          if (p.gesture) {
+            ctx.font = boldFont;
+            ctx.fillStyle = '#6b4630';
+            ctx.textAlign = 'start';
+            ctx.fillText(p.key, cx, mid);
+          } else {
+            const top = mid - (k.row / 2) * s;
+            ctx.save();
+            ctx.shadowColor = 'rgba(120, 60, 30, 0.2)';
+            ctx.shadowBlur = 2 * s;
+            ctx.shadowOffsetY = 1 * s;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.roundRect(cx, top, p.w, k.row * s, k.cap.radius * s);
+            ctx.fill();
+            ctx.restore();
+            ctx.save();
+            ctx.clip();
+            ctx.fillStyle = '#ead6c0';
+            ctx.fillRect(cx, top + (k.row - k.cap.lip) * s, p.w, k.cap.lip * s);
+            ctx.restore();
+            ctx.font = capFont;
+            ctx.fillStyle = '#6b4630';
+            ctx.textAlign = 'center';
+            ctx.fillText(p.key, cx + p.w / 2, mid - 0.5 * s);
+          }
+          cx += p.w;
+        });
+        if (chip.parts.length) cx += k.labelGap * s;
+        ctx.font = labelFont;
+        ctx.textAlign = 'start';
+        ctx.fillStyle = 'rgba(107, 70, 48, 0.85)';
+        ctx.fillText(chip.label, cx, mid);
+        cx += ctx.measureText(chip.label).width + k.colGap * s;
+      }
     });
     ctx.restore();
   }
@@ -562,7 +772,8 @@ export class Hud {
     const textW = Math.max(ctx.measureText(this.shownText).width, ctx.measureText('Points').width * 0.6);
     const h = 68 * s;
     const w = 10 * s + 48 * s + 12 * s + textW + 22 * s;
-    const x = ctx.canvas.width - 18 * s - w;
+    const right = document.body.classList.contains('ending') ? SCORE_RIGHT.ending : SCORE_RIGHT.play;
+    const x = ctx.canvas.width - right * s - w;
     const y = 18 * s;
     ctx.shadowColor = 'rgba(120, 60, 30, 0.18)';
     ctx.shadowBlur = 18 * s;

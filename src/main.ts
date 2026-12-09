@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  BlendFunction,
   BrightnessContrastEffect,
   HueSaturationEffect,
   EffectComposer,
   EffectPass,
+  KernelSize,
+  OutlineEffect,
   RenderPass,
   SMAAEffect,
   ToneMappingEffect,
@@ -35,7 +38,7 @@ import { MiniSplash } from './water/miniSplash';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
-import { dirtShare } from './progress';
+import { dirtShare, shownPercent } from './progress';
 import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
 import { Breath, GlowSwitch } from './glow';
@@ -50,6 +53,10 @@ import { Hub, flightPose, shelfOpacity, smootherstep } from './shelf/hub';
 import { Shelf } from './shelf/shelf';
 import { BestStars } from './shelf/stars';
 import { figurineScale, shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
+import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/menu';
+import { ShelfMenu } from './shelf/menuHud';
+import { escapeAction, SoundSwitch } from './pause';
+import { PauseMenu } from './pauseMenu';
 
 // One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
 // ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
@@ -116,7 +123,7 @@ const diorama = await level.build({
     made.mesh = { ...shared(), atlas: new MeshAtlas(spec.parts, { width: ATLAS.W, height: ATLAS.H, space: spec.space }) };
     return made.mesh;
   },
-  audio: () => sound.context,
+  audio: () => sound.heard,
 });
 const noDirt = (): never => {
   throw new Error(`${level.id}: build() never called kit.dirt() or kit.meshDirt()`);
@@ -200,6 +207,11 @@ const shelf = new Shelf(spots, (id) => best.get(id));
 scene.add(shelf.group);
 const liveSpot = spots.findIndex((s) => s.kind === 'live');
 const figure = figurineScale(new THREE.Box3().setFromObject(diorama.root).getSize(new THREE.Vector3()));
+// The hints over the shelf point just over the figurine: how tall it stands there (its box is the turntable's own).
+shelf.setLiveHeight(figure * (LIFT + new THREE.Box3().setFromObject(diorama.root).max.y));
+// Over the shelf: the game's name, the stars won so far and what to do; on a first visit, an arrow at the level to pick.
+const menu = new ShelfMenu(() => renderer.domElement.getBoundingClientRect());
+const firstPick = new FirstPick(storage);
 /** The level is done and stands clean on the shelf: a click on it starts it afresh. */
 let finished = false;
 /** The plaque's stars once the diorama lands back on the shelf: its best now, and before this wash. */
@@ -290,6 +302,20 @@ composer.addPass(
   ),
 );
 composer.addPass(new EffectPass(camera, new SMAAEffect()));
+// On the shelf, the diorama under the pointer glows round its edge, warm and soft: a pass of its own before the
+// anti-aliasing, on only while something glows, so the washing view never runs it.
+const outline = new OutlineEffect(scene, camera, {
+  blendFunction: BlendFunction.SCREEN,
+  edgeStrength: 0,
+  visibleEdgeColor: 0xffd27a,
+  hiddenEdgeColor: 0xffd27a,
+  blur: true,
+  kernelSize: KernelSize.SMALL,
+  xRay: false,
+});
+const outlinePass = new EffectPass(camera, outline);
+outlinePass.enabled = false;
+composer.addPass(outlinePass, composer.passes.length - 1);
 
 /** Pixels per world unit at distance 1; sizes the mist sprites. */
 let mistScale = 512;
@@ -324,6 +350,8 @@ const input = new SprayInput();
 const pointer = new THREE.Vector2();
 let hasPointer = false;
 let scripted = false;
+/** The pause menu is open: the game stands still (see setPaused). */
+let paused = false;
 const hud = new Hud(level.title);
 hud.setParts(PARTS);
 hud.setShelf(hub.mode !== 'play');
@@ -342,8 +370,11 @@ canvas.addEventListener('pointerleave', () => {
 // Two kinds of wash to compare: ?water=patter adds soft drops drumming in it. ?mute: no sound at all (scripted checks).
 const sound = new WaterSound(params.get('water') === 'patter' ? 'patter' : 'low', params.has('mute'));
 muteWhenAway(sound, window, document);
+// The pause menu's sound switch, kept for the next visit: off, the game makes no sound at all.
+const soundSwitch = new SoundSwitch(storage);
+sound.setSound(soundSwitch.on);
 // The water dips under each chime and the final chord, so they ring out over it.
-const chimes = new ChimeBank(() => sound.context, (at) => sound.duck(at));
+const chimes = new ChimeBank(() => sound.heard, (at) => sound.duck(at));
 window.addEventListener('pointerdown', (e) => {
   sound.unlock();
   // A press on the HUD (the nozzle bar) is never a spray press, even if it slides onto the game.
@@ -375,7 +406,8 @@ canvas.addEventListener('pointerup', (e) => input.syncButtons(e.buttons, e.timeS
 canvas.addEventListener('pointercancel', () => input.cancel());
 window.addEventListener('blur', () => input.cancel());
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Space') return;
+  // Paused, Space presses the menu's button in focus.
+  if (e.code !== 'Space' || paused) return;
   e.preventDefault();
   if (!e.repeat && !finale.active && hub.mode === 'play') input.keyDown();
 });
@@ -393,7 +425,7 @@ function pickNozzle(n: Nozzle): void {
 }
 hud.onNozzle = pickNozzle;
 window.addEventListener('keydown', (e) => {
-  if (finale.active || hub.mode !== 'play') return;
+  if (finale.active || hub.mode !== 'play' || paused) return;
   const n = nozzleForKey(e.key);
   if (n && !e.repeat) pickNozzle(n);
   // By the key's place, not its letter, so it works on any keyboard layout.
@@ -700,9 +732,10 @@ function hoverShelf(i: number | null): void {
 function clickShelf(i: number | null): void {
   if (i === null || hub.mode !== 'shelf') return;
   const spot = spots[i];
+  if (spot.kind !== 'soon') firstPick.done();
   if (spot.kind === 'soon') {
     shelf.wiggle(i);
-    hud.showHint('Coming soon');
+    hud.showHint(soonHint(spot));
   } else if (spot.kind === 'elsewhere') {
     const p = new URLSearchParams(location.search);
     p.delete('shelf');
@@ -748,8 +781,47 @@ function goShelf(): void {
   wake();
 }
 hud.onShelf = goShelf;
+
+// Pause: Esc or the button in the corner. The game stands still under the menu (the frame loop sleeps) until Resume
+// or Esc; Back to shelf goes as Esc used to. On the end card Esc still puts the diorama on the shelf.
+const pause = new PauseMenu();
+pause.setSound(soundSwitch.on);
+function setPaused(on: boolean): void {
+  if (on === paused || (on && (hub.mode !== 'play' || finale.active))) return;
+  paused = on;
+  if (on) {
+    input.cancel();
+    scripted = false;
+    // The water fades out now (the frame loop that would do it stands still), and the wash is saved.
+    sound.update({ on: false, distance: 0 });
+    saver.hidden();
+    hud.moveReticle(null);
+    pause.open(`${level.title} · ${shownPercent(percent)}% clean`);
+  } else {
+    pause.close();
+  }
+  hud.setPaused(on);
+  wake();
+}
+pause.onPause = () => setPaused(true);
+pause.onResume = () => setPaused(false);
+pause.onShelf = () => {
+  setPaused(false);
+  goShelf();
+};
+pause.onSound = () => {
+  soundSwitch.set(!soundSwitch.on);
+  sound.setSound(soundSwitch.on);
+  // Back on: this click starts the sound.
+  sound.unlock();
+  pause.setSound(soundSwitch.on);
+};
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && !e.repeat) goShelf();
+  if (e.code !== 'Escape' || e.repeat) return;
+  const act = escapeAction({ mode: hub.mode, paused, finale: finale.active });
+  if (act === 'pause') setPaused(true);
+  else if (act === 'resume') setPaused(false);
+  else if (act === 'shelf') goShelf();
 });
 /** A flight has landed: at the table the washing HUD comes back; on the shelf, new stars pop onto the plaque. */
 function arrive(at: 'play' | 'shelf'): void {
@@ -826,7 +898,38 @@ function tick(dt: number, draw = true): void {
   breath.update(dt, moving.length === 0);
   dirt.breath.value = breath.at(time.value);
   if (dirt.glow.value > 0 && breath.moving) moving.push('breath');
+  updateMenu();
   if (draw) composer.render(dt);
+}
+
+const hintAt = new THREE.Vector3();
+let glowing: number | null = null;
+/**
+ * The shelf's hints follow the picture: the stars counted as they pop onto the plaques, the arrow over the level to
+ * pick (until the first pick), the card over the diorama under the pointer, and the glow round it.
+ */
+function updateMenu(): void {
+  const onShelf = hub.mode === 'shelf';
+  menu.setOn(onShelf);
+  menu.setCounter(starCounter(spots, (id) => shelf.shownStars(spots.findIndex((s) => s.id === id))));
+  const card = onShelf && hoverSpot !== null ? hoverCard(spots[hoverSpot], best.get(spots[hoverSpot].id), hoverSpot === liveSpot && finished) : null;
+  const at = (i: number) => {
+    const p = onScreen(shelf.anchor(i, hintAt), camera);
+    return p.ahead ? { x: p.x, y: p.y } : null;
+  };
+  menu.showCard(card, card && hoverSpot !== null ? at(hoverSpot) : null);
+  menu.pointAt(onShelf && firstPick.pending && !card && liveSpot >= 0 ? at(liveSpot) : null);
+  const { spot, amount } = shelf.glow;
+  if (spot !== glowing) {
+    glowing = spot;
+    const cover = spot === null ? null : shelf.cover(spot);
+    const lit: THREE.Object3D[] = [];
+    if (cover) lit.push(cover);
+    else if (spot !== null) turntable.traverse((o) => (o as THREE.Mesh).isMesh && lit.push(o));
+    outline.selection.set(lit);
+  }
+  outline.edgeStrength = 4 * amount;
+  outlinePass.enabled = hub.mode !== 'play' && spot !== null && amount > 0;
 }
 
 /** The frames to draw before the game may sleep: shaders compile, the quality settles, the textures arrive. */
@@ -892,6 +995,8 @@ window.addEventListener('keydown', (e) => {
 
 /** One tick of the browser's frame clock; returns whether anything still moves. */
 function frame(now: number, woke: boolean): boolean {
+  // Paused, nothing moves: the loop sleeps until Resume wakes it.
+  if (paused) return false;
   // The first frame after a sleep draws at once and steps one frame: the sleep is no frame, and says nothing of speed.
   const pace = pacer.tick(now, woke);
   if (pace.sample !== null && !fixedSize && heldLevel === null) {
@@ -954,7 +1059,9 @@ if (import.meta.env.DEV) {
       const ctx = c2.getContext('2d');
       if (ctx) {
         ctx.drawImage(renderer.domElement, 0, 0);
+        menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
+        pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
     }
@@ -1086,6 +1193,8 @@ if (import.meta.env.DEV) {
       },
       /** Clicks spot i of the shelf, as the player would. */
       pickSpot: (i: number) => clickShelf(i),
+      /** Puts the pointer over spot i of the shelf (null: off it), as the player would. */
+      hoverSpot: (i: number | null) => hoverShelf(i),
       /** Forgets every level's stars (takes a reload to show). */
       forgetStars: () => storage?.removeItem('wash-game.stars'),
       /** Saves the level now, as a pause in the spray would. */

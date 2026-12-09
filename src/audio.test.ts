@@ -10,6 +10,7 @@ import {
   peak,
   washBuffer,
   WATER,
+  waterHeard,
   WaterSound,
 } from './audio';
 import { mulberry32 } from './rand';
@@ -31,6 +32,23 @@ describe('?mute', () => {
     expect(() => sound.unlock()).not.toThrow();
     expect(sound.context).toBeNull();
     expect(sound.state.context).toBe('none');
+  });
+});
+
+describe('the sound switch in the pause menu', () => {
+  it('off, a click or a key starts no sound: nothing gets a context to play on', () => {
+    const sound = new WaterSound('low');
+    sound.setSound(false);
+    // Node has no AudioContext, so making one here would throw.
+    expect(() => sound.unlock()).not.toThrow();
+    expect(sound.heard).toBeNull();
+    expect(sound.state.off).toBe(true);
+  });
+
+  it('lets the water be heard only with the sound on and the water not turned off with M', () => {
+    expect(waterHeard(true, false)).toBe(true);
+    expect(waterHeard(true, true)).toBe(false);
+    expect(waterHeard(false, false)).toBe(false);
   });
 });
 

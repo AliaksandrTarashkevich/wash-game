@@ -255,6 +255,9 @@ export function buildWater(ctx: BaseAudioContext, kind: WaterKind, out: AudioNod
   };
 }
 
+/** The water is heard with the sound switched on, unless M turned the water itself off. */
+export const waterHeard = (soundOn: boolean, waterOff: boolean): boolean => soundOn && !waterOff;
+
 /**
  * The pressure washer's sound. It starts on the first click or key (browsers only allow sound after a gesture).
  * Farther hits sound duller and quieter.
@@ -270,6 +273,8 @@ export class WaterSound {
   private clock = -1;
   private rand = mulberry32(41);
   muted = false;
+  /** The pause menu's sound switch is off: no sound starts, and what plays goes quiet. */
+  private off = false;
 
   /** `silent` (?mute): no sound at all, for scripted checks that nobody is listening to. */
   constructor(
@@ -279,7 +284,7 @@ export class WaterSound {
 
   /** Call from a user gesture: creates the audio context the first time, resumes it after that. */
   unlock(): void {
-    if (this.silent) return;
+    if (this.silent || this.off) return;
     if (this.ctx) {
       if (this.ctx instanceof AudioContext && this.ctx.state === 'suspended') void this.ctx.resume();
       return;
@@ -291,6 +296,7 @@ export class WaterSound {
   attach(ctx: BaseAudioContext): void {
     this.ctx = ctx;
     this.graph = buildWater(ctx, this.kind, ctx.destination);
+    this.graph.mute.gain.value = waterHeard(!this.off, this.muted) ? 1 : 0;
     this.graph.start();
   }
 
@@ -336,8 +342,22 @@ export class WaterSound {
   /** M: the water on or off (chimes keep playing). Returns whether it is now muted. */
   toggleMute(): boolean {
     this.muted = !this.muted;
-    if (this.ctx && this.graph) this.graph.mute.gain.setTargetAtTime(this.muted ? 0 : 1, this.ctx.currentTime, 0.05);
+    this.follow();
     return this.muted;
+  }
+
+  /**
+   * The pause menu's switch: all of the game's sound on or off. Off, the water goes quiet and `heard` gives the chimes
+   * and voices no context to play on. Back on, the next click or key starts the sound.
+   */
+  setSound(on: boolean): void {
+    this.off = !on;
+    this.follow();
+  }
+
+  /** The water's own mute follows M and the sound switch. */
+  private follow(): void {
+    if (this.ctx && this.graph) this.graph.mute.gain.setTargetAtTime(waterHeard(!this.off, this.muted) ? 1 : 0, this.ctx.currentTime, 0.05);
   }
 
   /** Dips the water at `when` (audio time) for about half a second, so a chime rings out over it. */
@@ -376,9 +396,14 @@ export class WaterSound {
   }
 
   /** For dev checks. */
-  get state(): { context: string; kind: WaterKind; target: number; dirt: number; muted: boolean } {
+  /** The context for the chimes and voices to play on: none while the sound is switched off. */
+  get heard(): BaseAudioContext | null {
+    return this.off ? null : this.ctx;
+  }
+
+  get state(): { context: string; kind: WaterKind; target: number; dirt: number; muted: boolean; off: boolean } {
     const context = this.ctx ? (this.ctx instanceof AudioContext ? this.ctx.state : 'offline') : 'none';
-    return { context, kind: this.kind, target: Math.max(0, this.target), dirt: Math.max(0, this.dirt), muted: this.muted };
+    return { context, kind: this.kind, target: Math.max(0, this.target), dirt: Math.max(0, this.dirt), muted: this.muted, off: this.off };
   }
 }
 
