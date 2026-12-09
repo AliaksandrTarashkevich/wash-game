@@ -160,6 +160,7 @@ uniform float uSpeed;
 uniform float uBody;
 uniform vec2 uCore;
 uniform vec3 uStreaks;
+uniform float uBands;
 uniform vec2 uBreakup;
 uniform float uDots;
 uniform vec2 uRims;
@@ -228,12 +229,14 @@ void main() {
     float sheet = 1.0 - brk;
     a = uBody * sheet + uCore.y * core + uStreaks.z * lig * sheet * (1.0 - 0.5 * core) + uDots * drops * brk + uRims.y * rim;
     white = max(max(aer * uAerate.y, 0.25 * core), 0.35 * brk + 0.4 * rim);
+    white = max(white, uBands * smoothstep(0.55, 0.9, lig) * sheet);
     N = normalize(cross(vTang, vAcross));
   } else {
     // A rod: thicker, so denser, in its middle; its surface faces the camera there and turns away at its edges.
     float thick = sqrt(max(1.0 - s * s, 0.0));
     a = (uBody + uCore.y * core) * thick + uStreaks.z * lig * thick * (1.0 - brk) + uDots * drops * brk + uRims.y * rim;
     white = max(max(aer * uAerate.y, 0.4 * core * thick), 0.4 * brk);
+    white = max(white, uBands * smoothstep(0.55, 0.9, lig) * (1.0 - brk));
     N = normalize(normalize(vAcross) * vSide + V * sqrt(max(1.0 - vSide * vSide, 0.0)));
   }
   float shown = inside * ends * open;
@@ -255,7 +258,9 @@ void main() {
     diff = mix(diff, diff > 0.78 ? 1.0 : 0.74, uToon);
     spec = mix(spec, step(0.45, spec) * uSpec.x, uToon);
   }
-  vec3 body = mix(uTint, uFoamCol, white) * (uSky * 0.55 + uSunCol * diff * 0.6);
+  // Lit like the diorama: the room's light all round, the low sun on the side facing it. Foam in sun is the brightest
+  // thing on the table.
+  vec3 body = mix(uTint, uFoamCol, white) * (uSky * 0.9 + uSunCol * diff * 0.75);
   // A darker line along the edges, where the painted water turns away.
   float ol = uOutline * smoothstep(edgeAt - 0.16, edgeAt - 0.05, s) * (1.0 - 0.6 * white);
   body *= 1.0 - 0.5 * ol;
@@ -291,6 +296,8 @@ uniform float uEdge;
 uniform float uAlpha;
 uniform float uSpeed;
 uniform float uScale;
+// Walking, the cleaner's size: drops, drift and streaks this many times smaller.
+uniform float uUnit;
 varying float vA;
 varying vec2 vDir;
 varying float vHalf;
@@ -336,16 +343,16 @@ void main() {
   // Off the fan's sheet they drift to either side of it; round the jet they spray out all round.
   float round = uFan > 0.5 ? 1.0 : 3.0;
   p += side * across * mix(uW0, uW1, t) * (1.0 + 0.15 * grow * round);
-  p += nrm * aSeed.z * uSpread * grow * grow * (uFan > 0.5 ? 1.0 : 0.5);
+  p += nrm * aSeed.z * uSpread * uUnit * grow * grow * (uFan > 0.5 ? 1.0 : 0.5);
   float tau = (t - uFrom) * max(uLen, 0.1) / max(uSpeed, 0.1);
-  p.y -= 0.6 * tau * tau;
+  p.y -= 0.6 * tau * tau * uUnit;
   vec4 mv = viewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   // The streak: where it will be 2 cm on, on screen, in pixels.
-  vec4 c2 = projectionMatrix * viewMatrix * vec4(p + tang * 0.02, 1.0);
+  vec4 c2 = projectionMatrix * viewMatrix * vec4(p + tang * 0.02 * uUnit, 1.0);
   vec2 dpx = (c2.xy / c2.w - gl_Position.xy / gl_Position.w) * vec2(uScale / projectionMatrix[0][0], uScale / projectionMatrix[1][1]);
   float len = length(dpx);
-  float rad = max(0.5 * uSize * (0.5 + aSeed.w) * uScale / -mv.z, 0.75);
+  float rad = max(0.5 * uSize * uUnit * (0.5 + aSeed.w) * uScale / -mv.z, 0.75);
   float size = min(2.0 * rad + len + 2.0, 48.0);
   gl_PointSize = size;
   vDir = len > 1e-3 ? dpx / len : vec2(1.0, 0.0);
@@ -390,6 +397,8 @@ export class Stream {
   private tail = 0;
   private nozzle: Nozzle | null = null;
   private look: WaterLook = WATER_LOOKS.now;
+  /** World metres per metre of the wall's water: 1 on the table, the cleaner's size walking (setScale). */
+  private unit = 1;
 
   constructor() {
     const t: number[] = [];
@@ -441,6 +450,7 @@ export class Stream {
         uBody: { value: 0 },
         uCore: { value: new THREE.Vector2() },
         uStreaks: { value: new THREE.Vector3() },
+        uBands: { value: 0 },
         uBreakup: { value: new THREE.Vector2(1, 1) },
         uDots: { value: 0 },
         uRims: { value: new THREE.Vector2() },
@@ -484,6 +494,7 @@ export class Stream {
         uAlpha: { value: 0 },
         uSpeed: { value: 1 },
         uScale: { value: 512 },
+        uUnit: { value: 1 },
         uDropCol: { value: new THREE.Color(1, 1, 1) },
       },
       transparent: true,
@@ -516,6 +527,7 @@ export class Stream {
     u.uBody.value = s.body;
     (u.uCore.value as THREE.Vector2).set(...s.core);
     (u.uStreaks.value as THREE.Vector3).set(...s.streaks);
+    u.uBands.value = s.bands;
     (u.uBreakup.value as THREE.Vector2).set(...s.breakup);
     u.uDots.value = s.dots;
     (u.uRims.value as THREE.Vector2).set(...s.rims);
@@ -551,6 +563,15 @@ export class Stream {
   /** Pixels per world unit at distance 1, for sizing the droplets (as for the splash's mist). */
   setPointScale(scale: number): void {
     this.dropMat.uniforms.uScale.value = scale;
+  }
+
+  /**
+   * Walking, the water is drawn at the cleaner's size, as the splash is (MiniSplash): the looks' droplets, their drift
+   * and streaks k times smaller, and their pattern as dense along the stream as on the wall.
+   */
+  setScale(k: number): void {
+    this.unit = k;
+    this.dropMat.uniforms.uUnit.value = k;
   }
 
   /** The fan's sheet turned `turn` radians from upright around the stream, as the hand turns the lance (FanTurn). */
@@ -605,7 +626,8 @@ export class Stream {
     const len = nozzle.distanceTo(target);
     u.uP0.value.copy(nozzle);
     u.uP2.value.copy(target);
-    u.uLen.value = len;
+    // In the wall's metres (setScale): the looks' patterns flow along it as they do there.
+    u.uLen.value = len / this.unit;
     if (control) u.uP1.value.copy(control);
     else {
       u.uP1.value.copy(nozzle).add(target).multiplyScalar(0.5);

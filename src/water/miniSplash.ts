@@ -1,6 +1,27 @@
 import * as THREE from 'three';
 import { Splash, type DirtLevels, type SplashEmitter } from './splash';
 import type { SplashLook } from './look';
+import { SCALE } from '../level3/lance';
+
+/**
+ * A look for the wall's splash, at the cottage. There the strip the water paints is a fifth of the wall's (SCALE) but the
+ * splash a third (k), so all a look adds to the old splash would bury the door: here it adds half as much, and its foam
+ * spreads past the strip in step with the strip.
+ */
+export function atCleanerSize(look: SplashLook, k: number): SplashLook {
+  const half = (x: number): number => 1 + (x - 1) / 2;
+  return {
+    ...look,
+    drops: half(look.drops),
+    dropSize: half(look.dropSize),
+    dropSpeed: half(look.dropSpeed),
+    dropLife: half(look.dropLife),
+    mist: half(look.mist),
+    mistSize: half(look.mistSize),
+    mistSpeed: half(look.mistSpeed),
+    foamSize: (look.foamSize * SCALE) / k,
+  };
+}
 
 /**
  * The wall's splash at the cottage's scale. The whole splash is drawn shrunk k times around the world's origin, and
@@ -49,9 +70,9 @@ export class MiniSplash {
     this.splash.setDirt(levels);
   }
 
-  /** The wall's splash look, drawn at this scale. */
+  /** The wall's splash look, drawn at this scale (atCleanerSize). */
   setLook(look: SplashLook): void {
-    this.splash.setLook(look);
+    this.splash.setLook(atCleanerSize(look, this.k));
   }
 
   update(dt: number, emit: SplashEmitter | null): void {

@@ -71,6 +71,19 @@ describe('Stream looks', () => {
     expect(u(s).uLen.value).toBeCloseTo(from.distanceTo(to), 9);
   });
 
+  it("walking, draws its pattern and droplets at the cleaner's size, as the splash is", () => {
+    const s = new Stream();
+    s.setLook(WATER_LOOKS.real);
+    expect(dropMat(s).uniforms.uUnit.value).toBe(1);
+    s.setScale(0.3);
+    expect(dropMat(s).uniforms.uUnit.value).toBe(0.3);
+    // The pattern flows along the stream in the wall's metres: a stream a third as long shows as much of it.
+    const from = new THREE.Vector3(0.1, 0.4, 0.2);
+    const to = new THREE.Vector3(0, 0.3, 0.05);
+    s.update(1 / 60, from, to, true, false);
+    expect(u(s).uLen.value).toBeCloseTo(from.distanceTo(to) / 0.3, 9);
+  });
+
   it('seeds the droplets the same way every time, so frames repeat byte for byte', () => {
     const a = new Stream().drops.geometry.getAttribute('aSeed').array;
     const b = new Stream().drops.geometry.getAttribute('aSeed').array;

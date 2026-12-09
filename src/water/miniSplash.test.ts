@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { MiniSplash } from './miniSplash';
+import { MiniSplash, atCleanerSize } from './miniSplash';
+import { WATER_LOOKS } from './look';
 
 /** World positions of the drops in the air. */
 function drops(ms: MiniSplash): THREE.Vector3[] {
@@ -42,6 +43,34 @@ describe('MiniSplash', () => {
     ms.tableTop = 0.12;
     expect(ms.splash.tableTop).toBeCloseTo(0.4);
     expect(ms.tableTop).toBeCloseTo(0.12);
+  });
+
+  it("adds half of what a look adds to the old splash: the cottage's strip is smaller than its splash", () => {
+    const real = WATER_LOOKS.real.splash;
+    const l = atCleanerSize(real, 0.3);
+    expect(l.drops).toBeCloseTo(1 + (real.drops - 1) / 2, 9);
+    expect(l.dropSize).toBeCloseTo(1 + (real.dropSize - 1) / 2, 9);
+    expect(l.dropSpeed).toBeCloseTo(1 + (real.dropSpeed - 1) / 2, 9);
+    expect(l.mist).toBeCloseTo(1 + (real.mist - 1) / 2, 9);
+    // The foam spreads past the strip in step with it: the strip is a fifth of the wall's, the splash a third.
+    expect(l.foamSize).toBeCloseTo((real.foamSize * 0.2) / 0.3, 9);
+    expect(l.mistBlend).toBe(real.mistBlend);
+    expect(l.maxDrops).toBe(real.maxDrops);
+    // The water as it was stays exactly as it was.
+    expect(atCleanerSize(WATER_LOOKS.now.splash, 0.3)).toEqual(WATER_LOOKS.now.splash);
+  });
+
+  it('draws a look at that size', () => {
+    const real = WATER_LOOKS.real.splash;
+    const a = new MiniSplash(new THREE.Texture(), 0.3);
+    a.setLook(real);
+    const b = new MiniSplash(new THREE.Texture(), 0.3);
+    b.splash.setLook(real);
+    for (let i = 0; i < 30; i++) {
+      a.update(1 / 60, emit());
+      b.update(1 / 60, emit());
+    }
+    expect(drops(a).length).toBeLessThan(drops(b).length * 0.85);
   });
 
   it('stops splashing when the water stops', () => {

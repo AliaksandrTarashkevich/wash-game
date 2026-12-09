@@ -32,7 +32,7 @@ import { aimDistance, waterLanding, type Landing } from './spray/landing';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { MiniSplash } from './water/miniSplash';
-import { WATER_LOOKS, WATER_ORDER, cycleWaterLook, waterLookIn, withWaterLook, type WaterLookId } from './water/look';
+import { WATER_LOOKS, WATER_ORDER, cycleWaterLook, waterLookIn, withWaterLook, type WaterLook, type WaterLookId } from './water/look';
 import { capture, TurntableControls } from './controls';
 import { CHIME, ChimeBank, muteWhenAway, offlinePeaks, WaterSound, type WaterKind } from './audio';
 import { Hud, ICON, ICONS, iconUv } from './hud';
@@ -434,6 +434,8 @@ function aimNow(dt: number): Landing & { bend?: THREE.Vector3 | null } {
 
 // The stream comes from a nozzle just off the lower-right corner of the screen.
 const stream = new Stream();
+// Walking, the water is drawn at the cleaner's size, as the splash below is.
+if (walk) stream.setScale(walk.splash);
 pickNozzle(tool);
 scene.add(stream.mesh);
 // Walking, the splash is drawn at the cleaner's size.
@@ -1171,6 +1173,19 @@ if (import.meta.env.DEV) {
     /** The look of the water (water/look.ts), and a way to pick one. */
     waterLook: () => waterLook,
     setWaterLook: (id: WaterLookId) => setWaterLook(id),
+    /** Tries changes to the current look's numbers without touching look.ts (gone with the next pick or reload). */
+    tuneWater(patch: { stream?: Partial<WaterLook['stream']>; drops?: Partial<WaterLook['drops']>; splash?: Partial<WaterLook['splash']> }): WaterLook {
+      const base = WATER_LOOKS[waterLook];
+      const l: WaterLook = {
+        ...base,
+        stream: { ...base.stream, ...patch.stream },
+        drops: { ...base.drops, ...patch.drops },
+        splash: { ...base.splash, ...patch.splash },
+      };
+      stream.setLook(l);
+      splash.setLook(l.splash);
+      return l;
+    },
   });
   const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
   Object.assign(game, diorama.dev?.(devKit));

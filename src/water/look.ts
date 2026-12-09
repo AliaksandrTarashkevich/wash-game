@@ -29,6 +29,8 @@ export interface StreamLook {
   core: [number, number];
   /** Ligaments streaking along the flow: [how many across the sheet; contrast 0–1; opacity]. */
   streaks: [number, number, number];
+  /** How white the streaks are: 0 clear water, 1 painted white bands of foam. */
+  bands: number;
   /** Where the sheet breaks into drops: [starts, all drops], in parts of the stream's length. */
   breakup: [number, number];
   /** Opacity of the drops the sheet breaks into. */
@@ -114,7 +116,7 @@ const WHITE: RGB = [1, 1, 1];
 /** The stream as it was: style 0 ignores everything after jetWidth. */
 const OLD_STREAM: StreamLook = {
   style: 0, tear: 0, jetWidth: 1,
-  tint: WHITE, foam: WHITE, speed: 0, body: 0, core: [0, 0], streaks: [0, 0, 0], breakup: [1, 1], dots: 0, rims: [0, 0],
+  tint: WHITE, foam: WHITE, speed: 0, body: 0, core: [0, 0], streaks: [0, 0, 0], bands: 0, breakup: [1, 1], dots: 0, rims: [0, 0],
   ragged: 0, aerate: [0, 0], spec: [0, 1], fresnel: 0, toon: 0, outline: 0,
 };
 const NO_DROPS: DropsLook = { count: 0, from: 1, spread: 0, size: 0, edge: 0, alpha: 0, speed: 1 };
@@ -133,14 +135,14 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
     name: 'real washer: dense at the nozzle, drops and mist at the end',
     stream: {
       ...OLD_STREAM, style: 1, jetWidth: 1.25,
-      tint: [0.62, 0.78, 0.9], foam: WHITE, speed: 9, body: 0.1, core: [0.2, 0.8], streaks: [70, 0.8, 0.5],
-      breakup: [0.35, 0.85], dots: 0.65, rims: [0.14, 0.6], ragged: 0.45, aerate: [0.22, 0.75], spec: [1.4, 60],
-      fresnel: 0.5, toon: 0, outline: 0,
+      tint: [0.8, 0.9, 1], foam: WHITE, speed: 9, body: 0.1, core: [0.2, 0.3], streaks: [60, 0.9, 0.7], bands: 0.25,
+      breakup: [0.3, 0.8], dots: 0.9, rims: [0.15, 0.7], ragged: 0.5, aerate: [0.25, 0.9], spec: [2, 40],
+      fresnel: 0.7, toon: 0, outline: 0,
     },
     drops: { count: 800, from: 0.22, spread: 0.06, size: 0.0042, edge: 0.55, alpha: 0.9, speed: 9 },
     splash: {
-      ...OLD_SPLASH, drops: 1.7, dropSize: 1.7, dropSpeed: 1.3, dropLife: 1.1, dropGlow: 0.6, dropOpacity: 0.92, maxDrops: 1400,
-      mist: 3.2, mistSize: 1.7, mistAlpha: 0.22, mistLife: 1.2, mistSpeed: 1.6, mistMax: 320, foam: 0.6, foamSize: 0.05,
+      ...OLD_SPLASH, drops: 2.4, dropSize: 1.8, dropSpeed: 1.5, dropLife: 1.1, dropGlow: 0.6, dropOpacity: 0.92, maxDrops: 1400,
+      mist: 1, mistSize: 0.8, mistAlpha: 0.2, mistLife: 0.8, mistSpeed: 1.8, mistMax: 120, foam: 0.9, foamSize: 0.05,
     },
   },
 
@@ -151,15 +153,15 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
     name: 'diorama: thick painted water and foam',
     stream: {
       ...OLD_STREAM, style: 1, jetWidth: 1.9,
-      tint: [0.18, 0.62, 0.86], foam: WHITE, speed: 5, body: 0.82, core: [0.3, 1], streaks: [12, 0.9, 0.9],
-      breakup: [0.92, 1.3], dots: 0.3, rims: [0.22, 0.95], ragged: 0.15, aerate: [0.25, 0.9], spec: [0.8, 24],
-      fresnel: 0.15, toon: 1, outline: 0.45,
+      tint: [0.25, 0.71, 0.95], foam: WHITE, speed: 5, body: 0.85, core: [0.12, 1], streaks: [8, 1, 0], bands: 0.85,
+      breakup: [0.95, 1.3], dots: 0.2, rims: [0.16, 0.95], ragged: 0.1, aerate: [0.1, 0.9], spec: [1, 20],
+      fresnel: 0.1, toon: 1, outline: 0.3,
     },
     drops: { count: 260, from: 0.5, spread: 0.05, size: 0.009, edge: 0.85, alpha: 1, speed: 5 },
     splash: {
-      ...OLD_SPLASH, drops: 0.6, dropSize: 2.8, dropSpeed: 0.9, dropLife: 1.1, dropGlow: 0.25, dropOpacity: 1, maxDrops: 600,
-      mist: 1.6, mistSize: 2.2, mistAlpha: 0.8, mistLife: 0.9, mistSpeed: 0.9, mistMax: 160, mistBlend: 'normal', foam: 0.95,
-      foamSize: 0.07,
+      ...OLD_SPLASH, drops: 0.8, dropSize: 2.6, dropSpeed: 1, dropLife: 1.1, dropGlow: 0.25, dropOpacity: 1, maxDrops: 600,
+      mist: 0.8, mistSize: 0.9, mistAlpha: 0.9, mistLife: 0.55, mistSpeed: 1.2, mistMax: 80, mistBlend: 'normal', foam: 1,
+      foamSize: 0.06,
     },
   },
 
@@ -184,8 +186,8 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
     },
     drops: { count: 200, from: 0.55, spread: 0.04, size: 0.0036, edge: 0.6, alpha: 0.8, speed: 9 },
     splash: {
-      ...OLD_SPLASH, drops: 2.6, dropSize: 1.9, dropSpeed: 1.5, dropLife: 1.3, runoff: 0.35, dropGlow: 0.7, maxDrops: 1900,
-      mist: 5.5, mistSize: 2.3, mistAlpha: 0.3, mistLife: 1.4, mistSpeed: 2, mistMax: 470, foam: 1, foamSize: 0.09,
+      ...OLD_SPLASH, drops: 2.8, dropSize: 2, dropSpeed: 1.6, dropLife: 1.3, runoff: 0.35, dropGlow: 0.7, maxDrops: 1900,
+      mist: 2, mistSize: 1.1, mistAlpha: 0.2, mistLife: 1, mistSpeed: 2, mistMax: 240, foam: 1, foamSize: 0.08,
     },
   },
 
@@ -195,9 +197,9 @@ export const WATER_LOOKS: Record<WaterLookId, WaterLook> = {
     name: 'glass: clear water catching the sun',
     stream: {
       ...OLD_STREAM, style: 1, jetWidth: 1.2,
-      tint: [0.72, 0.86, 0.95], foam: WHITE, speed: 10, body: 0.04, core: [0.25, 0.35], streaks: [40, 0.5, 0.16],
-      breakup: [0.7, 1.2], dots: 0.22, rims: [0.08, 0.55], ragged: 0.2, aerate: [0.1, 0.35], spec: [2.6, 110],
-      fresnel: 0.9, toon: 0, outline: 0,
+      tint: [0.72, 0.86, 0.95], foam: WHITE, speed: 10, body: 0.04, core: [0.25, 0.25], streaks: [40, 0.6, 0.2],
+      breakup: [0.7, 1.2], dots: 0.22, rims: [0.1, 0.65], ragged: 0.2, aerate: [0.1, 0.35], spec: [3.2, 90],
+      fresnel: 1, toon: 0, outline: 0,
     },
     drops: { count: 320, from: 0.35, spread: 0.04, size: 0.0032, edge: 0.7, alpha: 0.9, speed: 10 },
     splash: { ...OLD_SPLASH, drops: 1.2, dropGlow: 0.9, dropOpacity: 0.9, maxDrops: 600, mist: 1.3, foam: 0.35, foamSize: 0.04 },
