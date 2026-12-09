@@ -1,73 +1,122 @@
 import * as THREE from 'three';
 
 /**
- * The shelf's layout, in world units on the desk (the play table's axis is the origin): an oak plank on two legs,
- * one spot per level, a plaque in front of each.
+ * The shelf's layout, in world units on the desk (the play table's axis is the origin): oak planks between two side
+ * boards (or one plank on two legs), up to `perRow` places on each, a plaque in front of each place.
  */
 export const SHELF = {
-  /** The plank: its length (x), depth (z) and thickness, and the height of its top above the desk. */
+  /** A plank: its length (x), depth (z) and thickness. */
   length: 2.7,
   depth: 0.78,
   thick: 0.07,
+  /** The top of a lone plank above the desk (one row); the bottom plank's when there are more rows. */
   top: 0.36,
-  /** Where the middle of the plank stands. */
+  bottom: 0.2,
+  /** From one plank's top to the next one's above it: room for a figurine and a hand over it. */
+  rise: 0.8,
+  /** The side boards' thickness, and how far they stand above the top plank. */
+  side: 0.06,
+  sideOver: 0.05,
+  /** Where the middle of the shelf stands. */
   x: 0,
   z: -0.3,
-  /** From one spot to the next. */
+  /** From one place to the next along a plank, and how many places a plank holds. */
   spacing: 0.86,
+  perRow: 3,
   /** The widest (x or z) and the tallest a figurine may be. */
   fit: 0.74,
   tall: 0.62,
 };
 
-/** The plaque on the plank's front edge under each spot: its top flush with the plank's. */
+/** The plaque on the plank's front edge under each place: its top flush with the plank's. */
 export const PLAQUE = { w: 0.46, h: 0.13, thick: 0.018 };
 
-/** The places on the shelf, left to right: the levels as they come in the game. */
-export const SHELF_ORDER = ['wall', 'pig', 'cottage'];
-
-/** What waits under the cloth of a level not built yet: its name, as the level itself will call it. */
-export const UPCOMING: Record<string, string> = { pig: 'Muddy pig', cottage: 'Cottage' };
-
 /**
- * live: the level loaded on this page, its own diorama standing there. elsewhere: a level of the game not loaded on
- * this page; a click opens it. soon: a place for a level not built yet, under a cloth.
+ * The places on the shelf, in reading order (top row left to right, then the next row): the levels as they come in
+ * the game, then the ones still to come. A level not built yet stands there as a dark silhouette, coming soon; adding
+ * it to LEVELS (levels/index.ts) puts its figurine in its place.
  */
-export type SpotKind = 'live' | 'elsewhere' | 'soon';
+export const SHELF_ORDER = ['wall', 'pig', 'cottage', 'dog', 'dishes'];
+
+/** What a place for a level not built yet shows: the shape of its silhouette, and what a click on it says. */
+export type SilhouetteShape = 'dog' | 'dishes' | 'lump';
+export const COMING: Record<string, { shape: SilhouetteShape; hint: string }> = {
+  dog: { shape: 'dog', hint: 'A muddy dog is coming soon' },
+  dishes: { shape: 'dishes', hint: 'A pile of dirty dishes is coming soon' },
+};
+/** The plaque under a level not built yet. */
+export const COMING_SOON = 'Coming soon';
+
+/** level: a level of the game, its figurine standing there; a click flies it to the table. soon: not built yet. */
+export type SpotKind = 'level' | 'soon';
 
 export interface Spot {
   id: string;
   kind: SpotKind;
   /** The level's name; null for a level not built yet. */
   title: string | null;
-  /** Where the spot's middle is along the shelf (world x). */
+  /** Where the place's middle is: along the shelf (x), the top of its plank (y), and its depth (z). */
   x: number;
+  y: number;
+  z: number;
+  /** Its row, 0 at the top. */
+  row: number;
 }
 
-/** The spots: the shelf's own places in order, then any level it has no place for. `current` is the level on this page. */
-export function shelfSpots(levels: readonly { id: string; title: string }[], current: string, order: readonly string[] = SHELF_ORDER): Spot[] {
+/** How many rows the shelf needs for n places. */
+export function shelfRows(n: number): number {
+  return Math.max(1, Math.ceil(n / SHELF.perRow));
+}
+
+/** The tops of the planks, top row first. */
+export function plankTops(rows: number): number[] {
+  if (rows <= 1) return [SHELF.top];
+  return Array.from({ length: rows }, (_, r) => SHELF.bottom + (rows - 1 - r) * SHELF.rise);
+}
+
+/**
+ * The places: the shelf's own in order, then any level it has no place for, in rows of `perRow` from the top; a row
+ * not full keeps its places in the middle.
+ */
+export function shelfSpots(levels: readonly { id: string; title: string }[], order: readonly string[] = SHELF_ORDER): Spot[] {
   const ids = [...order, ...levels.map((l) => l.id).filter((id) => !order.includes(id))];
+  const rows = shelfRows(ids.length);
+  const tops = plankTops(rows);
   return ids.map((id, i) => {
     const level = levels.find((l) => l.id === id);
-    const kind: SpotKind = !level ? 'soon' : id === current ? 'live' : 'elsewhere';
-    return { id, kind, title: level?.title ?? null, x: SHELF.x + (i - (ids.length - 1) / 2) * SHELF.spacing };
+    const row = Math.floor(i / SHELF.perRow);
+    const inRow = Math.min(SHELF.perRow, ids.length - row * SHELF.perRow);
+    const j = i - row * SHELF.perRow;
+    return {
+      id,
+      kind: level ? 'level' : 'soon',
+      title: level?.title ?? null,
+      x: SHELF.x + (j - (inRow - 1) / 2) * SHELF.spacing,
+      y: tops[row],
+      z: SHELF.z,
+      row,
+    };
   });
 }
 
-/** How much a diorama of this size (its bounding box, in meters) shrinks to stand in a spot. */
+/** The space the shelf takes with its figurines, for framing it: from the desk to over the top row, end to end. */
+export function shelfBounds(rows: number): THREE.Box3 {
+  const top = plankTops(rows)[0];
+  const half = SHELF.length / 2 + (rows > 1 ? SHELF.side : 0);
+  return new THREE.Box3(
+    new THREE.Vector3(SHELF.x - half, 0, SHELF.z - SHELF.depth / 2),
+    new THREE.Vector3(SHELF.x + half, top + SHELF.tall, SHELF.z + SHELF.depth / 2 + PLAQUE.thick),
+  );
+}
+
+/** How much a diorama of this size (its bounding box, in meters) shrinks to stand in a place. */
 export function figurineScale(size: { x: number; y: number; z: number }): number {
   return Math.min(SHELF.fit / Math.max(size.x, size.z), SHELF.tall / size.y);
 }
 
-/**
- * What the plaque in front of a spot says: the level's name and its best stars; under a cloth, the name of what is
- * coming, with no stars, or only "Soon" when the shelf doesn't know.
- */
+/** What the plaque in front of a place says: the level's name and its best stars; for a level not built yet, "Coming soon". */
 export function plaqueFor(spot: Spot, best: number): { title: string | null; stars: number | null; note: string | null } {
-  if (spot.kind === 'soon') {
-    const coming = UPCOMING[spot.id] ?? null;
-    return { title: coming, stars: null, note: coming ? null : 'Soon' };
-  }
+  if (spot.kind === 'soon') return { title: null, stars: null, note: COMING_SOON };
   return { title: spot.title, stars: best, note: null };
 }
 
@@ -113,15 +162,15 @@ export function startsOnShelf(search: string): boolean {
   return !(p.has('level') || p.has('shot') || p.has('size'));
 }
 
-/** The space a spot takes, for clicks: its figurine above the plank, and its plaque on the front edge. */
+/** The space a place takes, for clicks: its figurine above the plank, and its plaque on the front edge. */
 export function spotBox(spot: Spot): THREE.Box3 {
   return new THREE.Box3(
-    new THREE.Vector3(spot.x - SHELF.spacing / 2, SHELF.top - PLAQUE.h, SHELF.z - SHELF.depth / 2),
-    new THREE.Vector3(spot.x + SHELF.spacing / 2, SHELF.top + SHELF.tall, SHELF.z + SHELF.depth / 2 + PLAQUE.thick),
+    new THREE.Vector3(spot.x - SHELF.spacing / 2, spot.y - PLAQUE.h, spot.z - SHELF.depth / 2),
+    new THREE.Vector3(spot.x + SHELF.spacing / 2, spot.y + SHELF.tall, spot.z + SHELF.depth / 2 + PLAQUE.thick),
   );
 }
 
-/** The spot a ray (world space) meets first, or null. */
+/** The place a ray (world space) meets first, or null. */
 export function spotAt(ray: THREE.Ray, spots: readonly Spot[]): number | null {
   let best: number | null = null;
   let bestDist = Infinity;

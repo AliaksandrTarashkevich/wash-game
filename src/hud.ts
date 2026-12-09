@@ -128,7 +128,7 @@ export class Hud {
   private readonly pct: HTMLDivElement;
   private readonly reticle: HTMLDivElement;
   private percent = 0;
-  private readonly name: string;
+  private name: string;
   private readonly score: HTMLDivElement;
   private readonly scoreFill: SVGCircleElement;
   private readonly mult: HTMLDivElement;
@@ -264,6 +264,11 @@ export class Hud {
   setFps(fps: number): void {
     this.fps = fps;
     this.renderKeys();
+  }
+
+  /** The level at the table: another one flew down from the shelf. */
+  setName(name: string): void {
+    this.name = name;
   }
 
   /** How you move and look, in the line of keys at the bottom: the turntable's by default, a walk level's own. */

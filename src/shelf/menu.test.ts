@@ -5,6 +5,8 @@ import { shelfSpots } from './spots';
 
 const wall = { id: 'wall', title: 'Garden wall' };
 const pig = { id: 'pig', title: 'Muddy pig' };
+const cottage = { id: 'cottage', title: 'Cottage' };
+const built = [wall, pig, cottage];
 
 /** A browser's localStorage, kept in a map. */
 function memoryStorage(): Pick<Storage, 'getItem' | 'setItem'> {
@@ -23,9 +25,9 @@ describe('the title screen', () => {
 });
 
 describe('the star counter in the corner', () => {
-  const spots = shelfSpots([wall], 'wall');
+  const spots = shelfSpots(built);
 
-  it('counts every star earned on the shelf, out of three for each spot', () => {
+  it('counts every star earned on the shelf, out of three for each level', () => {
     const best = (id: string) => (id === 'wall' ? 2 : 0);
     expect(starCounter(spots, best)).toEqual({ got: 2, max: 9, text: '2 / 9', label: '2 of 9 stars' });
   });
@@ -34,10 +36,13 @@ describe('the star counter in the corner', () => {
     expect(starCounter(spots, () => 0)).toMatchObject({ got: 0, max: 9, text: '0 / 9' });
   });
 
-  it('counts the stars of a level that opens on another page too', () => {
-    const both = shelfSpots([wall, pig], 'wall');
-    const best: Record<string, number> = { wall: 1, pig: 3 };
-    expect(starCounter(both, (id) => best[id] ?? 0).got).toBe(4);
+  it('counts the stars of every level, and none for those still to come', () => {
+    const best: Record<string, number> = { wall: 1, pig: 3, cottage: 2, dog: 3 };
+    expect(starCounter(spots, (id) => best[id] ?? 0)).toMatchObject({ got: 6, max: 9 });
+  });
+
+  it('counts a level once it is built', () => {
+    expect(starCounter(shelfSpots([...built, { id: 'dog', title: 'Muddy dog' }]), () => 1)).toMatchObject({ got: 4, max: 12 });
   });
 
   it('never counts more than three for a level, nor half a star', () => {
@@ -46,7 +51,7 @@ describe('the star counter in the corner', () => {
 });
 
 describe('the card over a diorama under the pointer', () => {
-  const [w, p] = shelfSpots([wall], 'wall');
+  const [w, p, , dog] = shelfSpots(built);
 
   it('names the diorama, shows its best stars and says what a click does', () => {
     expect(hoverCard(w, 2, false)).toEqual({ title: 'Garden wall', stars: 2, action: 'Click to wash' });
@@ -56,25 +61,24 @@ describe('the card over a diorama under the pointer', () => {
     expect(hoverCard(w, 3, true)).toEqual({ title: 'Garden wall', stars: 3, action: 'Wash again' });
   });
 
-  it('invites a wash of a level that opens on another page', () => {
-    const [, elsewhere] = shelfSpots([wall, pig], 'wall');
-    expect(hoverCard(elsewhere, 1, false)).toEqual({ title: 'Muddy pig', stars: 1, action: 'Click to wash' });
+  it('invites a wash of every level, not only the first', () => {
+    expect(hoverCard(p, 1, false)).toEqual({ title: 'Muddy pig', stars: 1, action: 'Click to wash' });
   });
 
-  it('shows no card over a cloth whose level is not built yet', () => {
-    expect(hoverCard(p, 0, false)).toBe(null);
+  it('shows no card over the silhouette of a level not built yet', () => {
+    expect(hoverCard(dog, 0, false)).toBe(null);
   });
 });
 
-describe('a click on a covered spot', () => {
-  it('says what waits under the cloth', () => {
-    const [, p, c] = shelfSpots([wall], 'wall');
-    expect(soonHint(p)).toBe('Muddy pig is coming soon');
-    expect(soonHint(c)).toBe('Cottage is coming soon');
+describe('a click on a silhouette', () => {
+  it('says what is coming', () => {
+    const [, , , dog, dishes] = shelfSpots(built);
+    expect(soonHint(dog)).toBe('A muddy dog is coming soon');
+    expect(soonHint(dishes)).toBe('A pile of dirty dishes is coming soon');
   });
 
   it('says only "Coming soon" when it knows nothing of what is coming', () => {
-    const [, boat] = shelfSpots([wall], 'wall', ['wall', 'boat']);
+    const [, boat] = shelfSpots([wall], ['wall', 'boat']);
     expect(soonHint(boat)).toBe('Coming soon');
   });
 });
