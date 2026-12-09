@@ -1,4 +1,5 @@
 import { NOISE3_GLSL } from '../dirt/glsl3';
+import { PROPS } from './props';
 
 /**
  * How the pig is dirty, after the concept (media/007-wash-game/concepts/pig-A.png): lumps of thick wet mud over its
@@ -10,8 +11,8 @@ import { NOISE3_GLSL } from '../dirt/glsl3';
  * Where the stream can barely reach (a pig's underside, seen from a turntable's camera), no dirt starts at all.
  */
 
-/** The pig's parts in the order the HUD lists them: its face first, its tail last. */
-export const PART_ORDER = ['snout', 'head', 'back', 'belly', 'front_legs', 'hind_legs', 'tail'];
+/** The parts in the order the HUD lists them: the pig's face first and its tail last, then the fence and the bucket. */
+export const PART_ORDER = ['snout', 'head', 'back', 'belly', 'front_legs', 'hind_legs', 'tail', 'fence', 'bucket'];
 
 /** Where the pig stands on the turntable: its origin (under the hooves) and its turn about the vertical, radians. */
 export interface PigPlace {
@@ -69,6 +70,8 @@ const vec3 PIG_O = vec3(${f(ox)}, ${f(oy)}, ${f(oz)});
 const vec2 PIG_CS = vec2(${f(Math.cos(opts.turn))}, ${f(Math.sin(opts.turn))});
 const vec3 PIG_SNOUT = vec3(${FACE.snout.map(f).join(', ')});
 const vec3 PIG_FACE = vec3(${f(Math.sin(FACE.turn))}, 0.0, ${f(Math.cos(FACE.turn))});
+const vec2 PIG_BUCKET = vec2(${f(PROPS.bucket.at[0])}, ${f(PROPS.bucket.at[1])});
+const float PIG_BUCKET_TOP = ${f(PROPS.bucket.top)};
 ${PART_ORDER.map((k) => `const int P_${k.toUpperCase()} = ${part(k)};`).join('\n')}
 vec3 pigLocal(vec3 d) {
   return vec3(PIG_CS.x * d.x - PIG_CS.y * d.z, d.y, PIG_CS.y * d.x + PIG_CS.x * d.z);
@@ -99,6 +102,29 @@ float pigSpeck(vec3 q, float cell, float share, float radius) {
   }
   return best;
 }
+// The fence and the bucket by the pig (p in turntable space, h meters above the lawn): their feet in the muddy lawn,
+// the mud the pig splashed up their lower parts in blots and round specks, a few thick clots dried on low down, and a
+// pale dried film over all of them. The bucket slopped over: mud ran down its outside from the rim, long and short.
+vec3 propDirt(int part, vec3 p, vec3 n, float h, float ao) {
+  float foot = 1.0 - smoothstep(0.03, 0.06 + 0.05 * w_noise3(p * 16.0), h);
+  float low = 1.0 - smoothstep(0.1, 0.3, h);
+  float splash = smoothstep(0.55, 0.7, w_fbm3(p * 13.0 + 7.3)) * low;
+  float speck = max(pigSpeck(p + 2.1, 0.03, 0.3, 0.008) * (1.0 - smoothstep(0.15, 0.35, h)), pigSpeck(p + 4.7, 0.05, 0.15, 0.006));
+  float mud = max(max(foot * 0.9, splash * 0.85), speck * 0.85);
+  float clots = smoothstep(0.6, 0.72, w_fbm3(p * 8.0 + 11.0)) * low * 0.9;
+  float crust = 0.6 + 0.16 * w_fbm3(p * 7.0) + 0.12 * low + 0.1 * (1.0 - ao);
+  if (part == P_BUCKET) {
+    // Round the bucket by the way a point looks from its middle (no angle, so no seam where one would wrap).
+    vec2 a = p.xz - PIG_BUCKET;
+    vec2 round = normalize(a) * 2.0;
+    float run = 0.04 + 0.14 * pow(w_noise3(vec3(round, 1.5)), 1.5);
+    float slop = smoothstep(PIG_BUCKET_TOP - run - 0.015, PIG_BUCKET_TOP - run + 0.01, h);
+    slop *= smoothstep(0.38, 0.6, w_noise3(vec3(round * 0.8, 4.0)));
+    mud = max(mud, slop * step(0.0, dot(n.xz, a)) * 0.9);
+  }
+  return vec3(mud, clamp(crust, 0.0, 1.0), clots);
+}
+
 vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
   vec3 q = pigLocal(pos.xyz - PIG_O);
   vec3 n = pigLocal(nrm.xyz);
@@ -107,6 +133,7 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
   float h = q.y;
   // No dirt where the stream can barely reach: it could never come off.
   float reach = smoothstep(0.25, 0.5, texelFetch(uPattern, t, 0).a);
+  if (part == P_FENCE || part == P_BUCKET) return propDirt(part, pos.xyz, nrm.xyz, h, ao) * reach;
   float face = pigFace(q, n);
 
   // The thick mud: lumps over the back from behind the head to the rump. Its lower edge wanders, and drips hang from

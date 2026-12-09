@@ -97,3 +97,35 @@ Before labelling, the mesh is cut along the planes, so the straight boundaries a
   - Evidence in `media/007-wash-game/models/ear-speckles/`: before and after crops of the turntable frames, the flat-colour renders, and the overlap map.
 - **Turntable frames all looked the same:** the glTF importer leaves objects in quaternion rotation mode, so setting Euler angles did nothing. Fixed in the script.
 - **First part split was patchy:** the head is turned, so a snout box along -Y landed on a cheek; ears were found only at their thin tips; and keeping one piece per part merged one leg of each pair into the belly. Fixed by the snout axis, the head-with-ears rule, and two pieces per pair of legs.
+
+## 6. Fence and bucket for level 2: `tools/blender/pig_props.py`
+
+Made on 2026-12-09. Not from images: both props are built from code in Blender, after `media/007-wash-game/concepts/pig-A.png` (a rustic fence piece at the left behind the pig, a galvanized tin bucket at the right), toy-like to match the pig.
+
+```
+blender --background --python tools/blender/pig_props.py -- [flags]
+```
+
+Flags: `--check` reports `UV2` per part (overlapping cells, UVs outside 0..1, share of the square in use) and ends the run with status 1 if a part fails; the run also fails if the written GLB breaks the conventions below. `--fast` (half-size render, 32 samples, 48-sample bake), `--no-bake`, `--no-render`, `--no-export`, `--with-pig` (also render the props beside `pig.glb`), `--samples N`, `--cpu`, `--blend PATH`. A full run with `--check --with-pig` takes 2–3 minutes on the Metal GPU.
+
+Outputs:
+
+- `public/models/pig-props.glb`, 0.09 MB: Draco geometry, WebP AO maps.
+- `media/007-wash-game/pig/props-preview.png`: both props side by side on a turntable, in the cottage's warm light.
+- `media/007-wash-game/pig/props-with-pig.png` (with `--with-pig`): the props round the pig in the game's layout of 2026-12-09, to judge their size.
+
+| Object | `washPart` | `washLabel` | Node translation | Triangles | Size, x × y × z in three.js | AO map |
+| --- | --- | --- | --- | --- | --- | --- |
+| `wash:fence` | `fence` | Fence | (−0.5, 0, 0) | 2,248 | 0.571 × 0.344 × 0.095 m | 512 px |
+| `wash:bucket` | `bucket` | Bucket | (0.5, 0, 0) | 3,598 | 0.257 × 0.240 × 0.251 m | 512 px |
+
+- **Same conventions as the pig and the cottage:** one mesh and one material per part; extras `washPart`, `washLabel` and `washMask`; `UV2` (`TEXCOORD_1`) without overlaps, with AO baked into it as the occlusion map (world AO distance 0.15 m, the turntable top as the ground).
+- **Hierarchy:** root node `props` with both parts as children. A part's node carries only a translation; its vertices sit around the node's origin, which is on the ground under the middle of the part (the bucket's axis), so the game can place and turn each node.
+- **Facing:** the fence runs along X and faces +Z, its rails nailed to the front of the posts; 0.095 m deep with the rails. The bucket's handle axis is turned 15° (right ear towards +Z), and the handle lies down against the front of the bucket.
+- **Colour** is per vertex (`COLOR_0`), as on the cottage's wooden props: each board its own weathered grey-brown, bleached post tops, darker damp feet, dark nail heads; light grey tin with a lighter rim and a darker wire. Fence roughness 0.74; bucket metalness 0.6, roughness 0.4. Wood-grain bump and tin spangle exist only in the Blender materials for the preview and are stripped on export; the grooves along the boards and the nail heads are geometry and stay.
+- **`UV2` check, 2026-12-09:** clean by the script's raster check (fence 71% of the square in use, bucket 43%) and by Blender's Select Overlap (0 faces on both).
+
+Problems on the way:
+
+- **One `UV2` overlap on the fence.** The grain grooves ran up into the rounded post tops, where the outline shrinks: a groove of a smaller ring poked inside the ring below it and folded the UV island over itself (the same kind of fault as the pig's ear in section 5). The grooves now fade out where the board ends round off.
+- **`--with-pig` could not import the pig** (`KeyError: 'Iridescence Factor'`): the glTF importer reused the props' own `glTF Material Output` node group, which has only the Occlusion socket. The script renames that group before importing `pig.glb`.

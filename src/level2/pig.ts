@@ -18,6 +18,10 @@ export const PIG = {
    * quarters on, as in the concept.
    */
   turn: THREE.MathUtils.degToRad(-60),
+  /** Where it stands on the turntable (x, z): a little toward the camera, so the fence fits behind it. */
+  spot: { x: 0, z: 0.05 },
+  /** Its size in its own frame, meters: across (x), nose to tail (z), and its height. */
+  size: { width: 0.72, length: 1.2, height: 0.92 },
 };
 
 /** Loads the pig: its root node, `pig`, with the seven washable meshes under it. */
