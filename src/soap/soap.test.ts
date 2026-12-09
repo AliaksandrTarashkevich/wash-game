@@ -246,15 +246,20 @@ describe('SoapWash, each part in turn', () => {
     expect(soap.soapStart).toBe(10);
   });
 
-  it('a part rinsed is done; a part landed on once done gets plain water', () => {
+  it('a part rinsed is done; then the next part still to wash shows, and the last one done gets plain water', () => {
     const { soap } = setup('each');
     soap.aimAt(on(2));
     soap.soaped(2, 1);
     soap.rinsed(2);
     expect(soap.partSteps[2]).toBe('switch');
     soap.update(SOAP.pause + 0.01, null);
+    expect(soap.forDirt(stamp)).not.toBe(stamp);
     soap.rinsed(2);
     expect(soap.partSteps).toEqual(['soap', 'soap', 'done']);
+    // Still landing on the clean part, the next one's foam is what shows (the dishes: the next one coming in).
+    expect(soap.step).toBe('soap');
+    expect(soap.foamGun).toBe(true);
+    soap.finish();
     expect(soap.step).toBe('done');
     expect(soap.foamGun).toBe(false);
     expect(soap.forDirt(stamp)).toBe(stamp);

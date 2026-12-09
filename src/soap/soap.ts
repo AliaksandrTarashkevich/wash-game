@@ -100,11 +100,13 @@ export class SoapWash {
     foam.setStages(this.steps.map(stageOf));
   }
 
-  /** The step that shows: of everything; each part in turn, of the part the spray last landed on (else the next). */
+  /** The step that shows: of everything; each part in turn, of the part the spray last landed on, unless clean. */
   get step(): SoapStep {
     if (!this.each) return this.now;
-    const p = this.aimed >= 0 ? this.aimed : this.steps.findIndex((s) => s !== 'done');
-    return this.steps[p] ?? 'done';
+    // The part the spray lands on, unless it is clean: then the first part still to wash (on the dishes, the next one
+    // in, before the spray has even reached it).
+    const aimed = this.aimed >= 0 ? this.steps[this.aimed] : 'done';
+    return aimed !== 'done' ? aimed : (this.steps.find((s) => s !== 'done') ?? 'done');
   }
 
   /** Each part's step (each part in turn), for checks. */
