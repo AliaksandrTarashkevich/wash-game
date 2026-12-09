@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PILE, RACK } from '../look/backdrop-kitchen';
+import { BASIN, PILE, RACK } from '../look/backdrop-kitchen';
 import { TABLE } from '../props';
 import { UPRIGHT } from './dirt';
 import type { DishId, Profile } from './shapes';
@@ -91,41 +91,41 @@ export function pilePoses(profiles: Record<DishId, Profile>): Record<DishId, Pos
   const footR = (p: Profile) => p.points[Math.max(1, p.points.findIndex((q) => q[1] <= -p.height / 2 + 1e-4))][0];
   const ySaucer = yBig + faceHeightAt(big, 'front', footR(saucer)) + saucer.height / 2 + 0.003;
   const yPlate = ySaucer + faceHeightAt(saucer, 'front', footR(plate)) + plate.height / 2 + 0.003;
-  const stack = new THREE.Vector3(base.x + 0.08, 0, base.z - 0.08);
+  const stack = new THREE.Vector3(base.x - 0.05, 0, base.z + 0.05);
   const at = (dx: number, dz: number, y: number) => new THREE.Vector3(stack.x + dx, y, stack.z + dz);
   return {
     bigPlate: pose(at(0, 0, yBig), yawQ(0.3)),
     saucer: pose(at(0.03, 0.02, ySaucer), yawQ(1.1)),
     plate: pose(at(-0.02, 0.01, yPlate), yawQ(-0.4)),
-    // The bowl and the mug upside down to drip, the pan on its back with its handle out to the left.
-    bowl: pose(new THREE.Vector3(base.x - 0.42, towel + profiles.bowl.height / 2, base.z + 0.5), flipQ.clone()),
-    mug: pose(new THREE.Vector3(base.x + 0.38, towel + profiles.mug.height / 2, base.z + 0.52), flipQ.clone().premultiply(yawQ(2.2))),
-    pan: pose(new THREE.Vector3(base.x - 0.35, towel + profiles.pan.height / 2, base.z - 0.62), yawQ(Math.PI - 0.5)),
+    // The mug soaking in the basin, its handle to the front; the bowl upside down behind the stack; the pan at the back
+    // with its handle out to the right.
+    mug: pose(new THREE.Vector3(BASIN.at.x + 0.08, 0.02 + profiles.mug.height / 2, BASIN.at.z + 0.06), yawQ(-1.2)),
+    bowl: pose(new THREE.Vector3(base.x + 0.6, profiles.bowl.height / 2, base.z - 0.65), flipQ.clone()),
+    pan: pose(new THREE.Vector3(base.x + 0.05, profiles.pan.height / 2, base.z - 1.15), new THREE.Quaternion()),
   };
 }
 
 /**
- * The rack, in world space: the three plates upright between its pegs, side by side along it, their fronts to its
- * right; the bowl upside down on its tray end with the mug upside down on its foot, and the pan standing at the end,
- * its handle up.
+ * The rack, in world space, from its front end (by the turntable) back: the pan upside down, its handle out to the
+ * side; the bowl upside down with the mug upside down on its foot; then the three plates upright between the pegs,
+ * the smallest first, their fronts to the front end (and so to the camera).
  */
 export function rackPoses(profiles: Record<DishId, Profile>): Record<DishId, Pose> {
   const turn = yawQ(RACK.yaw);
   const place = (x: number, y: number, z: number, q: THREE.Quaternion): Pose =>
     pose(new THREE.Vector3(x, y, z).applyQuaternion(turn).add(RACK.at), q.clone().premultiply(turn));
-  // Upright and turned to face along the rack (+x): its front to +x.
-  const facing = UPRIGHT.clone().premultiply(yawQ(Math.PI / 2));
-  const upright = (id: DishId, x: number, roll = 0) =>
-    place(x, RACK.base + profiles[id].radius, 0, facing.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), roll)));
-  const bowl = profiles.bowl;
-  const mug = profiles.mug;
+  // Upright and turned to face the rack's front end (its −x).
+  const facing = UPRIGHT.clone().premultiply(yawQ(-Math.PI / 2));
+  const upright = (id: DishId, x: number) => place(x, RACK.base + profiles[id].radius, 0, facing);
+  // Each plate in the slot between two pegs.
+  const slot = (i: number) => (RACK.pegs[i] + RACK.pegs[i + 1]) / 2;
+  const { bowl, mug, pan } = profiles;
   return {
-    bigPlate: upright('bigPlate', -0.52),
-    plate: upright('plate', -0.38),
-    saucer: upright('saucer', -0.25),
-    bowl: place(0.22, RACK.base + bowl.height / 2, 0.02, flipQ.clone()),
-    mug: place(0.22, RACK.base + bowl.height + mug.height / 2 + 0.002, 0.02, flipQ.clone().premultiply(yawQ(0.9))),
-    // Rolled a quarter turn about its axis, so its handle points up.
-    pan: upright('pan', 0.68, Math.PI / 2),
+    pan: place(-0.5, RACK.base + pan.height / 2, 0, flipQ.clone().premultiply(yawQ(Math.PI / 2))),
+    bowl: place(0.12, RACK.base + bowl.height / 2, 0, flipQ.clone()),
+    mug: place(0.12, RACK.base + bowl.height + mug.height / 2 + 0.002, 0, flipQ.clone().premultiply(yawQ(0.9))),
+    saucer: upright('saucer', slot(0)),
+    plate: upright('plate', slot(1)),
+    bigPlate: upright('bigPlate', slot(2)),
   };
 }

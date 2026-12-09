@@ -141,8 +141,9 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
     // The plate: a smear of tomato sauce dragged across the middle, crumbs, a greasy film; drips and a thumb on the back.
     if (front) {
       vec2 c = at * 0.1;
-      float blob = dBlob(q.xz, c, 0.17, s, 0.9);
       vec2 along = vec2(-at.y, at.x);
+      vec2 e = q.xz - c;
+      float blob = dBlob(vec2(dot(e, at) / 1.55, dot(e, along)), vec2(0.0), 0.15, s * 1.8, 1.1);
       float drag = smoothstep(0.32, 0.0, abs(dot(q.xz - c, at))) * smoothstep(0.36, 0.1, abs(dot(q.xz - c, along)));
       float tines = smoothstep(0.35, 0.8, sin(dot(q.xz, at) * 140.0 + 3.0 * w_noise3(s * 8.0)));
       food = max(blob * 0.92, drag * tines * 0.8);
@@ -156,8 +157,8 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
     // The bowl: soup dried in a tide line and a film under it, bits at the bottom; drips down the outside.
     if (front) {
       float tide = 0.62 + 0.04 * w_noise3(vec3(dRound(th, 2.0), dSeed(5.0) * 9.0));
-      food = max(0.72 * (1.0 - smoothstep(tide - 0.02, tide, rho)) * (0.85 + 0.3 * w_fbm3(s * 6.0)), 0.95 * smoothstep(0.03, 0.0, abs(rho - tide)));
-      film = 0.58 + 0.25 * filmNoise * smoothstep(0.2, 0.7, rho);
+      food = max(0.9 * (1.0 - smoothstep(tide - 0.02, tide, rho)), smoothstep(0.045, 0.0, abs(rho - tide)));
+      film = 0.5 + 0.25 * filmNoise * smoothstep(0.2, 0.7, rho);
       crust = dSpeck(s, 0.04, 0.4, 0.011) * (1.0 - smoothstep(0.25, 0.45, rho));
     } else {
       food = dDrips(th, (1.0 - rho) * 0.33, 7.0, 0.16, dSeed(6.0) * 9.0) * 0.9;
@@ -214,8 +215,12 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
     // The big plate: thick gravy over the middle (the picture under it doesn't show at all), smears out to the rim,
     // crumbs, a film; a thumb and a drip on the back.
     if (front) {
-      float edge = 0.58 + 0.08 * w_fbm3(vec3(dRound(th, 1.6), dSeed(10.0) * 9.0)) - 0.04;
-      food = 0.9 * (1.0 - smoothstep(edge - 0.02, edge + 0.02, rho));
+      float edge = 0.56 + 0.3 * (w_fbm3(vec3(dRound(th, 3.0), dSeed(10.0) * 9.0)) - 0.45);
+      food = 1.0 - smoothstep(edge - 0.02, edge + 0.02, rho);
+      // Bread wiped a swathe through it, leaving a thin stain and the gravy pushed up at its sides.
+      float across = dot(q.xz, vec2(-at.y, at.x)) + 0.05 * (w_fbm3(s * 6.0) - 0.5);
+      float swathe = smoothstep(0.075, 0.045, abs(across - 0.08)) * smoothstep(0.42, 0.3, length(q.xz));
+      food = food * (1.0 - 0.1 * swathe);
       vec2 c = at * 0.3;
       food = max(food, dBlob(q.xz, c, 0.12, s, 1.0) * 0.88);
       crust = dSpeck(s, 0.055, 0.28, 0.013) * (1.0 - smoothstep(0.55, 0.8, rho));
@@ -236,30 +241,46 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
  */
 export const DISH_PAINT = /* glsl */ `
 int d_k = int(clamp(floor(w_sp.y / ${f(REST_GAP)} + ${f((N - 1) / 2 + 0.5)}), 0.0, ${f(N - 1)}));
+// Each dish's food where it lies thick, where it has thinned to a stain, and its dried bits.
 vec3 d_food = vec3[${N}](
-  vec3(0.46, 0.06, 0.018),
-  vec3(0.56, 0.3, 0.07),
-  vec3(0.12, 0.055, 0.02),
-  vec3(0.15, 0.075, 0.03),
-  vec3(0.62, 0.42, 0.06),
-  vec3(0.2, 0.095, 0.035)
+  vec3(0.3, 0.045, 0.015),
+  vec3(0.5, 0.25, 0.05),
+  vec3(0.085, 0.04, 0.016),
+  vec3(0.12, 0.06, 0.025),
+  vec3(0.62, 0.4, 0.05),
+  vec3(0.15, 0.065, 0.022)
+)[d_k];
+vec3 d_thin = vec3[${N}](
+  vec3(0.66, 0.2, 0.07),
+  vec3(0.82, 0.5, 0.14),
+  vec3(0.48, 0.28, 0.13),
+  vec3(0.5, 0.3, 0.15),
+  vec3(0.9, 0.74, 0.36),
+  vec3(0.52, 0.3, 0.14)
 )[d_k];
 vec3 d_crust = vec3[${N}](
   vec3(0.5, 0.36, 0.2),
   vec3(0.55, 0.46, 0.25),
-  vec3(0.045, 0.022, 0.01),
-  vec3(0.07, 0.035, 0.014),
+  vec3(0.06, 0.03, 0.012),
+  vec3(0.13, 0.065, 0.026),
   vec3(0.045, 0.028, 0.016),
   vec3(0.42, 0.3, 0.16)
 )[d_k];
-w_mud = d_food * (0.82 + 0.36 * w_noise3(w_sp * 45.0)) * w_rim.r;
+// Mottling with no grid in it: noise pushed about by slower noise.
+vec3 d_warp = vec3(w_fbm3(w_sp * 6.0), w_fbm3(w_sp * 6.0 + 3.7), w_fbm3(w_sp * 6.0 + 8.1));
+float d_m = w_fbm3(w_sp * 14.0 + d_warp * 1.6);
+// Food lies thick where the mask is full and thins to a stain the glaze shows through as it washes away.
+float d_th = smoothstep(0.8, 0.97, w_mask.r);
+vec3 d_body = mix(d_thin, d_food, d_th) * (0.78 + 0.45 * d_m);
+vec3 d_stain = w_clean * mix(vec3(1.0), d_thin * 1.3, 0.7);
+w_mud = mix(d_stain, d_body, smoothstep(0.15, 0.6, d_th)) * w_rim.r;
 // The film: a dull yellowish haze over the glaze, in wiped streaks.
-float d_wipe = w_noise3(vec3(w_sp.x * 9.0, w_sp.y * 60.0, w_sp.z * 9.0));
-w_grime = mix(w_clean, vec3(0.42, 0.36, 0.2), 0.26 + 0.14 * d_wipe) * (0.9 + 0.08 * w_noise3(w_sp * 70.0)) * w_rim.g;
+float d_wipe = w_fbm3(vec3(w_sp.x * 7.0, w_sp.y * 40.0, w_sp.z * 7.0) + d_warp);
+w_grime = mix(w_clean, vec3(0.42, 0.36, 0.2), 0.22 + 0.2 * d_wipe) * w_rim.g;
 float d_bump = w_fbm3(w_sp * 30.0);
 float d_lit = clamp(0.85 + 6.0 * (w_fbm3(w_sp * 30.0 + vec3(0.0, 0.03, 0.0)) - d_bump), 0.6, 1.25);
 w_moss = d_crust * (0.75 + 0.5 * d_bump) * d_lit * w_rim.b;
-w_gloss = w_vis.r * 0.7;
+w_gloss = w_vis.r * (0.45 + 0.4 * d_th);
 `;
 
 /**
