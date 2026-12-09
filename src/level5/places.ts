@@ -1,0 +1,131 @@
+import * as THREE from 'three';
+import { PILE, RACK } from '../look/backdrop-kitchen';
+import { TABLE } from '../props';
+import { UPRIGHT } from './dirt';
+import type { DishId, Profile } from './shapes';
+
+/**
+ * Where the dishes are: in the dirty pile on a tea towel on the counter (left), standing on the stand in the middle of
+ * the turntable, and in the drying rack (right). The pile and the rack are in world space, on the kitchen counter
+ * (its top is y = 0, the turntable stands on it at the origin); the stand is in turntable space.
+ */
+
+/** A pose: where a dish's own frame stands and how it is turned. */
+export interface Pose {
+  p: THREE.Vector3;
+  q: THREE.Quaternion;
+}
+
+export const pose = (p: THREE.Vector3, q = new THREE.Quaternion()): Pose => ({ p, q });
+
+/** The stand on the turntable: a turned plinth with two wooden lips that slide to hold each dish upright. */
+export const STAND = {
+  /** The plinth's radius and its top over the base's top. */
+  r: 0.25,
+  top: 0.05,
+  /** The lips: round bars along x, this thick and long, held this far off the dish. */
+  lipR: 0.024,
+  lipLen: 0.34,
+  lipGap: 0.006,
+  /** How far a dish sits down into the plinth's groove. */
+  sink: 0.006,
+};
+
+/** Where along its run a face is at radius r (meters up its axis): the height of the front (or back) surface there. */
+export function faceHeightAt(p: Profile, side: 'front' | 'back', r: number): number {
+  const pts = p.points;
+  const from = side === 'front' ? 0 : pts.length - 1;
+  const step = side === 'front' ? 1 : -1;
+  for (let i = from; i !== p.split; i += step) {
+    const [r0, y0] = pts[i];
+    const [r1, y1] = pts[i + step];
+    if ((r - r0) * (r - r1) <= 0 && r0 !== r1) return y0 + ((y1 - y0) * (r - r0)) / (r1 - r0);
+  }
+  return pts[p.split][1];
+}
+
+/** The two heights (along its axis) where a dish's outermost ring is: what the stand's lips hold. */
+export function rimSpan(p: Profile): [number, number] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const [r, y] of p.points) {
+    if (r >= p.radius - 0.004) {
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+    }
+  }
+  return [lo, hi];
+}
+
+/**
+ * A dish on the stand, in turntable space: upright, its front to +z, its lowest point down in the plinth's groove,
+ * the middle of its rim over the plinth's middle. Also where the two lips go (their z), to hold it.
+ */
+export function standPose(p: Profile): Pose & { lips: [number, number] } {
+  const [lo, hi] = rimSpan(p);
+  // Upright, a height y along the axis lies at z = y in turntable space.
+  const mid = (lo + hi) / 2;
+  const half = (hi - lo) / 2 + STAND.lipGap + STAND.lipR;
+  return {
+    p: new THREE.Vector3(0, TABLE.H + STAND.top - STAND.sink + p.radius, -mid),
+    q: UPRIGHT.clone(),
+    lips: [-half, half],
+  };
+}
+
+const yawQ = (a: number) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a);
+const flipQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+
+/**
+ * The pile, bottom to top as they come last to first: the big plate, the saucer, the plate stacked on the towel; the
+ * bowl, the mug and the pan beside them. World space.
+ */
+export function pilePoses(profiles: Record<DishId, Profile>): Record<DishId, Pose> {
+  const towel = 0.006;
+  const base = PILE.at;
+  const big = profiles.bigPlate;
+  const saucer = profiles.saucer;
+  const plate = profiles.plate;
+  const yBig = towel + big.height / 2;
+  // Each rests on the one under it where its foot meets that one's front.
+  const footR = (p: Profile) => p.points[Math.max(1, p.points.findIndex((q) => q[1] <= -p.height / 2 + 1e-4))][0];
+  const ySaucer = yBig + faceHeightAt(big, 'front', footR(saucer)) + saucer.height / 2 + 0.003;
+  const yPlate = ySaucer + faceHeightAt(saucer, 'front', footR(plate)) + plate.height / 2 + 0.003;
+  const stack = new THREE.Vector3(base.x + 0.08, 0, base.z - 0.08);
+  const at = (dx: number, dz: number, y: number) => new THREE.Vector3(stack.x + dx, y, stack.z + dz);
+  return {
+    bigPlate: pose(at(0, 0, yBig), yawQ(0.3)),
+    saucer: pose(at(0.03, 0.02, ySaucer), yawQ(1.1)),
+    plate: pose(at(-0.02, 0.01, yPlate), yawQ(-0.4)),
+    // The bowl and the mug upside down to drip, the pan on its back with its handle out to the left.
+    bowl: pose(new THREE.Vector3(base.x - 0.42, towel + profiles.bowl.height / 2, base.z + 0.5), flipQ.clone()),
+    mug: pose(new THREE.Vector3(base.x + 0.38, towel + profiles.mug.height / 2, base.z + 0.52), flipQ.clone().premultiply(yawQ(2.2))),
+    pan: pose(new THREE.Vector3(base.x - 0.35, towel + profiles.pan.height / 2, base.z - 0.62), yawQ(Math.PI - 0.5)),
+  };
+}
+
+/**
+ * The rack, in world space: the three plates upright between its pegs, side by side along it, their fronts to its
+ * right; the bowl upside down on its tray end with the mug upside down on its foot, and the pan standing at the end,
+ * its handle up.
+ */
+export function rackPoses(profiles: Record<DishId, Profile>): Record<DishId, Pose> {
+  const turn = yawQ(RACK.yaw);
+  const place = (x: number, y: number, z: number, q: THREE.Quaternion): Pose =>
+    pose(new THREE.Vector3(x, y, z).applyQuaternion(turn).add(RACK.at), q.clone().premultiply(turn));
+  // Upright and turned to face along the rack (+x): its front to +x.
+  const facing = UPRIGHT.clone().premultiply(yawQ(Math.PI / 2));
+  const upright = (id: DishId, x: number, roll = 0) =>
+    place(x, RACK.base + profiles[id].radius, 0, facing.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), roll)));
+  const bowl = profiles.bowl;
+  const mug = profiles.mug;
+  return {
+    bigPlate: upright('bigPlate', -0.52),
+    plate: upright('plate', -0.38),
+    saucer: upright('saucer', -0.25),
+    bowl: place(0.22, RACK.base + bowl.height / 2, 0.02, flipQ.clone()),
+    mug: place(0.22, RACK.base + bowl.height + mug.height / 2 + 0.002, 0.02, flipQ.clone().premultiply(yawQ(0.9))),
+    // Rolled a quarter turn about its axis, so its handle points up.
+    pan: upright('pan', 0.68, Math.PI / 2),
+  };
+}
