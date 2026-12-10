@@ -24,7 +24,7 @@ export const SHELF = {
 export const PLAQUE = { w: 0.46, h: 0.13, thick: 0.018 };
 
 /** The places on the shelf, left to right: the levels as they come in the game. */
-export const SHELF_ORDER = ['wall', 'pig', 'cottage'];
+export const SHELF_ORDER = ['wall', 'pig', 'cottage', 'dog'];
 
 /** What waits under the cloth of a level not built yet: its name, as the level itself will call it. */
 export const UPCOMING: Record<string, string> = { pig: 'Muddy pig', cottage: 'Cottage' };

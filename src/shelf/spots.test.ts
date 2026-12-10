@@ -6,8 +6,8 @@ const wall = { id: 'wall', title: 'Garden wall' };
 const pig = { id: 'pig', title: 'Muddy pig' };
 
 describe('the spots on the shelf', () => {
-  it('holds the wall, the pig and the cottage, left to right', () => {
-    expect(shelfSpots([wall], 'wall').map((s) => s.id)).toEqual(['wall', 'pig', 'cottage']);
+  it('holds the wall, the pig, the cottage and the puppy, left to right', () => {
+    expect(shelfSpots([wall], 'wall').map((s) => s.id)).toEqual(['wall', 'pig', 'cottage', 'dog']);
   });
 
   it('shows the level on the table live; levels not built yet are covered, coming soon', () => {
@@ -25,15 +25,14 @@ describe('the spots on the shelf', () => {
 
   it('finds a place at the end for a level the shelf does not know', () => {
     const spots = shelfSpots([wall, { id: 'boat', title: 'Old boat' }], 'wall');
-    expect(spots.map((s) => s.id)).toEqual(['wall', 'pig', 'cottage', 'boat']);
-    expect(spots[3]).toMatchObject({ kind: 'elsewhere', title: 'Old boat' });
+    expect(spots.map((s) => s.id)).toEqual(['wall', 'pig', 'cottage', 'dog', 'boat']);
+    expect(spots[4]).toMatchObject({ kind: 'elsewhere', title: 'Old boat' });
   });
 
   it('spaces the spots evenly around the middle of the shelf', () => {
     const xs = shelfSpots([wall], 'wall').map((s) => s.x);
-    expect(xs[1]).toBeCloseTo(SHELF.x, 9);
-    expect(xs[1] - xs[0]).toBeCloseTo(SHELF.spacing, 9);
-    expect(xs[2] - xs[1]).toBeCloseTo(SHELF.spacing, 9);
+    expect((xs[0] + xs[xs.length - 1]) / 2).toBeCloseTo(SHELF.x, 9);
+    for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeCloseTo(SHELF.spacing, 9);
   });
 });
 
