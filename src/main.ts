@@ -19,6 +19,7 @@ import { loadTexture, softDotTexture } from './textures';
 import { TABLE } from './props';
 import { buildBase, lookFor, type LevelLook } from './look/looks';
 import { warmUp, World } from './look/world';
+import { bindWorldKey, WorldPicks } from './look/pick';
 import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
 import { SurfaceAtlas } from './dirt/surfaces';
@@ -103,9 +104,11 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-// Around the diorama: the world its look names (src/look/), such as an oak desk by a window or the sky; the shelf
-// stands by the window. applyLook() puts one up, and does nothing when it already stands.
-const world = new World(scene, location.search);
+// Around the diorama: the world its look names (src/look/), such as an oak desk by a window or the sky, or the one the
+// player picked for it with B; the shelf stands by the window. applyLook() puts one up, and does nothing when it
+// already stands.
+const worldPicks = new WorldPicks(storage);
+const world = new World(scene, location.search, worldPicks);
 const applyLook = (l: Level | null) => world.apply(l);
 applyLook(hub.mode === 'play' ? level : null);
 
@@ -517,6 +520,16 @@ const lightWater = () => stream.setLight(sun.position.clone().sub(sun.target.pos
 lightWater();
 world.onChange = lightWater;
 setWaterLook(waterLook);
+// B: the next world round the table (Shift+B: the one before), kept per level for the next visit (look/pick.ts).
+bindWorldKey({
+  world,
+  picks: worldPicks,
+  level: () => level,
+  footing,
+  allowed: () => !finale.active && hub.mode === 'play',
+  hint: (text) => hud.showHint(text),
+  warm: (group) => warmUp(renderer, camera, scene, group),
+});
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
 const target = new THREE.Vector3();

@@ -1,12 +1,21 @@
 import * as THREE from 'three';
 import type { Level } from '../levels/level';
 import { BACKDROPS, lookFor, type BackdropId } from './looks';
+import { worldsFor } from './pick';
 import type { Backdrop } from './types';
 
+/** What the world needs of a level: its look, and its id for the world the player picked for it with B. */
+export type LookOf = Pick<Level, 'look'> & { id?: string };
+
+/** The worlds the player picked, per level (pick.ts). */
+export interface PickedWorlds {
+  get(levelId: string): BackdropId | null;
+}
+
 /**
- * The world around the table: the desk or the sky a level's look names, its background and its fill light. The shelf
- * stands in its own (lookFor(null)). Each world is built the first time it is needed and kept, so going back and forth
- * between the shelf and a level swaps them at once.
+ * The world around the table: the desk or the sky a level's look names (or the one the player picked for it), its
+ * background and its fill light. The shelf stands in its own (lookFor(null)). Each world is built the first time it is
+ * needed and kept, so going back and forth between the shelf and a level swaps them at once.
  */
 export class World {
   /** The room's fill light, set by the world. */
@@ -15,16 +24,24 @@ export class World {
   readonly ambient = new THREE.Color();
   /** Called after each swap. */
   onChange: ((backdrop: Backdrop) => void) | null = null;
+  private readonly listeners: ((backdrop: Backdrop) => void)[] = [];
   private readonly built = new Map<BackdropId, Backdrop>();
   private id: BackdropId | null = null;
   private now: Backdrop | null = null;
 
   constructor(
     private readonly scene: THREE.Scene,
-    /** The address, which may ask for another world to try (?bg=sky). */
-    private readonly search = '',
+    /** The address, which may ask for another world to try (?bg=sky); B's pick rewrites it when it names one. */
+    public search = '',
+    /** The worlds the player picked with B, which stand in for a level's own. */
+    private readonly picks: PickedWorlds | null = null,
   ) {
     scene.add(this.hemi);
+  }
+
+  /** Also called after each swap, after onChange. */
+  listen(f: (backdrop: Backdrop) => void): void {
+    this.listeners.push(f);
   }
 
   /** Which world stands now. */
@@ -32,9 +49,22 @@ export class World {
     return this.id;
   }
 
+  /**
+   * Which world a level stands in (the shelf's for null): the address's, else the player's pick if the level still lets
+   * B go there, else the level's own.
+   */
+  worldOf(level: LookOf | null): BackdropId {
+    const picked = level?.id ? (this.picks?.get(level.id) ?? null) : null;
+    return lookFor(level, this.search, picked && level && worldsFor(level).includes(picked) ? picked : null).backdrop;
+  }
+
   /** Builds the world of a level's look (the shelf's for null) without putting it up, so putting it up later is instant. */
-  prepare(level: Pick<Level, 'look'> | null): Backdrop {
-    const id = lookFor(level, this.search).backdrop;
+  prepare(level: LookOf | null): Backdrop {
+    return this.build(this.worldOf(level));
+  }
+
+  /** Builds a world by its id, once, without putting it up. */
+  build(id: BackdropId): Backdrop {
     let b = this.built.get(id);
     if (!b) {
       b = BACKDROPS[id].build();
@@ -44,11 +74,11 @@ export class World {
   }
 
   /** Puts up the world of a level's look, or the shelf's for null. Does nothing when it already stands. */
-  apply(level: Pick<Level, 'look'> | null): Backdrop {
-    const id = lookFor(level, this.search).backdrop;
+  apply(level: LookOf | null): Backdrop {
+    const id = this.worldOf(level);
     if (this.now && id === this.id) return this.now;
     if (this.now) this.scene.remove(this.now.group);
-    const b = this.prepare(level);
+    const b = this.build(id);
     this.scene.add(b.group);
     this.scene.background = b.background;
     this.scene.environmentIntensity = b.env;
@@ -59,6 +89,7 @@ export class World {
     this.id = id;
     this.now = b;
     this.onChange?.(b);
+    for (const f of this.listeners) f(b);
     return b;
   }
 
