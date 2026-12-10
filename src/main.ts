@@ -58,6 +58,8 @@ import { Breath, GlowSwitch } from './glow';
 import { Finale, WashHistory } from './finale';
 import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
 import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
+import { foamLook } from './dirt/foamLook';
+import { EachParts, soapModeFor, soapSaveKey, soapWash, SoapFx, SOAP_HINTS, SOAP_LOOK, type PartProgress } from './soap';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { aoFader, QualityFade } from './qualityFade';
 import { EdgeBlur } from './edgeBlur';
@@ -124,7 +126,11 @@ const dirtLayers = {
 // The dirt atlas, made once by the level: boxes around its objects (kit.dirt, the wall) or its models' own unwraps
 // (kit.meshDirt, the pig).
 const made: { box?: DirtLook; mesh?: MeshDirtLook & { atlas: MeshAtlas }; spec?: MeshDirtSpec } = {};
-const shared = () => ({ mask: maskUniform, time, layers: dirtLayers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff() });
+// A two-stage wash, soap then rinse (src/soap/): on a level that asks for it, or on any level with ?soap (?soap=each:
+// each part soaped and rinsed in turn).
+const soapMode = soapModeFor(level.soap, params);
+const foam = soapMode ? foamLook() : undefined;
+const shared = () => ({ mask: maskUniform, time, layers: dirtLayers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff(), foam });
 const madeOnce = () => {
   if (made.box || made.mesh) throw new Error(`${level.id}: the dirt atlas is made once`);
 };
@@ -267,7 +273,12 @@ mask.reset();
 // The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
 const blockPart = ready.blockPart;
 mask.setParts(blockPart);
-let parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
+// Soaping first, the parts count the foam laid; rinsing, the foam and dirt taken off (soap/soap.ts). Each part soaped
+// and rinsed in turn, EachParts counts both for each part (soap/each.ts).
+const soap = foam && soapMode ? soapWash(renderer, ready.surfaces, mask, foam, blockPart, PARTS.length, soapMode) : null;
+const newParts = (): PartProgress =>
+  soap?.each ? new EachParts(blockPart, PARTS.length, soap, ready.blockArea) : new PartTracker(blockPart, PARTS.length, ready.blockArea);
+let parts = newParts();
 const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
 /** The atlas block of each sparkle spot (for the scripted checks). */
 const spotBlocks: number[][] = PARTS.map(() => []);
@@ -498,8 +509,10 @@ scene.add(splash.group);
 let waterLook: WaterLookId = startingWaterLook(location.search, storage);
 function setWaterLook(id: WaterLookId): void {
   waterLook = id;
-  stream.setLook(WATER_LOOKS[id]);
-  splash.setLook(WATER_LOOKS[id].splash);
+  // Soaping, the nozzle is a foam gun; the water picked comes on for the rinse.
+  const look = soap?.foamGun ? SOAP_LOOK : WATER_LOOKS[id];
+  stream.setLook(look);
+  splash.setLook(look.splash);
 }
 // V: the next look of the water (Shift+V: the one before), for every player, kept for the next visit. An address that
 // names a look follows the pick, or a reload would bring the old one back.
@@ -513,7 +526,7 @@ window.addEventListener('keydown', (e) => {
   if (waterLookIn(location.search)) {
     window.history.replaceState(window.history.state, '', withWaterLook(location.search, id) + location.hash);
   }
-  hud.showHint(`Water ${WATER_ORDER.indexOf(id) + 1}/${WATER_ORDER.length}: ${WATER_LOOKS[id].name} · V: next`);
+  hud.showHint(`Water ${WATER_ORDER.indexOf(id) + 1}/${WATER_ORDER.length}: ${WATER_LOOKS[id].name}${soap?.foamGun ? ` ${SOAP_HINTS.water}` : ''} · V: next`);
 });
 // The water is lit by the sun and the world's fill light.
 const lightWater = () => stream.setLight(sun.position.clone().sub(sun.target.position), sun.color.clone().multiplyScalar(sun.intensity / Math.PI), world.ambient);
@@ -530,6 +543,34 @@ bindWorldKey({
   hint: (text) => hud.showHint(text),
   warm: (group) => warmUp(renderer, camera, scene, group),
 });
+
+// A two-stage wash's bubbles, the foam gun's sound and the stage badge (soap/fx.ts). The spray's look follows the
+// stage; once everything is soaped, the rinse starts the parts afresh.
+const soapFx = soap && new SoapFx({ audio: () => sound.heard, muted: () => sound.muted, scale: walk?.splash });
+// Walked as the tiny cleaner, the foam's bubbles are as much smaller as the splash is.
+if (foam && walk) foam.scale.value = walk.splash;
+if (soap && soapFx) {
+  turntable.add(soapFx.bubbles.points);
+  soap.hint = (text) => hud.showHint(text);
+  soap.onStep = (step) => {
+    soapFx.setStep(step);
+    setWaterLook(waterLook);
+    wake();
+  };
+  soap.onRinse = () => {
+    hud.setParts(PARTS);
+    hud.setPercent(0);
+    readPercent();
+  };
+  // Soaped: the notes; each part in turn, bubbles rise off the part, and it scores its bonus, as every part soaped does
+  // when everything is soaped first (finishPart).
+  soap.onSoaped = (part) => {
+    const spots = part === null ? [] : sparkleSpots[part];
+    soapFx.soaped(spots, sparkleCount(spots.length));
+    if (part !== null) score.partDone();
+    wake();
+  };
+}
 const NOZZLE_NDC = new THREE.Vector3(0.92, -1.08, 0.5);
 const nozzle = new THREE.Vector3();
 const target = new THREE.Vector3();
@@ -548,7 +589,8 @@ let levelMoving = false;
 let water: { kind: string; from: number[]; point: number[]; bend: number[] | null; dir: number[]; turn: number } | null = null;
 
 function spray(dt: number): SprayStamp | null {
-  const on = (input.active || scripted) && hasPointer && !finale.active && hub.mode === 'play';
+  // Nothing sprays in the pause between the soap and the rinse.
+  const on = (input.active || scripted) && hasPointer && !finale.active && hub.mode === 'play' && !soap?.switching;
   splash.setPointScale(mistScale);
   stream.setPointScale(mistScale);
   press = null;
@@ -559,6 +601,7 @@ function spray(dt: number): SprayStamp | null {
     tracker.reset();
     splash.update(dt, null);
     sound.update({ on: false, distance: 0 });
+    soapFx?.spray(false, 0, false);
     return null;
   }
   const hit = aimNow(dt);
@@ -579,7 +622,10 @@ function spray(dt: number): SprayStamp | null {
   stream.setTurn(fan.angle);
   stream.update(dt, nozzle, target, on, open, hit.bend ? bendAt : undefined, hit.bend ? undefined : hit.sheet);
   const landing = stream.connected && !open;
-  sound.update({ on, distance: open ? 7 : camera.position.distanceTo(target), narrow: tool.spot.round, landing });
+  const distance = open ? 7 : camera.position.distanceTo(target);
+  // The foam gun has its own sound in place of the water's (soap/sound.ts).
+  sound.update({ on: on && !soap?.foamGun, distance, narrow: tool.spot.round, landing });
+  soapFx?.spray(on, distance, landing);
   // Only the part of the strip that meets something splashes.
   splashAt.copy(hit.splash.point).applyMatrix4(turntable.matrixWorld);
   splash.update(
@@ -588,6 +634,7 @@ function spray(dt: number): SprayStamp | null {
   );
   if (landing && hit.kind === 'wash') {
     press = { point: hit.point, normal: hit.normal, dir: hit.dir, nozzle: tool, turn: fan.angle };
+    soapFx?.land(dt, hit.point, hit.normal, hit.dir);
     const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool, fan.angle);
     if (stamp) peekDirt(stamp, hit.contact, hit.normal);
     return stamp;
@@ -610,6 +657,18 @@ function peekDirt(stamp: SprayStamp, at: THREE.Vector3, normal: THREE.Vector3): 
   try {
     uv = ready.uvAt(stamp.frame, ahead, normal);
   } catch {
+    return;
+  }
+  // A two-stage wash: rinsing, the foam just ahead flies off as suds; soaping, no dirt comes off. Each part in turn, the
+  // nozzle becomes what the part it lands on needs.
+  soap?.aimAt(uv);
+  soap
+    ?.peek(uv)
+    ?.then((f) => soapFx?.seeFoam(f))
+    .catch(() => {});
+  if (soap?.foamGun) {
+    splash.setDirt(null);
+    sound.setDirt(0);
     return;
   }
   mask
@@ -642,25 +701,33 @@ let reacting = false;
 let cardShown = false;
 function finishPart(e: PartEvent, i: number): void {
   const delay = i * CHIME.gap;
-  mask.snap(e.part);
+  // A two-stage wash: soaping, a part done is covered in foam and bubbles rise off it.
+  if (soap) soap.snap(e.part);
+  else mask.snap(e.part);
   hud.tickPart(e.part);
   chimes.play(e.order, delay);
   const spots = sparkleSpots[e.part];
-  sparkles.burst(spots, sparkleCount(spots.length), delay);
+  if (soap?.soaping) soapFx?.burst(spots, sparkleCount(spots.length), delay);
+  else sparkles.burst(spots, sparkleCount(spots.length), delay);
   score.partDone();
 }
 function readPercent(): void {
-  mask
-    .measure()
+  // A reading counts only for the parts' count it was taken for: one still on its way when everything is soaped (or
+  // the level starts afresh) belongs to the old count.
+  const counting = parts;
+  (soap ? soap.measure() : mask.measure())
     .then((stats) => {
+      if (counting !== parts) return;
       const events = parts.read(stats);
       if (lastReading >= 0) score.add(parts.removed * 1e4, time.value - lastReading);
       lastReading = time.value;
       events.forEach(finishPart);
       percent = parts.percent;
-      history.record(mask.washTime, parts.allDone ? 100 : percent);
+      // The finale replays the rinse: the soap stage leaves no history.
+      if (!soap?.foamGun) history.record(mask.washTime, parts.allDone ? 100 : percent);
       hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
-      if (parts.allDone && finale.start()) beginFinale();
+      if (parts.allDone && soap?.soaping) allSoaped();
+      else if (parts.allDone && finale.start()) beginFinale();
       // A reading may tick a part off, sparkle or start the finale: draw it, even if the picture had come to rest.
       wake();
     })
@@ -674,12 +741,26 @@ function measure(dt: number): void {
   readPercent();
 }
 
+/**
+ * A two-stage wash: everything is soaped. The spray pauses for a moment (a chime, a hint), then, if the player still
+ * holds it, the water comes on for the rinse, which counts its parts afresh (soap.onRinse).
+ */
+function allSoaped(): void {
+  soap?.allSoaped(parts.startAmount);
+  parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
+  glow = new GlowSwitch();
+  percent = 0;
+}
+/** The stars' base: all the dirt at ×1 and each part's bonus; a two-stage wash counts the foam and both stages' parts. */
+const starBase = () => levelBase((parts.startAmount + (soap?.soapStart ?? 0)) * 1e4, PARTS.length * (soap ? 2 : 1));
+
 /** Everything is clean: the spray stops, the stars are counted, and the finale runs (updateFinale). */
 function beginFinale(): void {
   input.cancel();
   scripted = false;
   hud.setPlaying(false);
-  stars = score.stars(levelBase(parts.startAmount * 1e4, PARTS.length));
+  soap?.finish();
+  stars = score.stars(starBase());
   // As the lamp comes on, after the last part's chime has rung.
   chimes.chord(0.9);
   // The level is done: no half-washed state to come back to.
@@ -688,13 +769,18 @@ function beginFinale(): void {
 
 // Close the tab and come back: the dirt, the points and the parts done are saved 2 s after the spray stops and when
 // the page is hidden, and put back before the first frame. A save from another atlas layout is dropped.
-const SAVE_KEY = level.saveKey;
+// A level tried with soap of another kind than its own (?soap, ?soap=each) keeps its own save, apart from the level's.
+const SAVE_KEY = soapSaveKey(level.saveKey, level.soap, soap ? soapMode : null);
 const layout = ready.layout;
 const store = new SaveStore(idbStore(), ready.surfaces.width * ready.surfaces.height * 4);
 const saver = new SaveScheduler(async () => {
   if (finale.active) return;
+  // The parts done and the soap's stage as they are now, before the readbacks.
+  const done = parts.doneParts;
+  const soapSave = soap?.save();
   const { data, washTime } = await mask.exportState();
-  await store.save(SAVE_KEY, { layout, mask: data, washTime, score: score.state, done: parts.doneParts, history: history.samples });
+  const soapState = (await soapSave) ?? undefined;
+  await store.save(SAVE_KEY, { layout, mask: data, washTime, score: score.state, done, history: history.samples, soap: soapState });
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saver.hidden();
@@ -710,12 +796,19 @@ async function restoreLevel(patience = 3000): Promise<boolean> {
   const deadline = performance.now() + patience;
   const saved = await store.load(SAVE_KEY, layout);
   if (!saved || performance.now() > deadline) return false;
+  // A two-stage wash needs its foam back, and counts from the start of the stage it was in.
+  if (soap && !saved.soap) return false;
+  if (soap && saved.soap) soap.begin(saved.soap);
   // The tracker's first reading is the dirt as it started, so progress counts from there.
-  const start = await mask.measure();
-  if (performance.now() > deadline) return false;
+  const start = await (soap ? soap.measure() : mask.measure());
+  if (performance.now() > deadline) {
+    soap?.reset();
+    return false;
+  }
   parts.read(start);
   parts.restore(saved.done);
   mask.importState(saved.mask, saved.washTime);
+  if (soap && saved.soap) soap.restoreFoam(saved.soap);
   score.restore(saved.score);
   history = WashHistory.from(saved.history);
   for (const p of saved.done) hud.tickPart(p);
@@ -751,7 +844,8 @@ hud.onCompare = (x) => {
 hud.onAgain = () => freshLevel();
 function freshLevel(): void {
   mask.reset();
-  parts = new PartTracker(blockPart, PARTS.length, ready.blockArea);
+  soap?.reset();
+  parts = newParts();
   score = new Score();
   glow = new GlowSwitch();
   history = new WashHistory();
@@ -856,7 +950,7 @@ function setPaused(on: boolean): void {
     sound.update({ on: false, distance: 0 });
     saver.hidden();
     hud.moveReticle(null);
-    pause.open(`${level.title} · ${shownPercent(percent)}% clean`);
+    pause.open(`${level.title} · ${shownPercent(percent)}% ${soap?.soaping ? 'soaped' : 'clean'}`);
   } else {
     pause.close();
   }
@@ -901,6 +995,7 @@ function arrive(at: 'play' | 'shelf'): void {
 }
 /** The level was done on an earlier visit (its save went when it was done): it stands clean on the shelf, the lamp on. */
 function showDone(): void {
+  soap?.finish();
   for (let p = 0; p < PARTS.length; p++) mask.snap(p);
   diorama.react?.(60);
   finished = true;
@@ -945,13 +1040,16 @@ function tick(dt: number, draw = true): void {
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   const stamp = spray(dt);
   levelMoving = diorama.update?.(dt, press) ?? false;
-  mask.update(dt, stamp);
+  // A two-stage wash: soaping, the spray lays foam and leaves the dirt; rinsing, it takes both off (soap/soap.ts).
+  mask.update(dt, soap ? soap.forDirt(stamp) : stamp);
+  soap?.update(dt, stamp);
   saver.update(dt, stamp !== null);
   sparkles.setScale(mistScale);
   sparkles.update(dt);
+  soapFx?.update(dt, mistScale);
   hud.setSpraying(input.active || scripted);
   hud.setScore(score.points, score.combo, score.comboFill, dt);
-  if (glow.update(percent, dt) && !parts.allDone) hud.showHint('The last bits of dirt glow now · G turns the glow off');
+  if (glow.update(percent, dt) && !parts.allDone) hud.showHint(soap?.soaping ? SOAP_HINTS.glow : 'The last bits of dirt glow now · G turns the glow off');
   // Nothing glows in the finale: the dirt it replays is the dirt as it started.
   dirt.glow.value = finale.active ? 0 : glow.value;
   updateFinale(dt);
@@ -1009,6 +1107,7 @@ function stillMoving(): string[] {
     shelf: shelf.busy,
     splash: splash.busy,
     sparkles: sparkles.busy,
+    soap: (soap?.switching || soapFx?.busy) ?? false,
     wet: mask.settling,
     glow: glow.easing(percent),
     // The combo drifts down with each reading, and the points count up; in the finale the combo stands still.
@@ -1070,6 +1169,8 @@ const hints = new GameHints(storage, location.search, fixedSize, () => ({
   view: walk ? cameraView(camera) : { turn: controls.spin, tilt: controls.elev, zoom: controls.dist },
   water: waterLook,
   picked: !firstPick.pending,
+  // A level that soaps first: its step, for the "Soap first, then rinse" card.
+  stage: soap?.step,
 }));
 
 /** One tick of the browser's frame clock; returns whether anything still moves. */
@@ -1141,6 +1242,7 @@ if (import.meta.env.DEV) {
         menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
         hints.drawInto(ctx, c2.height / 820);
+        soapFx?.badge.drawInto(ctx, c2.height / 820);
         pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
@@ -1243,7 +1345,7 @@ if (import.meta.env.DEV) {
       },
       /** The points, the combo, the level's base (all its dirt at ×1) and the stars the points would earn now. */
       get score(): { points: number; combo: number; fill: number; base: number; stars: number } {
-        const base = levelBase(parts.startAmount * 1e4, PARTS.length);
+        const base = starBase();
         return { points: score.points, combo: score.combo, fill: score.comboFill, base, stars: score.stars(base) };
       },
       get glow(): { on: boolean; value: number } {
@@ -1369,6 +1471,24 @@ if (import.meta.env.DEV) {
       return l;
     },
   });
+  // A two-stage wash (soap/): its step, the foam at a point (as maskAt), and the stage's parts all done at once (the
+  // next reading ticks them off).
+  if (soap) {
+    const s = soap;
+    Object.assign(game, {
+      soapStep: () => s.step,
+      soapSteps: () => s.partSteps.slice(),
+      foamAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
+        s.foam.sample(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
+      /** The part the soap finds at a point (as foamAt): soaping each part in turn, what the nozzle follows. */
+      soapPartAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
+        s.foam.partAt(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
+      soapAimed: () => s.aimedPart,
+      /** One part done with its step at once (SoapWash.snap): soaped, or rinsed clean; the next reading moves it on. */
+      soapSnap: (part: number) => s.snap(part),
+      snapStage: () => s.snapAll(),
+    });
+  }
   const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
   Object.assign(game, diorama.dev?.(devKit));
   Object.assign(game, { hints: hints.dev });

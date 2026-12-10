@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ATLAS, atlasUv } from '../dirt/atlas';
+import { ATLAS, atlasUv, type Frame, type Patch } from '../dirt/atlas';
 import type { DirtSurfaces } from '../dirt/mask';
 import type { MeshAtlas, MeshPart, ReachEye } from '../dirt/meshAtlas';
 import type { FrameSource, SurfaceAtlas } from '../dirt/surfaces';
@@ -59,7 +59,22 @@ export function readyBoxDirt(renderer: THREE.WebGLRenderer, atlas: SurfaceAtlas,
     blockPart: blockParts(frames, atlas.patches, partAt),
     blockArea: blockArea(atlas.patches),
     layout: layoutKey(atlas.patches.map((p) => [p.frame, p.axis, p.rect]), ATLAS.W, ATLAS.H),
-    uvAt: (frame, p, n) => atlasUv(frames, atlas.patches, frame, p, n),
+    uvAt: boxUvAt(frames, atlas.patches, sources),
+  };
+}
+
+/**
+ * A box level's atlas uv at a point on the table (turntable space). The atlas holds each frame's points as its root
+ * carries them onto the table (SurfaceAtlas.render), so a point goes back through its frame's root, as it was when the
+ * atlas was drawn, before it finds its patch.
+ */
+export function boxUvAt(frames: Frame[], patches: Patch[], sources: Pick<FrameSource, 'frame' | 'root'>[]): ReadyDirt['uvAt'] {
+  const toFrame = new Map(sources.map((s) => [s.frame.id, s.root.matrix.clone().invert()]));
+  return (frame, p, n) => {
+    const m = toFrame.get(frame);
+    return m
+      ? atlasUv(frames, patches, frame, p.clone().applyMatrix4(m), n.clone().transformDirection(m))
+      : atlasUv(frames, patches, frame, p, n);
   };
 }
 

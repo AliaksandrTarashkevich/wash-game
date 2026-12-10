@@ -27,7 +27,7 @@ export interface HintView {
 
 /**
  * The step of a level that soaps first: soap → switch (the short pause) → rinse → done. The same steps as SoapStep in
- * the soap lane's soap/soap.ts (branch `soap-stage`), which main.ts passes on once that lands.
+ * soap/soap.ts, which main.ts passes on.
  */
 export type HintStage = 'soap' | 'switch' | 'rinse' | 'done';
 

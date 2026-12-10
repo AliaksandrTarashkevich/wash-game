@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { NOISE_GLSL, SPREAD_GLSL } from './glsl';
 import { NOISE3_GLSL } from './glsl3';
+import { FOAM_COLOR, patchFoamShader } from './foamLook';
 import { GLOW_LOOK, type DirtLook } from './material';
 
 /**
@@ -172,8 +173,15 @@ w_col = mix(w_col, w_mud, w_vis.r);
 w_col = mix(w_col, w_moss, w_vis.b);
 float wWet = w_wet;
 float w_left = max(w_vis.r, max(w_vis.g, w_vis.b));
+// What glows near the end: the dirt left, or on a level that soaps first, what its stage still needs (FOAM_COLOR).
+float w_glowAt = w_left;
+#ifdef W_SOAP
+vec3 w_foamP = w_sp;
+${FOAM_COLOR}
+w_gloss *= 1.0 - wFoam;
+#endif
 // The dirt darkens under its glow, so the glow's own color reads.
-w_col *= 1.0 - uGlowLook.z * uGlow * w_left;
+w_col *= 1.0 - uGlowLook.z * uGlow * w_glowAt;
 // Wet things look deeper and richer, then lighten again as they dry.
 w_col = mix(w_col, pow(max(w_col, 0.0), vec3(1.1)) * 0.95, wWet);
 diffuseColor.rgb = w_col;
@@ -201,7 +209,7 @@ totalEmissiveRadiance *= w_glow * (1.0 - w_left);
   float g_dot = smoothstep(0.4, 0.0, length(g_f));
   totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * (g_on * g_tw * g_dot * wWet * 6.0);
   float w_breath = 1.0 - uGlowLook.y * (0.5 - 0.5 * uBreath);
-  totalEmissiveRadiance += uGlowColor * (uGlow * w_left * w_breath * uGlowLook.x);
+  totalEmissiveRadiance += uGlowColor * (uGlow * w_glowAt * w_breath * uGlowLook.x);
 }
 `;
 
@@ -247,8 +255,10 @@ export function patchMeshDirtMaterial(mat: THREE.MeshStandardMaterial, look: Mes
         '#include <roughnessmap_fragment>',
         '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.3, wGloss), 0.14, wWet);',
       );
+    if (look.foam) patchFoamShader(shader, look.foam, look.time);
   };
-  const key = `mesh-dirt-v1:${hash(paint + under.pars + under.main)}`;
+  if (look.foam) mat.defines = { ...mat.defines, W_SOAP: '' };
+  const key = `mesh-dirt-v1:${hash(paint + under.pars + under.main)}${look.foam ? ':soap' : ''}`;
   mat.customProgramCacheKey = () => key;
   mat.needsUpdate = true;
 }
