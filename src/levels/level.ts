@@ -102,6 +102,15 @@ export interface Diorama {
    */
   hit?(ray: THREE.Ray): Hit | null;
   /**
+   * For parts that move about (the dishes fly to a stand and away): where part `part` stands now, as a matrix from
+   * where its dirt was made (the space the level gave meshDirt) to turntable space, or null where it stands as made.
+   * The engine takes the stream's hits on it back through it, and bursts its sparkles where it stands. Keep a part
+   * turned as its dirt was made, up still up (a turn about y is fine): the fan's strip and running water go by "up".
+   */
+  moved?(part: number): THREE.Matrix4 | null;
+  /** Part `part` came clean, or was clean in the save the level came back from (`restored`): the level can answer it. */
+  partDone?(part: number, restored: boolean): void;
+  /**
    * A level you walk through as the tiny cleaner instead of turning the table (the cottage). With it, the walk moves
    * the camera, the water starts at the cleaner's lance and lands where walk.land() says, and the table doesn't turn.
    */

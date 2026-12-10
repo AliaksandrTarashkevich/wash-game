@@ -28,6 +28,7 @@ import { ATLAS } from './dirt/atlas';
 import { MeshAtlas } from './dirt/meshAtlas';
 import type { MeshDirtLook } from './dirt/meshMaterial';
 import { LEVELS, levelFor } from './levels';
+import { dirtHit, movedSpots } from './levels/moved';
 import type { DevKit, Level } from './levels/level';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
@@ -565,7 +566,7 @@ if (soap && soapFx) {
   // Soaped: the notes; each part in turn, bubbles rise off the part, and it scores its bonus, as every part soaped does
   // when everything is soaped first (finishPart).
   soap.onSoaped = (part) => {
-    const spots = part === null ? [] : sparkleSpots[part];
+    const spots = part === null ? [] : movedSpots(diorama, part, sparkleSpots[part]);
     soapFx.soaped(spots, sparkleCount(spots.length));
     if (part !== null) score.partDone();
     wake();
@@ -635,8 +636,9 @@ function spray(dt: number): SprayStamp | null {
   if (landing && hit.kind === 'wash') {
     press = { point: hit.point, normal: hit.normal, dir: hit.dir, nozzle: tool, turn: fan.angle };
     soapFx?.land(dt, hit.point, hit.normal, hit.dir);
-    const stamp = tracker.next({ point: hit.point, frame: hit.frame!, dir: hit.dir }, tool, fan.angle);
-    if (stamp) peekDirt(stamp, hit.contact, hit.normal);
+    const at = dirtHit(diorama, hit.frame, hit);
+    const stamp = tracker.next({ point: at.point, frame: hit.frame!, dir: at.dir }, tool, fan.angle);
+    if (stamp) peekDirt(stamp, at.contact, at.normal);
     return stamp;
   }
   splash.setDirt(null);
@@ -706,10 +708,12 @@ function finishPart(e: PartEvent, i: number): void {
   else mask.snap(e.part);
   hud.tickPart(e.part);
   chimes.play(e.order, delay);
-  const spots = sparkleSpots[e.part];
+  const spots = movedSpots(diorama, e.part, sparkleSpots[e.part]);
   if (soap?.soaping) soapFx?.burst(spots, sparkleCount(spots.length), delay);
   else sparkles.burst(spots, sparkleCount(spots.length), delay);
   score.partDone();
+  // Only the level-wide soap sends soaped parts here; with 'each' only rinsed ones come.
+  if (!soap?.soaping) diorama.partDone?.(e.part, false);
 }
 function readPercent(): void {
   // A reading counts only for the parts' count it was taken for: one still on its way when everything is soaped (or
@@ -811,7 +815,10 @@ async function restoreLevel(patience = 3000): Promise<boolean> {
   if (soap && saved.soap) soap.restoreFoam(saved.soap);
   score.restore(saved.score);
   history = WashHistory.from(saved.history);
-  for (const p of saved.done) hud.tickPart(p);
+  for (const p of saved.done) {
+    hud.tickPart(p);
+    diorama.partDone?.(p, true);
+  }
   return true;
 }
 

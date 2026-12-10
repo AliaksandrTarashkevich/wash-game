@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Level } from '../levels/level';
 import type { Footing } from '../spray/aim';
 import { buildGardenBackdrop } from './backdrop-garden';
+import { buildKitchenBackdrop } from './backdrop-kitchen';
 import { buildSkyBackdrop } from './backdrop-sky';
 import { buildWindowBackdrop } from './backdrop-window';
 import { buildSoilBase } from './base-soil';
@@ -24,6 +25,7 @@ export const BACKDROPS = {
   window: { label: 'Desk by a window', desk: true, build: buildWindowBackdrop },
   garden: { label: 'Garden table', desk: true, build: buildGardenBackdrop },
   sky: { label: 'Over the clouds', desk: false, build: buildSkyBackdrop },
+  kitchen: { label: 'Kitchen counter', desk: true, build: buildKitchenBackdrop },
 } satisfies Record<string, { label: string; desk: boolean; build(): Backdrop }>;
 
 export type BaseId = keyof typeof BASES;
