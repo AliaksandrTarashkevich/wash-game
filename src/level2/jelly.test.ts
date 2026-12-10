@@ -29,6 +29,12 @@ const signChanges = (xs: number[]) => {
   return signs.slice(1).filter((s, i) => s !== signs[i]).length;
 };
 
+describe('the skin before the water first lands', () => {
+  it('has no dents: every slot the shader reads is empty, so the pig on the shelf keeps its shape', () => {
+    for (const v of jellyUniforms().jellyAt.value) expect(v.w).toBe(0);
+  });
+});
+
 describe('the skin under the water', () => {
   it('sinks where a still jet lands, past its depth at first, then holds there', () => {
     const j = new Jelly();

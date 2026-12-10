@@ -146,7 +146,8 @@ export interface JellyUniforms {
 }
 
 export function jellyUniforms(): JellyUniforms {
-  const slots = () => Array.from({ length: JELLY.max }, () => new THREE.Vector4());
+  // Empty slots: a Vector4 starts with w = 1, a dent's depth, so each would press its full depth at the origin.
+  const slots = () => Array.from({ length: JELLY.max }, () => new THREE.Vector4(0, 0, 0, 0));
   return { jellyAt: { value: slots() }, jellyDir: { value: slots() }, jellyAxis: { value: slots() }, jellyTilt: { value: JELLY.tilt }, jellyPull: { value: JELLY.pull } };
 }
 

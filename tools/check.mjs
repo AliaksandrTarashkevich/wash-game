@@ -96,8 +96,14 @@ function freePort() {
 }
 
 async function waitForGame(page) {
-  await page.waitForFunction(() => '__game' in window, null, { timeout: LOAD_MS });
-  // The loop starts once a saved level has had its chance to come back; two frames later the level is on screen.
+  // The first frame waits for a saved level to have had its chance to come back, and for its shaders to build
+  // (src/shelf/warm.ts); the loading screen goes soon after (src/shelf/loading.ts), and two frames later the level is on
+  // screen.
+  await page.waitForFunction(
+    () => '__game' in window && (window.__game.startup?.drawn ?? 1) > 0 && !document.getElementById('loading'),
+    null,
+    { timeout: LOAD_MS },
+  );
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 

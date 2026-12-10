@@ -11,6 +11,7 @@ import type { PartAt } from '../parts';
 import type { Footing, Hit, Proxy } from '../spray/aim';
 import type { Hold, Landing } from '../spray/landing';
 import type { Nozzle } from '../spray/nozzles';
+import type { Figurine } from '../shelf/figurine';
 import type { MeshDirtSpec } from './dirt';
 
 /**
@@ -137,6 +138,8 @@ export interface Diorama {
   update?(dt: number, press: Press | null): boolean;
   /** Dev-server helpers for scripted checks, merged into window.__game. */
   dev?(kit: DevKit): Record<string, unknown>;
+  /** How it stands as a figurine on the shelf, if not just as itself made small and facing the front (shelf/figurine.ts). */
+  figurine?: Figurine;
 }
 
 /** What the engine lends a level's dev helpers. */

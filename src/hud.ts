@@ -128,7 +128,7 @@ export class Hud {
   private readonly pct: HTMLDivElement;
   private readonly reticle: HTMLDivElement;
   private percent = 0;
-  private readonly name: string;
+  private name: string;
   private readonly score: HTMLDivElement;
   private readonly scoreFill: SVGCircleElement;
   private readonly mult: HTMLDivElement;
@@ -266,6 +266,11 @@ export class Hud {
     this.renderKeys();
   }
 
+  /** The level at the table: another one flew down from the shelf. */
+  setName(name: string): void {
+    this.name = name;
+  }
+
   /** How you move and look, in the line of keys at the bottom: the turntable's by default, a walk level's own. */
   setViewKeys(text: string): void {
     this.viewKeys = text;
@@ -302,6 +307,13 @@ export class Hud {
     this.hint.classList.add('on');
     clearTimeout(this.hintTimer);
     this.hintTimer = window.setTimeout(() => this.hint.classList.remove('on'), HINT_MS);
+  }
+
+  /** Takes the one-line hint `text` away now, if it still shows (another may have taken its place). */
+  hideHint(text: string): void {
+    if (this.hint.textContent !== text) return;
+    clearTimeout(this.hintTimer);
+    this.hint.classList.remove('on');
   }
 
   /**

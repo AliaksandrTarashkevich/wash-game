@@ -17,24 +17,20 @@ import {
 import { N8AOPostPass } from 'n8ao';
 import { loadTexture, softDotTexture } from './textures';
 import { TABLE } from './props';
-import { buildBase, lookFor, type LevelLook } from './look/looks';
+import type { LevelLook } from './look/looks';
 import { warmUp, World } from './look/world';
 import { bindWorldKey, WorldPicks } from './look/pick';
-import { DirtMask, LOW, type SprayStamp } from './dirt/mask';
+import { LOW, type SprayStamp } from './dirt/mask';
 import { StrokeTracker } from './dirt/stamp';
-import { SurfaceAtlas } from './dirt/surfaces';
-import { finaleOff, GLOW_LOOK, type DirtLook } from './dirt/material';
-import { ATLAS } from './dirt/atlas';
-import { MeshAtlas } from './dirt/meshAtlas';
-import type { MeshDirtLook } from './dirt/meshMaterial';
+import { GLOW_LOOK } from './dirt/material';
 import { LEVELS, levelFor } from './levels';
 import { dirtHit, movedSpots } from './levels/moved';
 import type { DevKit, Level } from './levels/level';
-import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec } from './levels/dirt';
 import { SprayInput } from './spray/input';
 import { NOZZLES, nozzleForKey, type Nozzle } from './spray/nozzles';
 import { AimDepth, FanTurn } from './spray/hand';
 import { aimDistance, waterLanding, type Landing } from './spray/landing';
+import type { Footing } from './spray/aim';
 import { Stream } from './water/stream';
 import { Splash } from './water/splash';
 import { MiniSplash } from './water/miniSplash';
@@ -57,36 +53,42 @@ import { PartTracker, type PartEvent } from './parts';
 import { levelBase, Score } from './score';
 import { Breath, GlowSwitch } from './glow';
 import { Finale, WashHistory } from './finale';
-import { SaveScheduler, SaveStore, idbStore, layoutKey } from './save';
-import { Sparkles, sparkleCount, type SparkleSpot } from './fx/sparkles';
-import { foamLook } from './dirt/foamLook';
-import { EachParts, soapModeFor, soapSaveKey, soapWash, SoapFx, SOAP_HINTS, SOAP_LOOK, type PartProgress } from './soap';
+import { SaveScheduler, type LevelState } from './save';
+import { Sparkles, sparkleCount } from './fx/sparkles';
+import { SoapFx, SOAP_HINTS, SOAP_LOOK, type PartProgress } from './soap';
 import { qualityLadder, QualityGovernor, type Quality } from './perf';
 import { aoFader, QualityFade } from './qualityFade';
 import { EdgeBlur } from './edgeBlur';
 import { SwitchableBloom } from './bloom';
 import { FrameLoop, FramePacer, restless, storedFps, storeFps } from './loop';
-import { Hub, flightPose, shelfOpacity, smootherstep } from './shelf/hub';
+import { Hub, cameraProgress, flightPose, nearTurn, shelfOpacity, SQUASH, type Pose } from './shelf/hub';
 import { Shelf } from './shelf/shelf';
 import { BestStars } from './shelf/stars';
-import { figurineScale, shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
+import { shelfSpots, spotAt, startsOnShelf } from './shelf/spots';
 import { FirstPick, hoverCard, onScreen, soonHint, starCounter } from './shelf/menu';
 import { ShelfMenu } from './shelf/menuHud';
+import { arrangeRig, buildRig, newParts, restoreRig, sharedMaterials, showDone, type LevelRig } from './shelf/rig';
+import { FlightWarmup, WAIT_HINT } from './shelf/warm';
+import { LoadingScreen } from './shelf/loading';
+import { saltShaders } from './coldShaders';
+import { CameraBlend, mixViews, orbitPosition, shelfView, type OrbitView } from './shelf/view';
+import { TURNTABLE_KEYS } from './keyLine';
 import { escapeAction, SoundSwitch } from './pause';
 import { PauseMenu } from './pauseMenu';
 import { GameHints, cameraView } from './hintCard';
 
-// One level per page, on its turntable: ?level=<id> picks it (src/levels/), the garden wall when none is named.
-// ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH renders any fixed size (for benchmarks).
+// Every level lives on this one page, each on its own turntable (src/shelf/rig.ts): ?level=<id> puts one at the table
+// (src/levels/), the garden wall when none is named. ?shot renders a fixed 1536×1024 frame for screenshots; ?size=WxH
+// renders any fixed size (for benchmarks).
 const params = new URLSearchParams(location.search);
 const sizeParam = params.get('size')?.match(/^(\d+)x(\d+)$/);
 const SHOT_W = sizeParam ? Number(sizeParam[1]) : 1536;
 const SHOT_H = sizeParam ? Number(sizeParam[2]) : 1024;
 const fixedSize = params.has('shot') || Boolean(sizeParam);
-const level = levelFor(location.search);
+/** The level at the table, or the last one that was. */
+let level = levelFor(location.search);
 // The game opens on the shelf (src/shelf/), the title screen and hub, unless the address names a level or asks for a
-// fixed-size frame; a click on the level's figurine flies it to the table, Esc or the end card's "Put on shelf" flies it
-// back.
+// fixed-size frame; a click on a figurine flies it to the table, Esc or the end card's "Put on shelf" flies it back.
 const hub = new Hub(startsOnShelf(location.search) ? 'shelf' : 'play');
 // The browser's localStorage: the frame rate F chose, the stars each level earned.
 const storage = (() => {
@@ -103,6 +105,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NoToneMapping;
 document.body.appendChild(renderer.domElement);
+// ?cold (measuring, dev server only): every shader is new to this machine, as on a player's first visit (src/coldShaders.ts).
+const cold = import.meta.env.DEV && params.has('cold') ? saltShaders(renderer.getContext() as WebGL2RenderingContext) : null;
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -115,87 +119,64 @@ const world = new World(scene, location.search, worldPicks);
 const applyLook = (l: Level | null) => world.apply(l);
 applyLook(hub.mode === 'play' ? level : null);
 
-// The level's diorama on its round base (src/levels/). Everything on it that washes shares one dirt atlas on the GPU,
-// and starts fully grimy.
+// Every level's diorama on its round base (src/levels/), built once (src/shelf/rig.ts): everything on it that washes
+// shares one dirt atlas on the GPU, and starts fully grimy. Each stands on the shelf as a figurine, and a click flies it
+// to the table at once: nothing to load or compile, no page to change. A fixed-size frame of the table (?shot, ?size)
+// builds only its own level.
 const time = { value: 0 };
-const maskUniform: { value: THREE.Texture | null } = { value: null };
 const dirtLayers = {
   mud: loadTexture('mud.webp', { tile: true }),
   grime: loadTexture('grime.webp', { tile: true }),
   moss: loadTexture('moss.webp', { tile: true }),
 };
-// The dirt atlas, made once by the level: boxes around its objects (kit.dirt, the wall) or its models' own unwraps
-// (kit.meshDirt, the pig).
-const made: { box?: DirtLook; mesh?: MeshDirtLook & { atlas: MeshAtlas }; spec?: MeshDirtSpec } = {};
-// A two-stage wash, soap then rinse (src/soap/): on a level that asks for it, or on any level with ?soap (?soap=each:
-// each part soaped and rinsed in turn).
-const soapMode = soapModeFor(level.soap, params);
-const foam = soapMode ? foamLook() : undefined;
-const shared = () => ({ mask: maskUniform, time, layers: dirtLayers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff(), foam });
-const madeOnce = () => {
-  if (made.box || made.mesh) throw new Error(`${level.id}: the dirt atlas is made once`);
-};
-const diorama = await level.build({
-  dirt(frames) {
-    madeOnce();
-    made.box = { ...shared(), atlas: new SurfaceAtlas(frames) };
-    return made.box;
-  },
-  meshDirt(spec) {
-    madeOnce();
-    made.spec = spec;
-    made.mesh = { ...shared(), atlas: new MeshAtlas(spec.parts, { width: ATLAS.W, height: ATLAS.H, space: spec.space }) };
-    return made.mesh;
-  },
-  audio: () => sound.heard,
-  base: (ground) => buildBase(lookFor(level, location.search), ground),
-});
-const noDirt = (): never => {
-  throw new Error(`${level.id}: build() never called kit.dirt() or kit.meshDirt()`);
-};
-const dirt = made.box ?? made.mesh ?? noDirt();
-/** The box frames, for the dev helpers that name them; a mesh level has none. */
-const frames = made.box?.atlas.frames ?? [];
-const PARTS = diorama.parts;
+const tableOnly = fixedSize && hub.mode === 'play';
+const rigs: LevelRig[] = await Promise.all(
+  LEVELS.filter((l) => !tableOnly || l === level).map((l) => buildRig(l, { renderer, time, layers: dirtLayers, audio: () => sound.heard, search: location.search })),
+);
+/**
+ * When the levels were built, the first frame's shaders started building (warming), the frames could start, the first
+ * was drawn, and everything a flight can show was warm (warmed): ms since the page began loading (dev helper).
+ */
+const startup = { built: performance.now(), warming: 0, warmed: 0, started: 0, drawn: 0 };
+/** The level at the table (or the last one that was) and everything of it the game works with. */
+let rig = rigs.find((r) => r.level === level) ?? rigs[0];
+let diorama = rig.diorama;
+let dirt = rig.dirt;
+let PARTS = diorama.parts;
 // The base is thicker than a turntable, so everything on it is lifted by LIFT to stand it on the desk.
-const LIFT = -diorama.footing.bottom;
+let LIFT = rig.lift;
 /** Where the stream can land below the table top: down the cut side to the desk. */
-const footing = diorama.footing;
+let footing = diorama.footing;
 
-const camera = new THREE.PerspectiveCamera(24, SHOT_W / SHOT_H, 0.05, 50);
+const TABLE_FOV = 24;
+const camera = new THREE.PerspectiveCamera(TABLE_FOV, SHOT_W / SHOT_H, 0.05, 50);
 const look = diorama.view.look.clone();
-const camAzim = diorama.view.azim;
+let camAzim = diorama.view.azim;
 // A level walked as the tiny cleaner (Diorama.walk) moves the camera itself, and the table's controls hear nothing.
-// The walk has the lens and the keys only while the level is at the table: from here if the page opens there, else
-// from the moment it lands (arrive), until it goes back to the shelf (goShelf).
-const walk = diorama.walk;
-if (hub.mode === 'play') walk?.setup(camera, renderer.domElement);
+// The walk has the lens and the keys only while the level is at the table: from the start if the page opens there,
+// else from the moment it lands (arrive), until it goes back to the shelf (goShelf).
+let walk = diorama.walk;
 // Swipe to turn and tilt, pinch to zoom (trackpad first); right-drag and wheel with a mouse; Q/E turn, W/S tilt.
-const controls = new TurntableControls(walk ? document.createElement('div') : renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
-/** The view of the shelf: the whole plank, from a little higher than the table's. */
-const SHELF_VIEW = { look: new THREE.Vector3(-0.04, 0.6, -0.3), dist: 4.15, elev: THREE.MathUtils.degToRad(14), azim: THREE.MathUtils.degToRad(4) };
-const viewLook = new THREE.Vector3();
+const controls = new TurntableControls(renderer.domElement, { dist: diorama.view.dist, elev: diorama.view.elev });
+/** The lens the camera should have now: the table's, or a walk's own once it has the camera. */
+let lensFov = TABLE_FOV;
+/** Hands the camera between the flight's path and a walk's follow camera without a cut. */
+const blend = new CameraBlend();
+const BLEND = { arrive: 0.9, leave: 0.7 };
+/** The view of the shelf that fits the screen (resize), and the views on the way between it and the table's. */
+let shelfOrbit: OrbitView = { look: new THREE.Vector3(), dist: 4, elev: 0, azim: 0 };
+const tableOrbit: OrbitView = { look, dist: 0, elev: 0, azim: 0 };
+const orbit: OrbitView = { look: new THREE.Vector3(), dist: 0, elev: 0, azim: 0 };
 function placeCamera(): void {
-  const { dist, elev } = controls;
-  if (hub.mode === 'play') {
-    camera.position.set(
-      look.x + dist * Math.cos(elev) * Math.sin(camAzim),
-      look.y + dist * Math.sin(elev),
-      look.z + dist * Math.cos(elev) * Math.cos(camAzim),
-    );
-    camera.lookAt(look);
-    return;
-  }
-  // On the shelf, or flying between it and the table: the view eases from the one to the other.
-  const k = smootherstep(hub.t);
-  const d = THREE.MathUtils.lerp(SHELF_VIEW.dist, dist, k);
-  const e = THREE.MathUtils.lerp(SHELF_VIEW.elev, elev, k);
-  const a = THREE.MathUtils.lerp(SHELF_VIEW.azim, camAzim, k);
-  viewLook.lerpVectors(SHELF_VIEW.look, look, k);
-  camera.position.set(viewLook.x + d * Math.cos(e) * Math.sin(a), viewLook.y + d * Math.sin(e), viewLook.z + d * Math.cos(e) * Math.cos(a));
-  camera.lookAt(viewLook);
+  tableOrbit.dist = controls.dist;
+  tableOrbit.elev = controls.elev;
+  tableOrbit.azim = camAzim;
+  // On the shelf, or flying between it and the table: the camera follows the figurine a little behind, and settles.
+  const k = hub.mode === 'play' ? 1 : hub.mode === 'shelf' ? 0 : hub.mode === 'toPlay' ? cameraProgress(hub.progress) : 1 - cameraProgress(hub.progress);
+  mixViews(shelfOrbit, tableOrbit, k, orbit);
+  orbitPosition(orbit, camera.position);
+  camera.lookAt(orbit.look);
 }
-placeCamera();
 
 // Light: a warm low sun from the left, a soft fill, a warm rim from behind.
 const sun = new THREE.DirectionalLight('#ffc48a', 4.4);
@@ -218,91 +199,77 @@ const rim = new THREE.DirectionalLight('#ff9e5c', 1.8);
 rim.position.set(2.4, 1.7, -2.2);
 scene.add(rim);
 
-// The diorama turns with its base.
-const turntable = new THREE.Group();
-turntable.position.y = LIFT;
-turntable.add(diorama.root);
-scene.add(turntable);
-// The shelf on the desk, where the diorama is washed: it fades away while one flies down to the table. The level on
-// this page stands on it as a figurine (the turntable itself moves there, scaled down); every other spot is covered.
+// Each diorama turns with its base, on its own turntable.
+let turntable = rig.turntable;
+for (const r of rigs) scene.add(r.turntable);
+// The shelf on the desk, where the dioramas are washed: it fades away while one flies down to the table. Every level
+// stands on it as its own figurine (its turntable, scaled down), as clean as it was left; a level not built yet shows
+// as a dark silhouette.
 const best = new BestStars(storage);
-const spots = shelfSpots(LEVELS, level.id);
+const spots = shelfSpots(LEVELS);
 const shelf = new Shelf(spots, (id) => best.get(id));
 scene.add(shelf.group);
-// Both worlds this page can show, the shelf's and the level's, are painted and compiled now, for every light the scene
-// holds (the lamp's too): the cut between them doesn't stutter.
-for (const l of [null, level]) warmUp(renderer, camera, scene, world.prepare(l).group);
-const liveSpot = spots.findIndex((s) => s.kind === 'live');
-const figure = figurineScale(new THREE.Box3().setFromObject(diorama.root).getSize(new THREE.Vector3()));
-// The hints over the shelf point just over the figurine: how tall it stands there (its box is the turntable's own).
-shelf.setLiveHeight(figure * (LIFT + new THREE.Box3().setFromObject(diorama.root).max.y));
-// Over the shelf: the game's name, the stars won so far and what to do; on a first visit, an arrow at the level to pick.
+/** The place of a level's figurine on the shelf, and the level standing in a place (none: not built, or not here). */
+const spotOf = (r: LevelRig) => spots.findIndex((s) => s.id === r.level.id);
+const rigAt = (i: number) => rigs.find((r) => r.level.id === spots[i]?.id);
+// The hints over the shelf point just over each figurine.
+for (const r of rigs) shelf.setFigurine(spotOf(r), r.height, r.yaw);
+// Over the shelf: the game's name, the stars won so far and what to do; on a first visit, an arrow at the first level.
 const menu = new ShelfMenu(() => renderer.domElement.getBoundingClientRect());
 const firstPick = new FirstPick(storage);
-/** The level is done and stands clean on the shelf: a click on it starts it afresh. */
-let finished = false;
-/** The plaque's stars once the diorama lands back on the shelf: its best now, and before this wash. */
-let landing: { stars: number; from: number } | null = null;
-/** Where the turntable is: at the table, on the shelf, or flying between them. */
-function placeTurntable(): void {
-  // A walked level's table doesn't turn: he walks round it instead.
-  const spin = walk ? 0 : controls.spin;
-  if (hub.mode === 'play') {
-    turntable.position.set(0, LIFT, 0);
-    turntable.scale.setScalar(1);
-    turntable.rotation.y = spin + finale.spin;
-    return;
+const firstSpot = spots.findIndex((s) => s.kind === 'level');
+/** The plaque's stars once the diorama lands back on the shelf: its place, its best now, and before this wash. */
+let landing: { spot: number; stars: number; from: number } | null = null;
+/** A level taken down to wash again and left untouched: it turns clean again as it lands back on its plank. */
+let cleanOnLanding: LevelRig | null = null;
+const tablePose: Pose = { x: 0, y: 0, z: 0, scale: 1, yaw: 0, squash: 0 };
+/**
+ * Where each turntable is: at the table, on the shelf, or flying between them, squashing a little as it lands. The
+ * figurines left on the shelf fade with it while one flies, and stay out of sight while it is washed.
+ */
+function placeTurntables(): void {
+  const shows = shelfOpacity(hub.mode, hub.progress);
+  for (const r of rigs) {
+    const home = shelf.pose(spotOf(r), r.figure);
+    let p = home;
+    arrangeRig(r, r === rig ? hub.t : 0);
+    if (r === rig && hub.mode !== 'shelf') {
+      // A walked level's table doesn't turn: he walks round it instead.
+      tablePose.yaw = walk ? 0 : controls.spin + (hub.mode === 'play' ? finale.spin : 0);
+      if (hub.mode === 'play') p = tablePose;
+      else p = hub.mode === 'toPlay' ? flightPose(home, tablePose, hub.progress) : flightPose(tablePose, home, hub.progress);
+    }
+    const s = p.scale;
+    const wide = 1 + p.squash * SQUASH.out;
+    r.turntable.scale.set(s * wide, s * (1 - p.squash), s * wide);
+    r.turntable.position.set(p.x, p.y + r.turntable.scale.y * r.lift, p.z);
+    r.turntable.rotation.y = p.yaw;
+    r.fade.set(r === rig ? 1 : shows);
   }
-  const onShelf = shelf.pose(liveSpot, figure, LIFT);
-  const p = hub.mode === 'shelf' ? onShelf : flightPose(onShelf, { x: 0, y: LIFT, z: 0, scale: 1, yaw: spin }, hub.t);
-  turntable.position.set(p.x, p.y, p.z);
-  turntable.scale.setScalar(p.scale);
-  turntable.rotation.y = p.yaw;
 }
 // Near the end the leftover dirt glows, so the last bits are easy to find; it breathes in play (glow.ts).
 let glow = new GlowSwitch();
 const breath = new Breath();
-const need = <T>(x: T | undefined, what: string): T => {
-  if (x === undefined) throw new Error(`${level.id}: a box level needs ${what}`);
-  return x;
-};
-const ready = made.mesh
-  ? readyMeshDirt(renderer, made.mesh.atlas, made.spec!)
-  : readyBoxDirt(renderer, made.box!.atlas, need(diorama.sources, 'sources'), need(diorama.partAt, 'partAt'));
-const mask = new DirtMask(renderer, ready.surfaces, maskUniform, dirt.replay, { start: ready.start });
-mask.reset();
+let ready = rig.ready;
+let mask = rig.mask;
 // The parts of the level: which atlas block belongs to which, how far each is washed, and where it can sparkle.
-const blockPart = ready.blockPart;
-mask.setParts(blockPart);
-// Soaping first, the parts count the foam laid; rinsing, the foam and dirt taken off (soap/soap.ts). Each part soaped
-// and rinsed in turn, EachParts counts both for each part (soap/each.ts).
-const soap = foam && soapMode ? soapWash(renderer, ready.surfaces, mask, foam, blockPart, PARTS.length, soapMode) : null;
-const newParts = (): PartProgress =>
-  soap?.each ? new EachParts(blockPart, PARTS.length, soap, ready.blockArea) : new PartTracker(blockPart, PARTS.length, ready.blockArea);
-let parts = newParts();
-const sparkleSpots: SparkleSpot[][] = PARTS.map(() => []);
+let blockPart = ready.blockPart;
+// A two-stage wash, soap then rinse, if the level at the table has one (built with it: rig.ts). Soaping first, the parts
+// count the foam laid; rinsing, the foam and dirt taken off (soap/soap.ts); each part soaped and rinsed in turn, both
+// steps of each part (soap/each.ts).
+let soap = rig.soap;
+let parts: PartProgress = newParts(rig);
+let sparkleSpots = rig.sparkleSpots;
 /** The atlas block of each sparkle spot (for the scripted checks). */
-const spotBlocks: number[][] = PARTS.map(() => []);
-ready.surfaces
-  .blockMeans(renderer)
-  .then(({ points, normals }) => {
-    blockPart.forEach((part, b) => {
-      // Only blocks the part's surface mostly covers.
-      if (part < 0 || points[b * 4 + 3] < 96) return;
-      const at = (a: Float32Array) => new THREE.Vector3(a[b * 4], a[b * 4 + 1], a[b * 4 + 2]);
-      sparkleSpots[part].push({ point: at(points), normal: at(normals).normalize() });
-      spotBlocks[part].push(b);
-    });
-  })
-  .catch(() => {});
+let spotBlocks = rig.spotBlocks;
 const iconSheet = new THREE.TextureLoader().load(ICONS.url);
 iconSheet.colorSpace = THREE.SRGBColorSpace;
 const sparkles = new Sparkles(iconSheet, new THREE.Vector4(...iconUv(ICON.sparkle)));
 turntable.add(sparkles.points);
 // What the stream can hit, as boxes in turntable space.
-const proxies = diorama.proxies;
+let proxies = diorama.proxies;
 // And the level's own shapes, for what boxes can't describe.
-const shapes = diorama.hit ? (ray: THREE.Ray) => diorama.hit!(ray) : undefined;
+const shapes = (ray: THREE.Ray) => diorama.hit?.(ray) ?? null;
 
 // Post: ambient occlusion, tilt-shift on the table's near edge, bloom, filmic tone, vignette, anti-aliasing.
 // When frames run slow, the quality governor below turns the costly ones down before it touches the resolution.
@@ -349,8 +316,12 @@ const outlinePass = new EffectPass(camera, outline);
 outlinePass.enabled = false;
 composer.addPass(outlinePass, composer.passes.length - 1);
 
-/** Pixels per world unit at distance 1; sizes the mist sprites. */
+/** Pixels per world unit at distance 1, for the lens on now (a walk widens it); sizes the mist sprites. */
 let mistScale = 512;
+let drawHeight = SHOT_H;
+function lensChanged(): void {
+  mistScale = drawHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+}
 function resize(): void {
   const ww = window.innerWidth;
   const wh = window.innerHeight;
@@ -368,9 +339,11 @@ function resize(): void {
   composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  const bufferHeight = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
-  mistScale = bufferHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
-  edgeBlur.setHeight(bufferHeight);
+  drawHeight = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+  lensChanged();
+  edgeBlur.setHeight(drawHeight);
+  // The shelf fills the screen between the title and the call to action, whatever its shape.
+  shelfOrbit = shelfView(shelf.bounds, TABLE_FOV, w / h);
 }
 window.addEventListener('resize', resize);
 resize();
@@ -501,10 +474,17 @@ const stream = new Stream();
 if (walk) stream.setScale(walk.splash);
 pickNozzle(tool);
 scene.add(stream.mesh);
-// Walking, the splash is drawn at the cleaner's size.
-const splash = walk ? new MiniSplash(softDotTexture(), walk.splash) : new Splash(softDotTexture());
+// Walking, the splash is drawn at the cleaner's size: each walked level has its own, made (and compiled) with the rest.
+const dot = softDotTexture();
+const tableSplash = new Splash(dot);
+const walkSplashes = new Map(rigs.flatMap((r) => (r.diorama.walk ? [[r, new MiniSplash(dot, r.diorama.walk.splash)] as const] : [])));
+const splashes = [tableSplash, ...walkSplashes.values()];
+let splash: Splash | MiniSplash = walkSplashes.get(rig) ?? tableSplash;
+for (const s of splashes) {
+  s.group.visible = s === splash;
+  scene.add(s.group);
+}
 splash.tableTop = LIFT + TABLE.H;
-scene.add(splash.group);
 // How the water looks (water/look.ts): the address's ?water=<id>, else the player's last pick, else the water as it was.
 // It is lit by the scene's sun.
 let waterLook: WaterLookId = startingWaterLook(location.search, storage);
@@ -513,7 +493,7 @@ function setWaterLook(id: WaterLookId): void {
   // Soaping, the nozzle is a foam gun; the water picked comes on for the rinse.
   const look = soap?.foamGun ? SOAP_LOOK : WATER_LOOKS[id];
   stream.setLook(look);
-  splash.setLook(look.splash);
+  for (const s of splashes) s.setLook(look.splash);
 }
 // V: the next look of the water (Shift+V: the one before), for every player, kept for the next visit. An address that
 // names a look follows the pick, or a reload would bring the old one back.
@@ -534,38 +514,49 @@ const lightWater = () => stream.setLight(sun.position.clone().sub(sun.target.pos
 lightWater();
 world.onChange = lightWater;
 setWaterLook(waterLook);
-// B: the next world round the table (Shift+B: the one before), kept per level for the next visit (look/pick.ts).
+// B: the next world round the table (Shift+B: the one before), kept per level for the next visit (look/pick.ts). It
+// keeps the desk under the stream with the world that stands: on the footing of whichever level is at the table.
+const footingAtTable = new Proxy({} as Footing, { get: (_, k) => Reflect.get(footing, k), set: (_, k, v) => Reflect.set(footing, k, v) });
 bindWorldKey({
   world,
   picks: worldPicks,
   level: () => level,
-  footing,
+  footing: footingAtTable,
   allowed: () => !finale.active && hub.mode === 'play',
   hint: (text) => hud.showHint(text),
   warm: (group) => warmUp(renderer, camera, scene, group),
 });
 
-// A two-stage wash's bubbles, the foam gun's sound and the stage badge (soap/fx.ts). The spray's look follows the
-// stage; once everything is soaped, the rinse starts the parts afresh.
-const soapFx = soap && new SoapFx({ audio: () => sound.heard, muted: () => sound.muted, scale: walk?.splash });
-// Walked as the tiny cleaner, the foam's bubbles are as much smaller as the splash is.
-if (foam && walk) foam.scale.value = walk.splash;
-if (soap && soapFx) {
+// A two-stage wash's bubbles, the foam gun's sound and the stage badge (soap/fx.ts): one set for the levels that soap,
+// on the turntable at the table (fitRig), sized for the first level that soaps (the dishes), the badge shown only while
+// a level that soaps is at the table. The spray's look follows the stage of the level at the table; once everything is
+// soaped, the rinse starts the parts afresh.
+const soapFx = rigs.some((r) => r.soap) ? new SoapFx({ audio: () => sound.heard, muted: () => sound.muted, scale: rigs.find((r) => r.soap)?.diorama.walk?.splash }) : null;
+if (soapFx) {
   turntable.add(soapFx.bubbles.points);
-  soap.hint = (text) => hud.showHint(text);
-  soap.onStep = (step) => {
+  soapFx.badge.el.style.display = soap ? '' : 'none';
+}
+for (const { soap: s } of rigs) {
+  if (!s || !soapFx) continue;
+  s.hint = (text) => {
+    if (s === soap) hud.showHint(text);
+  };
+  s.onStep = (step) => {
+    if (s !== soap) return;
     soapFx.setStep(step);
     setWaterLook(waterLook);
     wake();
   };
-  soap.onRinse = () => {
+  s.onRinse = () => {
+    if (s !== soap) return;
     hud.setParts(PARTS);
     hud.setPercent(0);
     readPercent();
   };
   // Soaped: the notes; each part in turn, bubbles rise off the part, and it scores its bonus, as every part soaped does
   // when everything is soaped first (finishPart).
-  soap.onSoaped = (part) => {
+  s.onSoaped = (part) => {
+    if (s !== soap) return;
     const spots = part === null ? [] : movedSpots(diorama, part, sparkleSpots[part]);
     soapFx.soaped(spots, sparkleCount(spots.length));
     if (part !== null) score.partDone();
@@ -716,8 +707,8 @@ function finishPart(e: PartEvent, i: number): void {
   if (!soap?.soaping) diorama.partDone?.(e.part, false);
 }
 function readPercent(): void {
-  // A reading counts only for the parts' count it was taken for: one still on its way when everything is soaped (or
-  // the level starts afresh) belongs to the old count.
+  // A reading counts only for the parts' count it was taken for: one still on its way when another level has the table,
+  // when everything is soaped, or when the level starts afresh belongs to the old count.
   const counting = parts;
   (soap ? soap.measure() : mask.measure())
     .then((stats) => {
@@ -730,8 +721,11 @@ function readPercent(): void {
       // The finale replays the rinse: the soap stage leaves no history.
       if (!soap?.foamGun) history.record(mask.washTime, parts.allDone ? 100 : percent);
       hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
-      if (parts.allDone && soap?.soaping) allSoaped();
-      else if (parts.allDone && finale.start()) beginFinale();
+      // The finale and the rinse wait for the table: a reading taken as the level takes off only readies the HUD.
+      if (parts.allDone && hub.mode === 'play') {
+        if (soap?.soaping) allSoaped();
+        else if (finale.start()) beginFinale();
+      }
       // A reading may tick a part off, sparkle or start the finale: draw it, even if the picture had come to rest.
       wake();
     })
@@ -768,58 +762,84 @@ function beginFinale(): void {
   // As the lamp comes on, after the last part's chime has rung.
   chimes.chord(0.9);
   // The level is done: no half-washed state to come back to.
-  void saver.stop().then(() => store.clear(SAVE_KEY));
+  const [s, of] = [saver, rig];
+  void s.stop().then(() => of.store.clear(of.saveKey));
+}
+
+/** How far a level's wash has come: kept for each level while another one is at the table. */
+interface Session {
+  parts: PartProgress;
+  score: Score;
+  glow: GlowSwitch;
+  history: WashHistory;
+  percent: number;
+  lastReading: number;
+}
+const sessions = new Map<LevelRig, Session>();
+/** A level's wash as it stands: fresh, or picked up from its save. Its parts count progress from its starting dirt. */
+function newSession(r: LevelRig, saved: LevelState | null): Session {
+  const s: Session = {
+    parts: newParts(r),
+    score: new Score(),
+    glow: new GlowSwitch(),
+    history: new WashHistory(),
+    percent: 0,
+    lastReading: -1,
+  };
+  if (r.start) s.parts.read(r.start);
+  if (saved) {
+    s.parts.restore(saved.done);
+    s.score.restore(saved.score);
+    s.history = WashHistory.from(saved.history);
+    // Parts that move about stand where a done part goes (the dishes on the rack).
+    for (const p of saved.done) r.diorama.partDone?.(p, true);
+  }
+  return s;
 }
 
 // Close the tab and come back: the dirt, the points and the parts done are saved 2 s after the spray stops and when
-// the page is hidden, and put back before the first frame. A save from another atlas layout is dropped.
-// A level tried with soap of another kind than its own (?soap, ?soap=each) keeps its own save, apart from the level's.
-const SAVE_KEY = soapSaveKey(level.saveKey, level.soap, soap ? soapMode : null);
-const layout = ready.layout;
-const store = new SaveStore(idbStore(), ready.surfaces.width * ready.surfaces.height * 4);
-const saver = new SaveScheduler(async () => {
-  if (finale.active) return;
-  // The parts done and the soap's stage as they are now, before the readbacks.
-  const done = parts.doneParts;
-  const soapSave = soap?.save();
-  const { data, washTime } = await mask.exportState();
-  const soapState = (await soapSave) ?? undefined;
-  await store.save(SAVE_KEY, { layout, mask: data, washTime, score: score.state, done, history: history.samples, soap: soapState });
-});
+// the page is hidden, and put back before the first frame. A save from another atlas layout is dropped. Each level
+// keeps its own save, and saves only its own wash, wherever the table has gone since. A level tried with soap of another
+// kind than its own (?soap, ?soap=each) keeps a save apart from the level's own (rig.saveKey).
+const savers = new Map(
+  rigs.map((r) => [
+    r,
+    new SaveScheduler(async () => {
+      if (r === rig && finale.active) return;
+      const s = r === rig ? { score, parts, history } : sessions.get(r);
+      if (!s) return;
+      // The parts done and the soap's stage as they are now, before the readbacks.
+      const done = s.parts.doneParts;
+      const soapSave = r.soap?.save();
+      const { data, washTime } = await r.mask.exportState();
+      const soapState = (await soapSave) ?? undefined;
+      await r.store.save(r.saveKey, { layout: r.ready.layout, mask: data, washTime, score: s.score.state, done, history: s.history.samples, soap: soapState });
+    }),
+  ]),
+);
+let saver = savers.get(rig)!;
+let store = rig.store;
+let SAVE_KEY = rig.saveKey;
+let layout = ready.layout;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saver.hidden();
 });
 // The dirt lives only in GPU memory. If the browser drops the WebGL context (a GPU reset, too many WebGL pages at once),
-// it's gone and the wall shows clean: no saves from then on, and once the context is back the page reloads, so the level
-// comes back from its last save.
-renderer.domElement.addEventListener('webglcontextlost', () => void saver.stop());
+// it's gone and the levels show clean: no saves from then on, and once the context is back the page reloads, so each
+// level comes back from its last save.
+renderer.domElement.addEventListener('webglcontextlost', () => savers.forEach((s) => void s.stop()));
 renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 
-/** Puts a saved level back; gives up (and starts fresh) if it takes longer than `patience` ms. */
-async function restoreLevel(patience = 3000): Promise<boolean> {
-  const deadline = performance.now() + patience;
-  const saved = await store.load(SAVE_KEY, layout);
-  if (!saved || performance.now() > deadline) return false;
-  // A two-stage wash needs its foam back, and counts from the start of the stage it was in.
-  if (soap && !saved.soap) return false;
-  if (soap && saved.soap) soap.begin(saved.soap);
-  // The tracker's first reading is the dirt as it started, so progress counts from there.
-  const start = await (soap ? soap.measure() : mask.measure());
-  if (performance.now() > deadline) {
-    soap?.reset();
-    return false;
-  }
-  parts.read(start);
-  parts.restore(saved.done);
-  mask.importState(saved.mask, saved.washTime);
-  if (soap && saved.soap) soap.restoreFoam(saved.soap);
-  score.restore(saved.score);
-  history = WashHistory.from(saved.history);
-  for (const p of saved.done) {
-    hud.tickPart(p);
-    diorama.partDone?.(p, true);
-  }
-  return true;
+/** Puts every level as the player left it (rig.ts: restoreRig), then picks up the wash of the one at the table. */
+async function restoreLevels(): Promise<void> {
+  await Promise.all(
+    rigs.map(async (r) => {
+      // A level done before stands clean on the shelf; at the table, where the page opened on it, it starts afresh.
+      const atTable = hub.mode === 'play' && r === rig;
+      const saved = await restoreRig(r, !atTable && best.get(r.level.id) > 0).catch(() => null);
+      sessions.set(r, newSession(r, saved));
+    }),
+  );
 }
 
 const drawSize = new THREE.Vector2();
@@ -852,7 +872,7 @@ hud.onAgain = () => freshLevel();
 function freshLevel(): void {
   mask.reset();
   soap?.reset();
-  parts = newParts();
+  parts = newParts(rig);
   score = new Score();
   glow = new GlowSwitch();
   history = new WashHistory();
@@ -874,6 +894,68 @@ function freshLevel(): void {
   wake();
 }
 
+/** Dev server only: puts the helpers of the level at the table on window.__game (see the end of this file). */
+let devHelpers: (() => void) | null = null;
+/** Keeps the wash of the level at the table, to pick up when it comes back. */
+function stashSession(): void {
+  sessions.set(rig, { parts, score, glow, history, percent, lastReading });
+}
+/** Picks up the wash of the level at the table, and shows it on the HUD. */
+function loadSession(): void {
+  const s = sessions.get(rig);
+  if (s) ({ parts, score, glow, history, percent, lastReading } = s);
+  measureClock = 0;
+  hud.setParts(PARTS);
+  for (const p of PARTS) if (parts.done(p.id)) hud.tickPart(p.id);
+  hud.setPercent(parts.allDone ? 100 : Math.min(99, percent));
+}
+/**
+ * Gives the table to level r: the washing, the water, the HUD and the camera follow it from now on. It is all built and
+ * compiled already, so this costs a frame nothing.
+ */
+function useRig(r: LevelRig): void {
+  if (r === rig) return;
+  stashSession();
+  rig = r;
+  fitRig();
+  loadSession();
+}
+/** Points everything the game works with at the level at the table. */
+function fitRig(): void {
+  ({ level, diorama, dirt, ready, mask, soap, turntable, sparkleSpots, spotBlocks, store } = rig);
+  PARTS = diorama.parts;
+  LIFT = rig.lift;
+  footing = diorama.footing;
+  walk = diorama.walk;
+  proxies = diorama.proxies;
+  blockPart = ready.blockPart;
+  SAVE_KEY = rig.saveKey;
+  layout = ready.layout;
+  saver = savers.get(rig)!;
+  look.copy(diorama.view.look);
+  camAzim = diorama.view.azim;
+  controls.enabled = !walk;
+  sun.target.position.set(0, 0.25 + LIFT, 0);
+  sun.target.updateMatrixWorld();
+  edgeBlur.target = diorama.focus;
+  turntable.add(sparkles.points);
+  if (soapFx) {
+    turntable.add(soapFx.bubbles.points);
+    soapFx.badge.el.style.display = soap ? '' : 'none';
+    if (soap) soapFx.setStep(soap.step);
+  }
+  splash.group.visible = false;
+  splash = walkSplashes.get(rig) ?? tableSplash;
+  splash.group.visible = true;
+  splash.tableTop = LIFT + TABLE.H;
+  stream.setScale(walk ? walk.splash : 1);
+  pickNozzle(NOZZLES[tool.id]);
+  setWaterLook(waterLook);
+  hud.setName(level.title);
+  hud.setViewKeys(walk ? walk.keys : TURNTABLE_KEYS);
+  if (import.meta.env.DEV) devHelpers?.();
+}
+
 /** The spot of the shelf under the pointer, or null. */
 function spotUnderPointer(): number | null {
   if (!hasPointer) return null;
@@ -889,29 +971,33 @@ function hoverShelf(i: number | null): void {
   hud.setShelf(true, i !== null);
   wake();
 }
-/** A click on the shelf: the live level flies to the table; another level opens on its own page; one not built yet shivers. */
+/** A click on the shelf: that level's figurine flies to the table, on this same page; one not built yet shivers. */
 function clickShelf(i: number | null): void {
   if (i === null || hub.mode !== 'shelf') return;
   const spot = spots[i];
-  if (spot.kind !== 'soon') firstPick.done();
+  const r = rigAt(i);
   if (spot.kind === 'soon') {
     shelf.wiggle(i);
     hud.showHint(soonHint(spot));
-  } else if (spot.kind === 'elsewhere') {
-    const p = new URLSearchParams(location.search);
-    p.delete('shelf');
-    p.set('level', spot.id);
-    location.search = p.toString();
-  } else {
-    // A level done before comes off the shelf with its dirt back on.
-    if (finished) freshLevel();
-    finished = false;
+  } else if (r && !warmup.ready) {
+    // Its flight isn't ready to draw yet (src/shelf/warm.ts): it takes off as soon as it is.
+    warmup.hold(() => clickShelf(i), waitCue);
+  } else if (r) {
+    firstPick.done();
+    hints.picked();
+    useRig(r);
     controls.spin = 0;
     controls.spinVel = 0;
     controls.dist = diorama.view.dist;
     controls.elev = diorama.view.elev;
     hoverShelf(null);
     hud.setShelf(true);
+    // A level done before comes off the shelf with its dirt back on. Either way the HUD has the level's parts and
+    // percent by the time it lands.
+    r.again = r.finished;
+    if (r.finished) freshLevel();
+    else readPercent();
+    r.finished = false;
     hub.play();
   }
   wake();
@@ -919,25 +1005,42 @@ function clickShelf(i: number | null): void {
 /** Back to the shelf: from the end card (the clean diorama, its stars onto the plaque) or mid-wash (saved first). */
 function goShelf(): void {
   if (hub.mode !== 'play') return;
+  if (!warmup.ready) {
+    warmup.hold(goShelf, waitCue);
+    return;
+  }
   if (finale.active) {
     if (!cardShown) return;
     const from = best.get(level.id);
     best.record(level.id, stars);
-    landing = { stars: best.get(level.id), from };
+    landing = { spot: spotOf(rig), stars: best.get(level.id), from };
     finale.reset();
     compareX = 0.5;
     cardShown = false;
     hud.showCompare(null);
     hud.showCard(null);
-    finished = true;
+    rig.finished = true;
+  } else if (rig.again && mask.washTime === 0) {
+    // Taken down to wash again and never touched by the water: it goes back as clean as it came, once it stands on its
+    // plank (small there; at the table the change would jump out).
+    cleanOnLanding = rig;
   } else {
     saver.hidden();
   }
+  rig.again = false;
   input.cancel();
   scripted = false;
   hud.setShelf(true);
-  // He lets go of the lens and the keys: on the shelf they do nothing, and the view cuts to the table's.
-  walk?.release(camera);
+  // The table turns back the short way to the figurine's own turn on the shelf.
+  controls.spin = nearTurn(controls.spin, shelf.pose(spotOf(rig), 1).yaw);
+  controls.spinVel = 0;
+  // He lets go of the lens and the keys: on the shelf they do nothing. The camera eases out from behind him onto the
+  // flight's path.
+  if (walk) {
+    blend.start(camera, BLEND.leave);
+    walk.release(camera);
+    lensFov = camera.fov;
+  }
   hub.shelf();
   wake();
 }
@@ -987,25 +1090,26 @@ window.addEventListener('keydown', (e) => {
 /** A flight has landed: at the table the washing HUD comes back; on the shelf, new stars pop onto the plaque. */
 function arrive(at: 'play' | 'shelf'): void {
   if (at === 'play') {
-    // A walked level: the flight ends on the table's view, and the camera cuts to him.
-    walk?.setup(camera, renderer.domElement);
+    // A walked level: the flight ends on the table's view, and the camera glides down behind him.
+    if (walk) {
+      blend.start(camera, BLEND.arrive);
+      walk.setup(camera, renderer.domElement);
+      lensFov = camera.fov;
+    }
     hud.setShelf(false);
     readPercent();
     return;
   }
+  if (cleanOnLanding) {
+    showDone(cleanOnLanding);
+    cleanOnLanding = null;
+  }
   if (!landing) return;
-  const { stars: now, from } = landing;
-  shelf.setStars(liveSpot, now, now > from);
+  const { spot, stars: now, from } = landing;
+  shelf.setStars(spot, now, now > from);
   // Each new star chimes as it pops in, one step up the scale.
   for (let s = from; s < now; s++) chimes.play(2 * s, 0.25 + (s - from) * 0.18);
   landing = null;
-}
-/** The level was done on an earlier visit (its save went when it was done): it stands clean on the shelf, the lamp on. */
-function showDone(): void {
-  soap?.finish();
-  for (let p = 0; p < PARTS.length; p++) mask.snap(p);
-  diorama.react?.(60);
-  finished = true;
 }
 
 /** "Save photo": the view as it is (with the before/after line, if it shows) as a PNG. */
@@ -1033,17 +1137,23 @@ hud.onPhoto = () => {
 function tick(dt: number, draw = true): void {
   if (hub.mode === 'play' && !walk) controls.update(dt);
   const arrived = hub.update(dt);
-  // Halfway through a flight, when the shelf has faded, the world cuts over: the shelf's by the window, the level's at the table.
-  if (hub.flying || arrived) applyLook(hub.t > 0.5 ? level : null);
+  const shelfShows = shelfOpacity(hub.mode, hub.progress);
+  shelf.setOpacity(shelfShows);
+  // The world round the table cuts over in flight while nothing of the shelf shows: the level's own once the shelf has
+  // faded out behind the flight to the table, the shelf's by the window as the shelf starts to show on the way back.
+  // `level` is the level in flight, to the table or from it.
+  if (hub.flying || arrived) applyLook(shelfShows > 0 ? null : level);
   world.update(dt);
-  shelf.setOpacity(shelfOpacity(hub.t));
   shelf.update(dt);
-  placeTurntable();
+  placeTurntables();
   if (arrived) arrive(arrived);
   time.value += dt;
-  // At the table a walked level's camera follows him; on the shelf and in flight, the table's view (a cut between).
+  // At the table a walked level's camera follows him; on the shelf and in flight, the flight's path. Between the two
+  // the camera blends over, so it never cuts.
   if (walk && hub.mode === 'play') walk.update(dt, camera);
   else placeCamera();
+  blend.apply(camera, lensFov, dt);
+  lensChanged();
   aimNdc.lerp(pointer, 1 - Math.exp(-dt / 0.03));
   const stamp = spray(dt);
   levelMoving = diorama.update?.(dt, press) ?? false;
@@ -1081,20 +1191,19 @@ function updateMenu(): void {
   const onShelf = hub.mode === 'shelf';
   menu.setOn(onShelf);
   menu.setCounter(starCounter(spots, (id) => shelf.shownStars(spots.findIndex((s) => s.id === id))));
-  const card = onShelf && hoverSpot !== null ? hoverCard(spots[hoverSpot], best.get(spots[hoverSpot].id), hoverSpot === liveSpot && finished) : null;
+  const hovered = hoverSpot === null ? null : spots[hoverSpot];
+  const card = onShelf && hovered ? hoverCard(hovered, best.get(hovered.id), rigAt(hoverSpot!)?.finished ?? false) : null;
   const at = (i: number) => {
     const p = onScreen(shelf.anchor(i, hintAt), camera);
     return p.ahead ? { x: p.x, y: p.y } : null;
   };
   menu.showCard(card, card && hoverSpot !== null ? at(hoverSpot) : null);
-  menu.pointAt(onShelf && firstPick.pending && !card && liveSpot >= 0 ? at(liveSpot) : null);
+  menu.pointAt(onShelf && firstPick.pending && !card && firstSpot >= 0 ? at(firstSpot) : null);
   const { spot, amount } = shelf.glow;
   if (spot !== glowing) {
     glowing = spot;
-    const cover = spot === null ? null : shelf.cover(spot);
     const lit: THREE.Object3D[] = [];
-    if (cover) lit.push(cover);
-    else if (spot !== null) turntable.traverse((o) => (o as THREE.Mesh).isMesh && lit.push(o));
+    if (spot !== null) rigAt(spot)?.turntable.traverse((o) => (o as THREE.Mesh).isMesh && lit.push(o));
     outline.selection.set(lit);
   }
   outline.edgeStrength = 4 * amount;
@@ -1110,7 +1219,7 @@ function stillMoving(): string[] {
     warmup: framesDrawn < WARMUP,
     spray: input.active || scripted || stream.visible,
     turn: hub.mode === 'play' && (walk ? walk.moving : controls.moving),
-    flight: hub.flying,
+    flight: hub.flying || blend.active,
     shelf: shelf.busy,
     splash: splash.busy,
     sparkles: sparkles.busy,
@@ -1195,6 +1304,10 @@ function frame(now: number, woke: boolean): boolean {
   // The pointer may have moved while the game slept: the aim starts where it points, not where it was.
   if (woke) aimNdc.copy(pointer);
   tick(pace.dt);
+  if (framesDrawn === 0) {
+    startup.drawn = performance.now();
+    loading.hide();
+  }
   if (++framesDrawn === WARMUP) (window as unknown as { __ready: boolean }).__ready = true;
   return moving.length > 0;
 }
@@ -1215,17 +1328,58 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'keydo
 window.addEventListener('pointermove', (e) => e.buttons !== 0 && wake(), wakeOn);
 document.addEventListener('visibilitychange', wake);
 THREE.DefaultLoadingManager.onProgress = wake;
-// The first frame waits for a saved level to come back.
-void Promise.race([restoreLevel(), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))])
-  .catch(() => false)
-  .then((restored) => {
-    if (hub.mode === 'shelf' && !restored && best.get(level.id) > 0) showDone();
+// Everything a flight can show is drawn once before any flight (src/shelf/warm.ts), every world it can cut to too, the
+// shelf's and each level's (levels may share one). The first frame waits only for its own shaders; the rest build while
+// the shelf shows, and a flight asked for meanwhile waits on the ground.
+const flightWorlds = new Map<object, Level | null>();
+for (const l of [null, ...rigs.map((r) => r.level)]) {
+  const b = world.prepare(l);
+  if (!flightWorlds.has(b)) flightWorlds.set(b, l);
+}
+const warmup = new FlightWarmup({
+  renderer,
+  scene,
+  camera,
+  target: composer.inputBuffer,
+  rigs,
+  shelf,
+  shelfOpacity: () => shelfOpacity(hub.mode, hub.progress),
+  worlds: { put: [...flightWorlds.values()].map((l) => () => applyLook(l)), back: () => applyLook(hub.mode === 'play' ? level : null) },
+  nextFrame: (cb) => requestAnimationFrame(cb),
+  idle: () => !hub.flying,
+});
+const waitCue = { show: () => hud.showHint(WAIT_HINT), hide: () => hud.hideHint(WAIT_HINT) };
+// The loading screen goes at the first frame (src/shelf/loading.ts); the rest of the warm-up starts once it has gone.
+const loading = new LoadingScreen();
+// The first frame waits for the saved levels to come back, and for its shaders.
+fitRig();
+void Promise.race([restoreLevels(), new Promise<void>((r) => setTimeout(r, 3500))])
+  .catch(() => {})
+  .then(() => {
+    for (const r of rigs) if (!sessions.has(r)) sessions.set(r, newSession(r, null));
+    loadSession();
+    if (hub.mode === 'play') {
+      walk?.setup(camera, renderer.domElement);
+      lensFov = camera.fov;
+    }
+    placeTurntables();
+    startup.warming = performance.now();
+    return warmup.first();
   })
+  .catch(() => {})
   .finally(() => {
-    // On the shelf the parts are read once the level reaches the table.
+    // On the shelf the parts are read once the level takes off for the table.
     if (hub.mode === 'play') readPercent();
     playing = true;
+    startup.started = performance.now();
     loop.start();
+    void loading.gone
+      .then(() => warmup.rest())
+      .catch((e) => console.error('The warm-up failed:', e))
+      .then(() => {
+        startup.warmed = performance.now();
+        wake();
+      });
   });
 
 // Dev helpers exist only on the dev server (npm run dev), never in a build.
@@ -1249,7 +1403,7 @@ if (import.meta.env.DEV) {
         menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
         hints.drawInto(ctx, c2.height / 820);
-        soapFx?.badge.drawInto(ctx, c2.height / 820);
+        if (soap) soapFx?.badge.drawInto(ctx, c2.height / 820);
         pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
@@ -1276,7 +1430,9 @@ if (import.meta.env.DEV) {
       maskAt(frame: number, p: [number, number, number], n: [number, number, number]): number[] {
         return mask.sample(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n)));
       },
-      frames,
+      get frames() {
+        return rig.frames;
+      },
       setSpray(on: boolean): void {
         scripted = on;
       },
@@ -1380,9 +1536,54 @@ if (import.meta.env.DEV) {
         return world.current;
       },
       tryWorld: (look: LevelLook | null) => world.apply(look && { look }),
-      /** Where the game is: on the shelf, at the table, or flying (t: 0 shelf … 1 table). */
-      get hub(): { mode: string; t: number } {
-        return { mode: hub.mode, t: hub.t };
+      /** Where the game is: on the shelf, at the table, or flying (t: 0 shelf … 1 table), and the level at the table. */
+      get hub(): { mode: string; t: number; level: string } {
+        return { mode: hub.mode, t: hub.t, level: level.id };
+      },
+      /** Every level's figurine: its place, whether it stands clean, how much of it shows, and where it stands now. */
+      get figurines(): { id: string; spot: number; finished: boolean; fade: number; at: number[]; scale: number }[] {
+        return rigs.map((r) => ({
+          id: r.level.id,
+          spot: spotOf(r),
+          finished: r.finished,
+          fade: r.fade.value,
+          at: r.turntable.position.toArray(),
+          scale: r.turntable.scale.x,
+        }));
+      },
+      /** When the levels were built, the warm-up began, the frames could start, the first was drawn, and all was warm: ms since the page began loading. */
+      get startup(): { built: number; warming: number; warmed: number; started: number; drawn: number; levels: number } {
+        return { ...startup, levels: rigs.length };
+      },
+      /** The warm-up's steps (src/shelf/warm.ts): the shaders each started building, when they were ready and drawn. */
+      get warmup(): { ready: boolean; holding: boolean; steps: object[] } {
+        return { ready: warmup.ready, holding: warmup.holding, steps: warmup.steps.map((s) => ({ ...s })) };
+      },
+      /** With ?cold: the number this load's shaders were salted with, and how many came out salted or plain. */
+      get cold(): { salt: number; salted: number; plain: number } | null {
+        return cold && { ...cold };
+      },
+      /** Materials two figurines share: each must fade on its own, so there should be none. */
+      sharedMaterials: () => sharedMaterials(rigs),
+      /** The scene, the renderer and every level's rig, to look into from the console. */
+      get debug(): { scene: THREE.Scene; renderer: THREE.WebGLRenderer; rigs: LevelRig[] } {
+        return { scene, renderer, rigs };
+      },
+      /**
+       * Runs n frames of dt seconds right now, each drawn and waited for on the GPU: milliseconds each took, to find a
+       * frame that stalls (a shader compiling mid-flight).
+       */
+      timeFrames(n = 120, dt = 1 / 60): number[] {
+        const gl = renderer.getContext();
+        const px = new Uint8Array(4);
+        const out: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const t0 = performance.now();
+          tick(dt);
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          out.push(performance.now() - t0);
+        }
+        return out;
       },
       /** The shelf's spots, left to right, and the best stars of each. */
       get shelfSpots(): { id: string; kind: string; stars: number }[] {
@@ -1436,9 +1637,9 @@ if (import.meta.env.DEV) {
       /** Per patch of the atlas: its frame and face, the texels that count, and how many of them show dirt. */
       async patchStats(): Promise<{ frame: string; axis: number; counted: number; dirty: number }[]> {
         const stats = await mask.measure();
-        const box = made.box?.atlas;
+        const box = rig.box?.atlas;
         if (!box) return [];
-        const out = box.patches.map((p) => ({ frame: frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
+        const out = box.patches.map((p) => ({ frame: rig.frames[p.frame].name, axis: p.axis, counted: 0, dirty: 0 }));
         box.blockPatch.forEach((pi, b) => {
           if (pi < 0) return;
           out[pi].dirty += stats[b * 4];
@@ -1474,42 +1675,57 @@ if (import.meta.env.DEV) {
         splash: { ...base.splash, ...patch.splash },
       };
       stream.setLook(l);
-      splash.setLook(l.splash);
+      for (const s of splashes) s.setLook(l.splash);
       return l;
     },
   });
-  // A two-stage wash (soap/): its step, the foam at a point (as maskAt), and the stage's parts all done at once (the
-  // next reading ticks them off).
-  if (soap) {
-    const s = soap;
-    Object.assign(game, {
-      soapStep: () => s.step,
-      soapSteps: () => s.partSteps.slice(),
-      foamAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
-        s.foam.sample(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
-      /** The part the soap finds at a point (as foamAt): soaping each part in turn, what the nozzle follows. */
-      soapPartAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
-        s.foam.partAt(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
-      soapAimed: () => s.aimedPart,
-      /** One part done with its step at once (SoapWash.snap): soaped, or rinsed clean; the next reading moves it on. */
-      soapSnap: (part: number) => s.snap(part),
-      snapStage: () => s.snapAll(),
-    });
-  }
-  const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
-  Object.assign(game, diorama.dev?.(devKit));
   Object.assign(game, { hints: hints.dev });
   // A helper may change the picture: every call wakes the frame loop, as the player's input does.
-  for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
-    const fn: unknown = d.value;
-    if (typeof fn !== 'function') continue;
-    Object.defineProperty(game, key, {
-      ...d,
-      value(this: unknown, ...args: unknown[]) {
-        const out: unknown = (fn as (...a: unknown[]) => unknown).apply(this, args);
-        wake();
-        return out;
-      },
-    });
-  }
+  const wakeful = (o: object): object => {
+    for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(o))) {
+      const fn: unknown = d.value;
+      if (typeof fn !== 'function') continue;
+      Object.defineProperty(o, key, {
+        ...d,
+        value(this: unknown, ...args: unknown[]) {
+          const out: unknown = (fn as (...a: unknown[]) => unknown).apply(this, args);
+          wake();
+          return out;
+        },
+      });
+    }
+    return o;
+  };
+  wakeful(game);
+  // The level at the table adds its own (Diorama.dev); another level at the table brings its own instead.
+  let levelKeys: string[] = [];
+  devHelpers = () => {
+    for (const k of levelKeys) delete (game as Record<string, unknown>)[k];
+    const devKit: DevKit = { mask, uv: (frame, p, n) => ready.uvAt(frame, p, n), aimAtWorld };
+    const own = wakeful(diorama.dev?.(devKit) ?? {});
+    // A two-stage wash (soap/): its step, the foam at a point (as maskAt), and the stage's parts all done at once (the
+    // next reading ticks them off).
+    const s = soap;
+    if (s) {
+      Object.assign(
+        own,
+        wakeful({
+          soapStep: () => s.step,
+          soapSteps: () => s.partSteps.slice(),
+          foamAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
+            s.foam.sample(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
+          /** The part the soap finds at a point (as foamAt): soaping each part in turn, what the nozzle follows. */
+          soapPartAt: (frame: number, p: [number, number, number], n: [number, number, number]) =>
+            s.foam.partAt(ready.uvAt(frame, new THREE.Vector3(...p), new THREE.Vector3(...n))),
+          soapAimed: () => s.aimedPart,
+          /** One part done with its step at once (SoapWash.snap): soaped, or rinsed clean; the next reading moves it on. */
+          soapSnap: (part: number) => s.snap(part),
+          snapStage: () => s.snapAll(),
+        }),
+      );
+    }
+    levelKeys = Object.keys(own);
+    Object.assign(game, own);
+  };
+  devHelpers();
 }

@@ -51,35 +51,39 @@ export class TurntableControls {
   private gesture: number | null = null;
   private wheelScroll = false;
   private scrollAt = -Infinity;
+  private on = true;
 
   constructor(el: HTMLElement, init: { dist: number; elev: number }) {
     this.dist = init.dist;
     this.elev = init.elev;
 
-    el.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    el.addEventListener('wheel', (e) => this.on && this.onWheel(e), { passive: false });
     // Safari reports a pinch as gesture events with a scale, not as Ctrl+wheel.
     el.addEventListener('gesturestart', (e) => {
+      if (!this.on) return;
       e.preventDefault();
       this.gesture = this.dist;
     });
     el.addEventListener('gesturechange', (e) => {
+      if (!this.on) return;
       e.preventDefault();
       if (this.gesture !== null) this.dist = this.clampDist(this.gesture / Math.max(0.05, (e as SafariGestureEvent).scale));
     });
     el.addEventListener('gestureend', (e) => {
+      if (!this.on) return;
       e.preventDefault();
       this.gesture = null;
     });
 
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 2) return;
+      if (e.button !== 2 || !this.on) return;
       this.dragX = e.clientX;
       capture(el, e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
       // With another mouse button held, the right button's press or release arrives as a move: follow e.buttons.
-      if ((e.buttons & 2) === 0) {
+      if ((e.buttons & 2) === 0 || !this.on) {
         this.dragX = null;
         return;
       }
@@ -93,7 +97,7 @@ export class TurntableControls {
     el.addEventListener('pointercancel', endDrag);
 
     window.addEventListener('keydown', (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !this.on) return;
       if (['KeyQ', 'KeyE', 'KeyW', 'KeyS'].includes(e.code)) this.keys.add(e.code);
     });
     // macOS sends no keyup for keys let go while Cmd is down, so Cmd coming up releases them all.
@@ -105,6 +109,20 @@ export class TurntableControls {
       this.keys.clear();
       this.dragX = null;
     });
+  }
+
+  /** Off, it hears nothing: a walked level's walk has the pointer, the wheel and the keys instead. */
+  get enabled(): boolean {
+    return this.on;
+  }
+
+  set enabled(on: boolean) {
+    this.on = on;
+    if (on) return;
+    this.keys.clear();
+    this.dragX = null;
+    this.dragged = 0;
+    this.gesture = null;
   }
 
   private clampDist(d: number): number {
