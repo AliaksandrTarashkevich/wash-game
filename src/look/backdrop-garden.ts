@@ -12,13 +12,23 @@ const TABLE_BACK = -2.3;
 const CARD_Z = -8;
 const CARD = { x0: -8, x1: 8, y0: -2.5, y1: 3.5 };
 
+// The far end of the table dissolves into the garden behind it, the way a lens focused on the diorama would melt it: the
+// game blurs only the table's near edge, so the far one would end in a hard line. Each far point of the table shows,
+// more and more, the picture that stands behind it, found along the camera's ray (the card at z = uCard.z).
+const TEAK_PARS = /* glsl */ `
+uniform sampler2D uGarden;
+// The card's picture spans x0..x1, y0..y1 (uCardRect = x0, x1, y0, y1); uCard.x is how bright it shows, uCard.z its plane.
+uniform vec4 uCardRect;
+uniform vec3 uCard;
+`;
+
 const TEAK = /* glsl */ `
-float pitch = 0.5;
+float pitch = 0.42;
 float sx = (lp.x + 0.25) / pitch;
 float id = floor(sx);
 float fx = fract(sx);
 float fw = fwidth(sx);
-float gapW = 0.07;
+float gapW = 0.05;
 // Slats with slightly rounded edges and a dark gap between them.
 float inSlat = smoothstep(gapW - fw, gapW + fw, fx) * smoothstep(1.0, 1.0 - fw * 1.5, fx);
 float edge = 1.0 - smoothstep(0.0, 0.08, min(fx - gapW, 1.0 - fx));
@@ -26,27 +36,45 @@ float h0 = l_hash31(vec3(id, 1.0, 2.0));
 float grain = l_noise(vec3(lp.x * 70.0, lp.z * 2.2, id * 7.0)) + 0.5 * l_noise(vec3(lp.x * 190.0, lp.z * 5.0, id * 3.0)) * l_aa(190.0, lpx);
 float fib = l_noise(vec3(lp.x * 520.0, lp.z * 14.0, id)) * l_aa(520.0, lpx);
 float stain = l_fbm3(vec3(lp.xz * 0.9, id * 0.37));
-vec3 silver = l_srgb(vec3(0.66, 0.61, 0.54));
-vec3 warm = l_srgb(vec3(0.62, 0.5, 0.39));
-vec3 col = mix(silver, warm, 0.35 + 0.3 * h0 + 0.25 * stain);
+// Oiled teak, a few summers old: honey brown, some boards gone a little silver.
+vec3 silver = l_srgb(vec3(0.56, 0.52, 0.47));
+vec3 warm = l_srgb(vec3(0.5, 0.4, 0.31));
+vec3 col = mix(silver, warm, 0.4 + 0.3 * h0 + 0.25 * stain);
 col *= 0.86 + 0.18 * grain + 0.06 * fib;
 col *= 1.0 - 0.18 * smoothstep(0.1, 0.5, -stain);
 col *= 1.0 - 0.25 * edge;
 // Specks of lichen, as on old garden wood.
 float lich = smoothstep(0.55, 0.7, l_noise(vec3(lp.xz * 34.0, id))) * l_aa(34.0, lpx);
 col = mix(col, l_srgb(vec3(0.72, 0.74, 0.58)), lich * 0.5);
-col = mix(l_srgb(vec3(0.07, 0.065, 0.05)), col, inSlat);
-// Far away the table melts into the out-of-focus garden: no fine detail, a little greener.
-float far = smoothstep(-0.8, -2.3, lp.z);
-col = mix(col, l_srgb(vec3(0.6, 0.58, 0.5)), far * 0.35);
-l_col = col;
-l_rough = 0.82;
-l_h = (0.0012 * grain + 0.0004 * fib) * (1.0 - far) - 0.004 * (1.0 - inSlat) - 0.0015 * edge;
+col = mix(l_srgb(vec3(0.13, 0.09, 0.06)), col, inSlat);
+// Far away the table loses its detail, then gives way to the garden behind it.
+float soft = smoothstep(-0.7, -1.6, lp.z);
+float far = smoothstep(-1.2, -2.25, lp.z);
+vec3 dir = lp - cameraPosition;
+vec3 hit = cameraPosition + dir * ((uCard.z - cameraPosition.z) / min(dir.z, -1e-4));
+vec2 cardUv = clamp((hit.xy - uCardRect.xz) / (uCardRect.yw - uCardRect.xz), 0.0, 1.0);
+vec3 behind = texture2D(uGarden, cardUv).rgb * uCard.x;
+l_col = col * (1.0 - far);
+l_emis = behind * far;
+l_rough = mix(0.82, 1.0, far);
+l_h = ((0.0012 * grain + 0.0004 * fib) - 0.004 * (1.0 - inSlat) - 0.0015 * edge) * (1.0 - soft);
 `;
 
-function buildTable(): THREE.Mesh {
+/** How much brighter than painted the garden card shows (its material's color). */
+const CARD_GAIN = 1.15;
+
+function buildTable(garden: THREE.Texture): THREE.Mesh {
   const geo = new THREE.PlaneGeometry(18, 11.3, 1, 1).rotateX(-Math.PI / 2).translate(0, 0, TABLE_BACK + 11.3 / 2);
-  const mat = patchProcedural(new THREE.MeshStandardMaterial({ roughness: 0.82 }), { key: 'look-teak-v1', surface: TEAK });
+  const mat = patchProcedural(new THREE.MeshStandardMaterial({ roughness: 0.82 }), {
+    key: 'look-teak-v3',
+    uniforms: {
+      uGarden: { value: garden },
+      uCardRect: { value: new THREE.Vector4(CARD.x0, CARD.x1, CARD.y0, CARD.y1) },
+      uCard: { value: new THREE.Vector3(CARD_GAIN, 0, CARD_Z) },
+    },
+    pars: TEAK_PARS,
+    surface: TEAK,
+  });
   const m = new THREE.Mesh(geo, mat);
   m.receiveShadow = true;
   return m;
@@ -130,16 +158,16 @@ function paintGarden(): HTMLCanvasElement {
   return full.c;
 }
 
-function buildCard(): THREE.Mesh {
-  const tex = toTexture(paintGarden());
+function buildCard(garden: THREE.Texture): THREE.Mesh {
   const geo = new THREE.PlaneGeometry(CARD.x1 - CARD.x0, CARD.y1 - CARD.y0).translate(0, (CARD.y0 + CARD.y1) / 2, CARD_Z);
-  const mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.15, 1.15, 1.15), fog: false });
+  const mat = new THREE.MeshBasicMaterial({ map: garden, color: new THREE.Color(CARD_GAIN, CARD_GAIN, CARD_GAIN), fog: false });
   return new THREE.Mesh(geo, mat);
 }
 
 export function buildGardenBackdrop(): Backdrop {
   const g = new THREE.Group();
-  g.add(buildTable(), buildCard(), contactShadow('#8a8478', 0.9));
+  const garden = toTexture(paintGarden());
+  g.add(buildTable(garden), buildCard(garden), contactShadow('#8a8478', 0.9));
   return {
     group: g,
     background: new THREE.Color('#e9e3b8'),

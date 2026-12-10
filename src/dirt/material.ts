@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { NOISE_GLSL, SPREAD_GLSL } from './glsl';
+import { FOAM_COLOR, patchFoamShader, type FoamLook } from './foamLook';
 import type { SurfaceAtlas } from './surfaces';
 
 /** What every washable material shares: the live dirt mask, the atlas it lives in, and the clock. */
@@ -23,6 +24,8 @@ export interface DirtLook {
    * after it came clean.
    */
   finale: { replay: { value: number }; compare: { value: number }; wetFor: { value: number } };
+  /** The foam of a two-stage wash (dirt/foam.ts, src/soap/): only on a level that soaps first. */
+  foam?: FoamLook;
 }
 
 /** The finale uniforms, all off. */
@@ -107,7 +110,7 @@ const FRAG_GLINTS = /* glsl */ `
   totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * (g_on * g_tw * g_dot * wWet * 6.0);
   // Near the end the leftover dirt glows, so the last bits are easy to find (GLOW_LOOK).
   float w_breath = 1.0 - uGlowLook.y * (0.5 - 0.5 * uBreath);
-  totalEmissiveRadiance += uGlowColor * (uGlow * w_left * w_breath * uGlowLook.x);
+  totalEmissiveRadiance += uGlowColor * (uGlow * w_glowAt * w_breath * uGlowLook.x);
 }
 `;
 
@@ -195,9 +198,15 @@ vec3 w_col = mix(w_clean, w_grime, w_vis.g);
 w_col = mix(w_col, w_mud, w_vis.r);
 w_col = mix(w_col, w_moss, w_vis.b);
 float wWet = w_wet;
-// The dirt darkens under its glow, so the glow's own color reads (see FRAG_GLINTS).
 float w_left = max(w_vis.r, max(w_vis.g, w_vis.b));
-w_col *= 1.0 - uGlowLook.z * uGlow * w_left;
+// What glows near the end: the dirt left, or on a level that soaps first, what its stage still needs (FOAM_COLOR).
+float w_glowAt = w_left;
+#ifdef W_SOAP
+vec3 w_foamP = w_lp;
+${FOAM_COLOR}
+#endif
+// The dirt darkens under its glow, so the glow's own color reads (see FRAG_GLINTS).
+w_col *= 1.0 - uGlowLook.z * uGlow * w_glowAt;
 // Wet paint, brick and wood look deeper and richer, then lighten again as they dry.
 w_col = mix(w_col, pow(max(w_col, 0.0), vec3(1.1)) * 0.95, wWet);
 diffuseColor.rgb = w_col;
@@ -252,11 +261,13 @@ export function patchDirtMaterial(mat: THREE.MeshStandardMaterial, look: DirtLoo
         '#include <roughnessmap_fragment>',
         '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.14, wWet);',
       );
+    if (look.foam) patchFoamShader(shader, look.foam, look.time);
   };
   const defines: Record<string, string> = {};
   if (split) defines.W_SPLIT = '';
   if (opts.mural) defines.W_MURAL = '';
   if (opts.mortar) defines.W_MORTAR = '';
+  if (look.foam) defines.W_SOAP = '';
   mat.defines = { ...mat.defines, ...defines };
   mat.customProgramCacheKey = () => `dirt-v5:${Object.keys(defines).sort().join(',')}`;
 }

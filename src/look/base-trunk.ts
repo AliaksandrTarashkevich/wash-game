@@ -31,23 +31,24 @@ float s = length(d) / edge;
 float phi = atan(d.y, d.x);
 vec3 cphi = vec3(cos(phi), sin(phi), 0.0);
 // Rings get narrower toward the bark; each year a little uneven, and the whole pattern a little wavy.
-float rc = 46.0 * pow(s, 1.18);
+float rc = 34.0 * pow(s, 1.18);
 rc += 1.1 * l_noise(vec3(cphi.xy * 1.4, s * 2.5)) + 0.35 * l_noise(vec3(cphi.xy * 5.0, s * 9.0) + 3.0);
 float yr = floor(rc);
 float t = fract(rc);
 float fw = fwidth(rc);
 float lw = smoothstep(0.62, 0.96, t) * smoothstep(1.0, 1.0 - max(fw * 1.5, 0.03), t);
-lw *= 0.7 + 0.6 * l_hash31(vec3(yr, 3.0, 1.0));
+lw *= 0.75 + 0.5 * l_hash31(vec3(yr, 3.0, 1.0));
 lw *= 1.0 - smoothstep(0.3, 0.7, fw);
-float heart = smoothstep(0.7, 0.64, s + 0.035 * l_noise(vec3(cphi.xy * 2.0, 1.0)));
-vec3 sapE = l_srgb(vec3(0.88, 0.78, 0.61));
-vec3 sapL = l_srgb(vec3(0.72, 0.57, 0.4));
-vec3 hrtE = l_srgb(vec3(0.69, 0.5, 0.35));
-vec3 hrtL = l_srgb(vec3(0.47, 0.32, 0.21));
+// Oiled: honey sapwood round a warm brown heart, which fades into it over a few rings.
+float heart = smoothstep(0.74, 0.5, s + 0.05 * l_noise(vec3(cphi.xy * 2.0, 1.0)));
+vec3 sapE = l_srgb(vec3(0.82, 0.66, 0.46));
+vec3 sapL = l_srgb(vec3(0.6, 0.43, 0.27));
+vec3 hrtE = l_srgb(vec3(0.66, 0.45, 0.29));
+vec3 hrtL = l_srgb(vec3(0.42, 0.26, 0.15));
 vec3 col = mix(mix(sapE, sapL, lw), mix(hrtE, hrtL, lw), heart);
 col *= 0.9 + 0.2 * (0.5 + 0.5 * l_fbm3(lp * 3.0 + 2.0));
-// The darker band at the heartwood's edge, and the pith.
-col *= 1.0 - 0.18 * smoothstep(0.08, 0.0, abs(s - 0.665)) ;
+// A faint darker band where the heartwood ends, and the pith.
+col *= 1.0 - 0.1 * smoothstep(0.1, 0.0, abs(s - 0.62));
 col = mix(col, l_srgb(vec3(0.35, 0.2, 0.11)), smoothstep(0.035, 0.012, s));
 // Rays: faint light lines from the pith outward.
 float ray = smoothstep(0.86, 1.0, l_noise(vec3(phi * 70.0, s * 3.0, 0.0)) + 0.6) * l_aa(70.0 / max(length(d), 0.05), lpx);
@@ -69,7 +70,7 @@ for (int i = 0; i < 3; i++) {
 float crackEdge = crack;
 col *= 1.0 - 0.9 * crack;
 float wet = l_wet(lp);
-col *= mix(1.0, 0.66, wet);
+col *= mix(1.0, 0.8, wet);
 l_col = col;
 l_rough = mix(0.52, 0.1, wet);
 l_cc = 1.0 - crack;
@@ -84,24 +85,28 @@ vec3 col;
 if (vBark.y > 0.5) {
   // The bark's cut edge on top: thin orange inner bark against the wood, dark cork outside.
   float k = dsp;
-  col = mix(l_srgb(vec3(0.62, 0.37, 0.19)), l_srgb(vec3(0.26, 0.18, 0.12)), smoothstep(0.15, 0.4, k));
+  col = mix(l_srgb(vec3(0.5, 0.33, 0.2)), l_srgb(vec3(0.22, 0.16, 0.11)), smoothstep(0.15, 0.4, k));
   col *= 0.85 + 0.3 * (0.5 + 0.5 * l_noise(lp * 90.0));
   l_rough = 0.85;
   l_h = 0.0006 * l_noise(lp * 200.0) * l_aa(200.0, lpx);
 } else {
-  vec3 plate = l_srgb(vec3(0.43, 0.35, 0.28)) * (0.85 + 0.3 * n1);
-  vec3 plateHi = l_srgb(vec3(0.6, 0.53, 0.45));
-  vec3 fiss = l_srgb(vec3(0.12, 0.07, 0.045));
-  vec3 inner = l_srgb(vec3(0.4, 0.19, 0.09));
+  // Grey-brown plates, worn paler on their ridges, split by deep dark fissures.
+  vec3 plate = l_srgb(vec3(0.28, 0.23, 0.19)) * (0.85 + 0.3 * n1);
+  vec3 plateHi = l_srgb(vec3(0.42, 0.37, 0.32));
+  vec3 fiss = l_srgb(vec3(0.09, 0.06, 0.04));
+  vec3 inner = l_srgb(vec3(0.27, 0.16, 0.09));
   col = mix(mix(fiss, inner, smoothstep(0.08, 0.35, dsp) * 0.7), plate, smoothstep(0.3, 0.65, dsp));
-  col = mix(col, plateHi, smoothstep(0.78, 1.0, dsp) * (0.35 + 0.4 * (0.5 + 0.5 * n1)));
+  col = mix(col, plateHi, smoothstep(0.78, 1.0, dsp) * (0.25 + 0.3 * (0.5 + 0.5 * n1)));
+  // Long fibres down the plates, as bark has.
+  float fibre = l_noise(lp * vec3(260.0, 12.0, 260.0)) * l_aa(260.0, lpx);
+  col *= 1.0 + 0.22 * fibre * smoothstep(0.3, 0.7, dsp);
   // Lichen: pale grey-green blotches on the plates; moss low down on the shady side.
   float lich = smoothstep(0.32, 0.55, l_fbm3(lp * 8.0 + 4.0)) * smoothstep(0.5, 0.85, dsp);
-  col = mix(col, l_srgb(vec3(0.64, 0.69, 0.52)), lich * 0.7);
+  col = mix(col, l_srgb(vec3(0.56, 0.6, 0.47)), lich * 0.4);
   float moss = smoothstep(0.0, -0.08, lp.y + 0.05 * l_noise(lp * 6.0)) * smoothstep(-0.1, 0.35, l_noise(lp * 2.5 + 9.0));
   col = mix(col, l_srgb(vec3(0.28, 0.4, 0.11)) * (0.8 + 0.4 * n1), moss * 0.85 * smoothstep(0.2, 0.6, dsp));
   l_rough = 0.93;
-  l_h = 0.0025 * l_noise(lp * vec3(150.0, 60.0, 150.0)) * l_aa(150.0, lpx);
+  l_h = 0.0025 * l_noise(lp * vec3(150.0, 16.0, 150.0)) * l_aa(150.0, lpx) + 0.0008 * fibre;
 }
 l_col = col;
 `;
@@ -150,7 +155,8 @@ function barkGeometry(NS = 1200, NY = 30): THREE.BufferGeometry {
     const f = Math.abs(n.noise(c * k, y * 2.2, s * k) + 0.3 * n.noise(c * k * 2.3, y * 6, s * k * 2.3));
     const plate = smoothstep(0.02, 0.22, f);
     const lump = 0.5 + 0.5 * n.fbm(c * 3, y * 4, s * 3, 3);
-    const hcrack = smoothstep(0.08, 0.0, Math.abs(n.noise(c * 9 + 4, y * 24, s * 9))) * 0.6;
+    // Now and then a plate breaks across: a few short horizontal cracks, not a wall of blocks.
+    const hcrack = smoothstep(0.07, 0.0, Math.abs(n.noise(c * 9 + 4, y * 11, s * 9))) * 0.35 * smoothstep(0.0, 0.3, n.noise(c * 4 + 8, y * 3, s * 4));
     const p = plate * (1 - hcrack);
     return { d: -0.016 + 0.016 * p + 0.008 * lump, p };
   };
@@ -211,7 +217,7 @@ function barkGeometry(NS = 1200, NY = 30): THREE.BufferGeometry {
 export function buildTrunkBase(ground: Ground): Base {
   const g = new THREE.Group();
   const wood = patchProcedural(new THREE.MeshPhysicalMaterial({ roughness: 0.5, clearcoat: 0.45, clearcoatRoughness: 0.3 }), {
-    key: 'look-trunk-top-v2',
+    key: 'look-trunk-top-v3',
     uniforms: { uPith: { value: new THREE.Vector2(0.07, -0.05) }, ...wetUniforms(ground.wet) },
     pars: `uniform vec2 uPith;\n${WET_GLSL}\n${SHAPE_GLSL}`,
     surface: END_GRAIN,
@@ -221,7 +227,7 @@ export function buildTrunkBase(ground: Ground): Base {
   g.add(top);
 
   const barkMat = patchProcedural(new THREE.MeshStandardMaterial({ roughness: 0.92 }), {
-    key: 'look-trunk-bark-v1',
+    key: 'look-trunk-bark-v3',
     vertPars: 'attribute vec2 aBark;\nvarying vec2 vBark;',
     vert: 'vBark = aBark;',
     pars: 'varying vec2 vBark;',

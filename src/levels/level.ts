@@ -29,6 +29,12 @@ export interface Level {
   /** The file "Save photo" downloads. */
   photo: string;
   /**
+   * A two-stage wash (src/soap/): the nozzle is a foam gun until every part is soaped to 100%, then the water rinses
+   * foam and dirt off together. 'each': each part is soaped, then rinsed, before it counts as clean, for things washed
+   * one at a time (the dishes). Off when left out; ?soap (or ?soap=all, ?soap=each) turns it on for any level, to try.
+   */
+  soap?: boolean | 'each';
+  /**
    * What it stands on and the world around the table, by name from the tables in look/looks.ts: the garden chunk on
    * a desk by a window when it names no look; a base of its own when the look names no base (the cottage's turntable).
    * The engine puts up the world (applyLook); build() gets the base from kit.base(). ?base= and ?bg= in the address
@@ -96,6 +102,15 @@ export interface Diorama {
    * model one frame (the pig: 0), so a stroke runs on across its parts' seams.
    */
   hit?(ray: THREE.Ray): Hit | null;
+  /**
+   * For parts that move about (the dishes fly to a stand and away): where part `part` stands now, as a matrix from
+   * where its dirt was made (the space the level gave meshDirt) to turntable space, or null where it stands as made.
+   * The engine takes the stream's hits on it back through it, and bursts its sparkles where it stands. Keep a part
+   * turned as its dirt was made, up still up (a turn about y is fine): the fan's strip and running water go by "up".
+   */
+  moved?(part: number): THREE.Matrix4 | null;
+  /** Part `part` came clean, or was clean in the save the level came back from (`restored`): the level can answer it. */
+  partDone?(part: number, restored: boolean): void;
   /**
    * A level you walk through as the tiny cleaner instead of turning the table (the cottage). With it, the walk moves
    * the camera, the water starts at the cleaner's lance and lands where walk.land() says, and the table doesn't turn.

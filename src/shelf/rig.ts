@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ATLAS, type Frame } from '../dirt/atlas';
+import { foamLook } from '../dirt/foamLook';
 import { DirtMask } from '../dirt/mask';
 import { finaleOff, type DirtLook } from '../dirt/material';
 import { MeshAtlas } from '../dirt/meshAtlas';
@@ -9,7 +10,9 @@ import type { SparkleSpot } from '../fx/sparkles';
 import { readyBoxDirt, readyMeshDirt, type MeshDirtSpec, type ReadyDirt } from '../levels/dirt';
 import type { Diorama, Level } from '../levels/level';
 import { buildBase, lookFor } from '../look/looks';
+import { PartTracker } from '../parts';
 import { SaveStore, idbStore, type LevelState } from '../save';
+import { EachParts, soapModeFor, soapSaveKey, soapWash, type PartProgress, type SoapWash } from '../soap';
 import { figurineScale } from './spots';
 
 /** What every level's rig shares: the renderer, the clock and the dirt's textures, and the sound for a level's own. */
@@ -38,6 +41,10 @@ export interface LevelRig {
   frames: Frame[];
   ready: ReadyDirt;
   mask: DirtMask;
+  /** A two-stage wash, soap then rinse (src/soap/), if the level asks for one or the address tries it (?soap). */
+  soap: SoapWash | null;
+  /** Where its save goes: the level's own, or a save apart for soap of another kind than its own (?soap=each). */
+  saveKey: string;
   /** The turntable the diorama stands on: lifted by `lift` at the table, scaled down to `figure` on the shelf. */
   turntable: THREE.Group;
   lift: number;
@@ -65,7 +72,11 @@ export interface LevelRig {
 export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
   const { renderer } = kit;
   const maskUniform: { value: THREE.Texture | null } = { value: null };
-  const shared = () => ({ mask: maskUniform, time: kit.time, layers: kit.layers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff() });
+  // A two-stage wash, soap then rinse (src/soap/): on a level that asks for it, or on any level with ?soap (?soap=each:
+  // each part soaped and rinsed in turn). Its foam is drawn by the same materials as the dirt.
+  const soapMode = soapModeFor(level.soap, new URLSearchParams(kit.search));
+  const foam = soapMode ? foamLook() : undefined;
+  const shared = () => ({ mask: maskUniform, time: kit.time, layers: kit.layers, glow: { value: 0 }, breath: { value: 0 }, replay: { value: null }, finale: finaleOff(), foam });
   const made: { box?: DirtLook; mesh?: MeshDirtLook & { atlas: MeshAtlas }; spec?: MeshDirtSpec } = {};
   const madeOnce = () => {
     if (made.box || made.mesh) throw new Error(`${level.id}: the dirt atlas is made once`);
@@ -98,6 +109,9 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
   const mask = new DirtMask(renderer, ready.surfaces, maskUniform, dirt.replay, { start: ready.start });
   mask.reset();
   mask.setParts(ready.blockPart);
+  const soap = foam && soapMode ? soapWash(renderer, ready.surfaces, mask, foam, ready.blockPart, diorama.parts.length, soapMode) : null;
+  // Walked as the tiny cleaner, the foam's bubbles are as much smaller as the splash is.
+  if (foam && diorama.walk) foam.scale.value = diorama.walk.splash;
 
   // Its first frame's answer, before it is first drawn: a level that sets itself up in update() (the pig's skin) does
   // so on the shelf too, where its update() is not called until it comes to the table.
@@ -122,6 +136,8 @@ export async function buildRig(level: Level, kit: RigKit): Promise<LevelRig> {
     frames: made.box?.atlas.frames ?? [],
     ready,
     mask,
+    soap,
+    saveKey: soapSaveKey(level.saveKey, level.soap, soap ? soapMode : null),
     turntable,
     lift,
     figure,
@@ -161,22 +177,40 @@ export function arrangeRig(rig: LevelRig, atTable: number): void {
 /**
  * Puts a level's dirt as the player left it, before the shelf first shows: its half-washed save, if it has one; else
  * clean if it was ever done (its best stars), with its own small delight on (the lamp lit); else fully grimy. Takes the
- * reading of its starting dirt on the way. Gives up on a save that takes longer than `patience` ms.
+ * reading of its starting dirt on the way (a two-stage wash: of the stage it was in), before the save goes in. Gives up
+ * on a save that takes longer than `patience` ms.
  */
 export async function restoreRig(rig: LevelRig, done: boolean, patience = 3000): Promise<LevelState | null> {
   const deadline = performance.now() + patience;
-  rig.start = await rig.mask.measure();
-  const saved = performance.now() < deadline ? await rig.store.load(rig.level.saveKey, rig.ready.layout).catch(() => null) : null;
+  const { soap } = rig;
+  const loaded = await rig.store.load(rig.saveKey, rig.ready.layout).catch(() => null);
+  // A two-stage wash needs its foam back, and counts from the start of the stage it was in.
+  const saved = loaded && (!soap || loaded.soap) ? loaded : null;
+  if (saved?.soap) soap?.begin(saved.soap);
+  rig.start = await (soap ?? rig.mask).measure();
   if (saved && performance.now() < deadline) {
     rig.mask.importState(saved.mask, saved.washTime);
+    if (saved.soap) soap?.restoreFoam(saved.soap);
     return saved;
+  }
+  if (saved?.soap && soap) {
+    soap.reset();
+    rig.start = await soap.measure();
   }
   if (done) showDone(rig);
   return null;
 }
 
+/** A level's parts and how far each is washed: soaping each part in turn, both steps of each (soap/each.ts). */
+export function newParts(rig: LevelRig): PartProgress {
+  const { ready, soap } = rig;
+  const n = rig.diorama.parts.length;
+  return soap?.each ? new EachParts(ready.blockPart, n, soap, ready.blockArea) : new PartTracker(ready.blockPart, n, ready.blockArea);
+}
+
 /** A level done before stands clean on the shelf, its own delight on (the wall's lamp lit). */
 export function showDone(rig: LevelRig): void {
+  rig.soap?.finish();
   for (let p = 0; p < rig.diorama.parts.length; p++) rig.mask.snap(p);
   rig.diorama.react?.(60);
   rig.finished = true;

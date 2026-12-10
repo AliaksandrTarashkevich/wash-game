@@ -70,18 +70,19 @@ float fib = l_noise(vec3(q.x * 3.0, q.y * 240.0, q.z * 240.0)) * l_aa(240.0, lpx
 // Curly figure: faint ripples across the grain that catch the light, as in fiddleback maple.
 float curl = sin(q.x * 150.0 + 7.0 * l_noise(q * vec3(1.5, 5.0, 5.0))) * l_aa(25.0, lpx);
 float flecks = smoothstep(0.35, 0.6, l_noise(vec3(q.x * 40.0, q.y * 700.0, q.z * 700.0))) * l_aa(700.0, lpx);
-vec3 early = l_srgb(vec3(0.85, 0.66, 0.43));
-vec3 late = l_srgb(vec3(0.64, 0.43, 0.24));
+// Oiled maple ages to honey: warm, not the pale yellow of fresh wood.
+vec3 early = l_srgb(vec3(0.78, 0.58, 0.37));
+vec3 late = l_srgb(vec3(0.6, 0.4, 0.22));
 vec3 col = mix(early, late, lw * 0.8);
 col *= 0.9 + 0.2 * (0.5 + 0.5 * fig);
-col *= 1.0 + 0.06 * fib + 0.05 * curl * (1.0 - endg);
+col *= 1.0 + 0.06 * fib + 0.015 * curl * (1.0 - endg);
 col *= 1.0 - 0.18 * flecks;
 // End grain soaks up more oil and shows the pores: darker and warmer.
 col = mix(col, col * vec3(0.74, 0.62, 0.5), endg * (0.55 + 0.45 * smoothstep(0.2, 0.8, fract(rc))));
 l_col = col;
 l_rough = mix(0.4, 0.55, endg);
 l_cc = mix(1.0, 0.6, endg);
-l_h = 0.00008 * fib - 0.0002 * flecks - 0.00012 * lw + 0.00003 * curl;
+l_h = 0.00008 * fib - 0.0002 * flecks - 0.00012 * lw + 0.00001 * curl;
 `;
 
 const WOOD_PARS = /* glsl */ `
@@ -114,7 +115,7 @@ export function buildWoodBase(ground: Ground): Base {
   const g = new THREE.Group();
 
   const maple = patchProcedural(new THREE.MeshPhysicalMaterial({ roughness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.32 }), {
-    key: 'look-maple-v3',
+    key: 'look-maple-v5',
     uniforms: {
       uLog: { value: logFrame(new THREE.Vector3(1, 0, 0.04)) },
       uLogC: { value: new THREE.Vector3(0.2, -4.0, -0.4) },
@@ -124,7 +125,7 @@ export function buildWoodBase(ground: Ground): Base {
     pars: WOOD_PARS,
     surface: MAPLE,
   });
-  maple.envMapIntensity = 1.4;
+  maple.envMapIntensity = 1.0;
   const ring = new THREE.Mesh(new THREE.LatheGeometry(ringProfile(), 256), maple);
   ring.castShadow = true;
   ring.receiveShadow = true;

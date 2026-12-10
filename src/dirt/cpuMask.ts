@@ -1,4 +1,5 @@
 import { FACE, PASS, RINSE, RUNOFF, SETTLE, WET, facing, peel, reaching, soaking, sprayInputs, spotWork, wetFilm, type SprayStamp } from './mask';
+import { FOAM, STAGE_ID, foamShows, rinseStamp, type FoamStage } from './foam';
 import { SPREAD } from './glsl';
 import { FRAME, wallFrames } from '../level1/frames';
 
@@ -161,6 +162,11 @@ export class CpuMask {
   private readonly xs: Float64Array;
   private patterns: Float32Array | null = null;
   private wetLeft = 0;
+  /** The foam of a two-stage wash (foam.ts) per texel, and the next frame's. */
+  private foam: Float32Array;
+  private nextFoam: Float32Array;
+  /** Each texel's stage (STAGE_ID), as FoamMask.setStages gives its part's; null: every texel follows the pass's. */
+  private stages: Float32Array | null = null;
 
   constructor(strip: { x0: number; x1: number; texel: number; seed?: { x: number; y: number } }) {
     this.x0 = strip.x0;
@@ -175,6 +181,8 @@ export class CpuMask {
     this.wet = new Half(n);
     this.nextDirt = new Half(n * 3);
     this.nextWet = new Half(n);
+    this.foam = new Half(n);
+    this.nextFoam = new Half(n);
     this.xs = new Float64Array(this.cols);
     this.lane = new Float32Array(this.cols);
     for (let i = 0; i < this.cols; i++) {
@@ -279,6 +287,97 @@ export class CpuMask {
     }
     [this.dirt, this.nextDirt] = [this.nextDirt, this.dirt];
     [this.wet, this.nextWet] = [this.nextWet, this.wet];
+  }
+
+  /**
+   * One frame of a two-stage wash, as the engine runs it (src/soap/): soaping, only the foam pass runs and the dirt stays
+   * as it is; rinsing, the dirt pass runs with soap's boost (rinseStamp), then the foam pass takes foam off.
+   */
+  wash(dt: number, stamp: SprayStamp | null, stage: FoamStage): void {
+    if (stage === 'rinse') this.update(dt, stamp && rinseStamp(stamp));
+    this.foamPass(dt, stamp, stage);
+  }
+
+  /** FoamMask.update with FOAM_FRAG run on every texel: after the dirt pass, which sets the wetness it reads. */
+  private foamPass(dt: number, stamp: SprayStamp | null, stage: FoamStage): void {
+    if (!stamp && !(stage === 'rinse' && this.wetLeft > 0)) return;
+    const s = sprayInputs(dt, stamp);
+    const face = facing(-s.dir.z);
+    const { cols, rows, foam, nextFoam, wet } = this;
+    const { a, b, dir, across, spread, half, round } = s;
+    const mx = (b.x - a.x) * across.x + (b.y - a.y) * across.y + (b.z - a.z) * across.z;
+    const my = (b.x - a.x) * spread.x + (b.y - a.y) * spread.y + (b.z - a.z) * spread.z;
+    const slideDepth = Math.abs((b.x - a.x) * dir.x + (b.y - a.y) * dir.y + (b.z - a.z) * dir.z) / 2;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const reachY = Math.abs(a.y - b.y) / 2 + (Math.max(half[0], half[1]) + WET.margin) / Math.max(Math.abs(spread.y), 0.2);
+    const inside = [0];
+    for (let j = 0; j < rows; j++) {
+      const y = this.y(j);
+      const near = stamp !== null && Math.abs(y - midY) < reachY;
+      for (let i = 0; i < cols; i++) {
+        const k = j * cols + i;
+        let work = 0;
+        if (near) {
+          const x = this.xs[i];
+          const ox = x - a.x;
+          const oy = y - a.y;
+          const oz = -a.z;
+          const qx = ox * across.x + oy * across.y + oz * across.z;
+          const qy = ox * spread.x + oy * spread.y + oz * spread.z;
+          const depth = Math.abs((x - midX) * dir.x + (y - midY) * dir.y + (0 - (a.z + b.z) / 2) * dir.z) - slideDepth;
+          const pass = spotWork(qx, qy, mx, my, half, round, dt, inside);
+          work = s.power * reaching(depth) * face * (pass + PASS.hold * inside[0]);
+        }
+        const own = this.stages ? this.stages[k] : STAGE_ID[stage];
+        const soaping = own > 0.5 && own < 1.5;
+        nextFoam[k] =
+          stage === 'soap'
+            ? soaping
+              ? Math.min(foam[k] + work * FOAM.lay, FOAM.max)
+              : foam[k]
+            : soaping
+              ? foam[k]
+              : Math.max(foam[k] - work * FOAM.rinse - Math.max(wet[k] - 1, 0) * FOAM.runoff * dt, 0);
+      }
+    }
+    [this.foam, this.nextFoam] = [this.nextFoam, this.foam];
+  }
+
+  /** Each texel's stage by where it is on the face (meters), as each part soaped and rinsed in turn has its own. */
+  setStages(at: (x: number, y: number) => number): this {
+    const stages = new Float32Array(this.cols * this.rows);
+    for (let j = 0; j < this.rows; j++) for (let i = 0; i < this.cols; i++) stages[j * this.cols + i] = at(this.xs[i], this.y(j));
+    this.stages = stages;
+    return this;
+  }
+
+  /** Covers the whole strip with the same foam. */
+  fillFoam(amount: number): void {
+    this.foam.fill(amount);
+  }
+
+  /** The foam on the texel. */
+  foamAt(i: number, j: number): number {
+    return this.foam[j * this.cols + i];
+  }
+
+  /** Whether the texel shows foam, by the threshold the surface shader and the measurement use (foamShows). */
+  foamed(i: number, j: number): boolean {
+    const k = j * this.cols + i;
+    return foamShows(this.foam[k], this.pattern()[k * 3 + 2]);
+  }
+
+  /** Texels done in a stage, as MEASURE_FRAG in foam.ts counts them: soaping, foam shows; rinsing, neither foam nor dirt. */
+  doneCount(stage: FoamStage): number {
+    let n = 0;
+    for (let j = 0; j < this.rows; j++) {
+      for (let i = 0; i < this.cols; i++) {
+        const done = stage === 'soap' ? this.foamed(i, j) : !this.foamed(i, j) && !this.dirty(i, j);
+        if (done) n++;
+      }
+    }
+    return n;
   }
 
   /** The wetness of the texel at face point (x, y). */

@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { MeshAtlas, washParts } from '../dirt/meshAtlas';
 import { MeshHit } from '../spray/meshHit';
-import { meshLayoutKey, meshUvAt } from './dirt';
+import { atlasUv, layoutAtlas } from '../dirt/atlas';
+import { FRAME, wallFrames } from '../level1/frames';
+import { boxUvAt, meshLayoutKey, meshUvAt } from './dirt';
 
 /** A 1 m square facing +z, its second unwrap the same as its first, as a washable part. */
 function square(key: string, z: number): THREE.Mesh {
@@ -62,5 +64,26 @@ describe('meshLayoutKey', () => {
   it('names a layout the same each time, and another layout otherwise, so a save from it is dropped', () => {
     expect(meshLayoutKey(scene().atlas)).toBe(meshLayoutKey(scene().atlas));
     expect(meshLayoutKey(scene(0.5).atlas)).not.toBe(meshLayoutKey(scene().atlas));
+  });
+});
+
+describe('boxUvAt', () => {
+  it("finds a point on the table through its frame's root, as the atlas holds the frame's points", () => {
+    const frames = wallFrames();
+    const patches = layoutAtlas(frames);
+    const root = new THREE.Group();
+    root.position.set(0.2, 0.05, -0.3);
+    root.rotation.y = 0.4;
+    root.updateMatrix();
+    const uvAt = boxUvAt(frames, patches, [{ frame: frames[FRAME.wall], root }]);
+    // A point of the wall's front, in the wall's own space and then on the table.
+    const local = new THREE.Vector3(0.1, 0.6, frames[FRAME.wall].max.z);
+    const n = new THREE.Vector3(0, 0, 1);
+    const want = atlasUv(frames, patches, FRAME.wall, local, n);
+    const got = uvAt(FRAME.wall, local.clone().applyMatrix4(root.matrix), n.clone().transformDirection(root.matrix));
+    expect(got.x).toBeCloseTo(want.x, 6);
+    expect(got.y).toBeCloseTo(want.y, 6);
+    // Taken as the wall's own point, the same table point lands somewhere else.
+    expect(atlasUv(frames, patches, FRAME.wall, local.clone().applyMatrix4(root.matrix), n).distanceTo(want)).toBeGreaterThan(0.01);
   });
 });
