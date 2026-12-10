@@ -528,10 +528,14 @@ bindWorldKey({
 });
 
 // A two-stage wash's bubbles, the foam gun's sound and the stage badge (soap/fx.ts): one set for the levels that soap,
-// on the turntable at the table (fitRig), sized for the level the page opened on. The spray's look follows the stage
-// of the level at the table; once everything is soaped, the rinse starts the parts afresh.
-const soapFx = rigs.some((r) => r.soap) ? new SoapFx({ audio: () => sound.heard, muted: () => sound.muted, scale: walk?.splash }) : null;
-if (soapFx) turntable.add(soapFx.bubbles.points);
+// on the turntable at the table (fitRig), sized for the first level that soaps (the dishes), the badge shown only while
+// a level that soaps is at the table. The spray's look follows the stage of the level at the table; once everything is
+// soaped, the rinse starts the parts afresh.
+const soapFx = rigs.some((r) => r.soap) ? new SoapFx({ audio: () => sound.heard, muted: () => sound.muted, scale: rigs.find((r) => r.soap)?.diorama.walk?.splash }) : null;
+if (soapFx) {
+  turntable.add(soapFx.bubbles.points);
+  soapFx.badge.el.style.display = soap ? '' : 'none';
+}
 for (const { soap: s } of rigs) {
   if (!s || !soapFx) continue;
   s.hint = (text) => {
@@ -937,6 +941,7 @@ function fitRig(): void {
   turntable.add(sparkles.points);
   if (soapFx) {
     turntable.add(soapFx.bubbles.points);
+    soapFx.badge.el.style.display = soap ? '' : 'none';
     if (soap) soapFx.setStep(soap.step);
   }
   splash.group.visible = false;
@@ -1398,7 +1403,7 @@ if (import.meta.env.DEV) {
         menu.drawInto(ctx, c2.height / 820);
         hud.drawInto(ctx, c2.height / 820);
         hints.drawInto(ctx, c2.height / 820);
-        soapFx?.badge.drawInto(ctx, c2.height / 820);
+        if (soap) soapFx?.badge.drawInto(ctx, c2.height / 820);
         pause.drawInto(ctx, c2.height / 820);
         data = c2.toDataURL('image/png');
       }
