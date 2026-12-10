@@ -237,9 +237,11 @@ vec3 startDirt(ivec2 t, vec4 pos, vec4 nrm) {
 /**
  * The dishes' dirt colors (MeshDirtOptions.paint), linear: the same GLSL for every dish (one program), each picking
  * its own colors by the rest pose it reads its dirt from. Food a little glossy; the film dull, dimming the glaze's
- * shine; dried bits lit from above like the pig's lumps.
+ * shine; dried bits lit from above like the pig's lumps. `uDishShow` (the level declares it, 0–1): how much of the
+ * dish's dirt shows, so fresh dirt can wait until the dish is back in the pile.
  */
 export const DISH_PAINT = /* glsl */ `
+w_vis *= uDishShow;
 int d_k = int(clamp(floor(w_sp.y / ${f(REST_GAP)} + ${f((N - 1) / 2 + 0.5)}), 0.0, ${f(N - 1)}));
 // Each dish's food where it lies thick, where it has thinned to a stain, and its dried bits.
 vec3 d_food = vec3[${N}](

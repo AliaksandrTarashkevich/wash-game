@@ -24,8 +24,8 @@ const LOOK = { base: 'wood', backdrop: 'kitchen', worlds: [] } as const;
 
 /**
  * Level 5: the washing-up. A set of dishes waits dirty in a pile on the kitchen counter. One at a time a dish flies to
- * the stand in the middle of the turntable; washed clean it squeaks, sparkles and flies to the drying rack, and the
- * next one flies in. After the sixth, the big plate with a picture under its gravy, the set gathers round the stand,
+ * the stand in the middle of the turntable; soaped, then rinsed clean, it squeaks, sparkles and flies to the drying
+ * rack, and the next one flies in. After the sixth, the big plate with a picture under its gravy, the set gathers round the stand,
  * the big plate back in the middle, and a gleam passes over it: the replay and the before/after line cross the whole
  * set. No timer, nothing to fail: a calm one.
  */
@@ -35,6 +35,8 @@ export const dishes: Level = {
   saveKey: 'dishes',
   photo: 'the-dishes.png',
   look: LOOK,
+  // Each dish is soaped, rests a moment and is rinsed before it counts as clean and flies to the rack (src/soap/).
+  soap: 'each',
   build,
 };
 
@@ -189,13 +191,18 @@ function build(kit: LevelKit): Diorama {
   });
   /** The end's gleam: a band of light passing over the clean set, gathered round the stand (addGleam). */
   const gleam = { value: new THREE.Vector2(-10, 0) };
+  /**
+   * How much of each dish's dirt shows, 0–1 (DISH_PAINT). "Wash again" makes the new dirt at once; each dish hides it
+   * while it flies home from the clean set and lets it come as it lands in the pile.
+   */
+  const dirtShows = list.map(() => ({ value: 1 }));
   list.forEach((d, k) => {
     for (const r of d.rest) attachDirt(r, dishSpace);
     const mats = new Set(d.meshes.map((m) => m.material as THREE.MeshStandardMaterial));
     for (const mat of mats) {
       patchMeshDirtMaterial(mat, dirt, { part: k, paint: DISH_PAINT });
       if ((mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) glaze(mat as THREE.MeshPhysicalMaterial);
-      addGleam(mat, gleam);
+      addGleam(mat, gleam, dirtShows[k]);
     }
   });
 
@@ -210,6 +217,9 @@ function build(kit: LevelKit): Diorama {
   let gatherT = -1;
   /** Where each dish was when "Wash again" sent it back to the pile, in world space (null: from the rack). */
   const backFrom: (Pose | null)[] = list.map(() => null);
+  /** Seconds since each dish landed back in the pile, its new dirt coming (dirtShows); -1 while none is coming. */
+  const DIRT_COMES = 0.35;
+  const dirtComing = list.map(() => -1);
   let seeded = false;
   const restored = new Set<number>();
   const lips: [number, number] = [...list[0].stand.lips];
@@ -290,7 +300,10 @@ function build(kit: LevelKit): Diorama {
         voice.tock(d.size);
       }
       if (e.to === 'away') voice.clink(d.size);
-      if (e.from === 'back' && e.to === 'waiting') voice.clink(d.size * 0.6);
+      if (e.from === 'back' && e.to === 'waiting') {
+        voice.clink(d.size * 0.6);
+        dirtComing[e.item] = 0;
+      }
     }
   };
 
@@ -432,6 +445,14 @@ function build(kit: LevelKit): Diorama {
         });
         gathering = true;
       }
+      let dirtying = false;
+      dirtComing.forEach((t, k) => {
+        if (t < 0) return;
+        dirtComing[k] = t + dt;
+        dirtShows[k].value = Math.min(1, dirtComing[k] / DIRT_COMES);
+        if (dirtShows[k].value >= 1) dirtComing[k] = -1;
+        else dirtying = true;
+      });
       let gleaming = false;
       if (gleamT >= 0 && gleamT <= GLEAM_FOR) {
         gleamT += dt;
@@ -440,7 +461,7 @@ function build(kit: LevelKit): Diorama {
       }
       placeAll();
       const settling = landed.some((t) => t < 0.6);
-      return seq.moving || sliding || settling || gathering || gleaming;
+      return seq.moving || sliding || settling || gathering || dirtying || gleaming;
     },
     reset() {
       seeded = false;
@@ -456,6 +477,11 @@ function build(kit: LevelKit): Diorama {
       gleam.value.set(-10, 0);
       restored.clear();
       answer(seq.reset());
+      // The new dirt is made already: the dishes flying home keep it hidden until each lands in the pile.
+      list.forEach((_, k) => {
+        dirtComing[k] = -1;
+        dirtShows[k].value = seq.stage[k] === 'back' ? 0 : 1;
+      });
       placeAll();
     },
     dev({ aimAtWorld, mask, uv }) {
@@ -475,6 +501,7 @@ function build(kit: LevelKit): Diorama {
           playing: seq.playing,
           gather: +gatherT.toFixed(3),
           gathered: gatherT >= GATHER_FOR,
+          dirtShows: dirtShows.map((u) => +u.value.toFixed(2)),
           at: list.map((d) => (d.holder.parent ? d.holder.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(3)) : null)),
         }),
         /** The set at once where the end leaves it: in show round the stand (for frames). */
@@ -517,24 +544,26 @@ function build(kit: LevelKit): Diorama {
 
 /**
  * The end's gleam on a dish's material: a band of warm light that passes over the set from left to right (`gleam`: x
- * the band's middle in world x, y its strength), only where the dish is clean. Chains onto the dirt's patch.
+ * the band's middle in world x, y its strength), only where the dish is clean; and how much of its dirt shows (`show`,
+ * 0–1, which DISH_PAINT reads). Chains onto the dirt's patch.
  */
-function addGleam(mat: THREE.MeshStandardMaterial, gleam: { value: THREE.Vector2 }): void {
+function addGleam(mat: THREE.MeshStandardMaterial, gleam: { value: THREE.Vector2 }, show: { value: number }): void {
   const before = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
   mat.onBeforeCompile = (shader, renderer) => {
     before.call(mat, shader, renderer);
     shader.uniforms.uDishGleam = gleam;
+    shader.uniforms.uDishShow = show;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vDishWorld;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDishWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vDishWorld;\nuniform vec2 uDishGleam;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vDishWorld;\nuniform vec2 uDishGleam;\nuniform float uDishShow;')
       .replace(
         '#include <emissivemap_fragment>',
         '#include <emissivemap_fragment>\n{ float d_band = (vDishWorld.x + 0.35 * vDishWorld.y - uDishGleam.x) / 0.06;\n  totalEmissiveRadiance += vec3(1.0, 0.94, 0.82) * exp(-d_band * d_band) * uDishGleam.y * (1.0 - w_left); }',
       );
   };
-  mat.customProgramCacheKey = () => `dish-gleam-v2:${key}`;
+  mat.customProgramCacheKey = () => `dish-gleam-v3:${key}`;
   mat.needsUpdate = true;
 }
