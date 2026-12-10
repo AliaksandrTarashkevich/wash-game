@@ -27,11 +27,11 @@ describe('the star counter in the corner', () => {
 
   it('counts every star earned on the shelf, out of three for each spot', () => {
     const best = (id: string) => (id === 'wall' ? 2 : 0);
-    expect(starCounter(spots, best)).toEqual({ got: 2, max: 9, text: '2 / 9', label: '2 of 9 stars' });
+    expect(starCounter(spots, best)).toEqual({ got: 2, max: 12, text: '2 / 12', label: '2 of 12 stars' });
   });
 
   it('starts at none', () => {
-    expect(starCounter(spots, () => 0)).toMatchObject({ got: 0, max: 9, text: '0 / 9' });
+    expect(starCounter(spots, () => 0)).toMatchObject({ got: 0, max: 12, text: '0 / 12' });
   });
 
   it('counts the stars of a level that opens on another page too', () => {
